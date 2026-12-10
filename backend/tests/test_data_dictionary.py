@@ -1,4 +1,4 @@
-"""The data dictionary in docs/ matches the models (REQ-DM-008)."""
+"""The data dictionary in Docs/ matches the models (REQ-DM-008)."""
 
 import subprocess
 import sys

@@ -1,4 +1,4 @@
-"""Generate docs/DATA_DICTIONARY.md from the models (REQ-DM-008).
+"""Generate Docs/DATA_DICTIONARY.md from the models (REQ-DM-008).
 
 python scripts/gen_data_dictionary.py          write the file
 python scripts/gen_data_dictionary.py --check  exit 1 if the file is out of date (used by tests/CI)
@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql  # noqa: E402
 
 from app.models.registry import Base  # noqa: E402
 
-TARGET = ROOT.parent / "docs" / "DATA_DICTIONARY.md"
+TARGET = ROOT.parent / "Docs" / "DATA_DICTIONARY.md"
 
 
 def _type(col: Column[Any]) -> str:
@@ -60,7 +60,7 @@ def main() -> int:
     if "--check" in sys.argv:
         current = TARGET.read_text(encoding="utf-8").replace("\r\n", "\n") if TARGET.exists() else ""
         if current != content:
-            print("docs/DATA_DICTIONARY.md is out of date: run python backend/scripts/gen_data_dictionary.py")
+            print("Docs/DATA_DICTIONARY.md is out of date: run python backend/scripts/gen_data_dictionary.py")
             return 1
         return 0
     TARGET.write_text(content, encoding="utf-8", newline="\n")
