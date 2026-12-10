@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { useAuth } from '../../lib/authContext'
 import { Button } from '../ui/Button'
@@ -8,12 +8,25 @@ import { visibleMenu } from './menu'
 
 // App shell from the approved prototype: left menu + top bar + content.
 // Desktop (1280 px and wider): full menu. Tablet (768 to 1279 px): icon rail.
-// Mobile (below 768 px): the menu opens from the Menu button.
+// Mobile (below 768 px): one-row top bar; the menu opens as a panel below it.
 export function AppShell() {
   const { user, branch, can } = useAuth()
   const [open, setOpen] = useState(false)
   const sideId = useId()
+  const menuButtonId = useId()
   const close = () => setOpen(false)
+
+  // Escape closes the mobile menu and returns focus to its button.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      document.getElementById(menuButtonId)?.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, menuButtonId])
 
   const groups = visibleMenu(can, import.meta.env.DEV)
   if (!user) return null
@@ -29,7 +42,7 @@ export function AppShell() {
       <nav
         id={sideId}
         aria-label="Main menu"
-        className={`${open ? 'block' : 'hidden'} w-full flex-none overflow-y-auto border-b border-line bg-card px-3 pt-4 pb-6 md:sticky md:top-0 md:block md:h-screen md:w-[76px] md:border-r md:border-b-0 md:px-2.5 xl:w-[236px] xl:px-3`}
+        className={`${open ? 'block' : 'hidden'} fixed inset-x-0 top-14 bottom-0 z-20 overflow-y-auto border-t border-line bg-card px-3 pt-4 pb-6 shadow-lg md:sticky md:inset-auto md:z-auto md:flex-none md:border-t-0 md:shadow-none md:top-0 md:block md:h-screen md:w-[76px] md:border-r md:border-b-0 md:px-2.5 xl:w-[236px] xl:px-3`}
       >
         <NavLink to="/" onClick={close} className="flex items-center gap-2.5 px-2 pt-1 pb-3.5 text-text no-underline md:justify-center xl:justify-start">
           <BrandMark />
@@ -69,10 +82,11 @@ export function AppShell() {
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-card px-4 py-2.5 md:px-7">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-card px-4 md:px-7">
           <Button
             size="sm"
             icon="menu"
+            id={menuButtonId}
             className="md:hidden"
             aria-controls={sideId}
             aria-expanded={open}
@@ -80,7 +94,7 @@ export function AppShell() {
           >
             Menu
           </Button>
-          <div className="ml-auto flex items-center gap-3 text-[13px] text-muted">
+          <div className="ml-auto flex min-w-0 items-center gap-2 text-[13px] text-muted md:gap-3">
             <BranchPicker />
             <UserMenu />
           </div>
@@ -99,15 +113,15 @@ function BranchPicker() {
   const id = useId()
   if (!user || user.branches.length < 2) return null
   return (
-    <span className="flex items-center gap-1.5">
-      <label htmlFor={id} className="hidden md:inline">
+    <span className="flex min-w-0 items-center gap-1.5">
+      <label htmlFor={id} className="sr-only md:not-sr-only">
         Branch
       </label>
       <select
         id={id}
         value={branch?.id ?? ''}
         onChange={(e) => setBranch(Number(e.target.value))}
-        className="h-[34px] rounded-control border border-accent bg-accent-soft px-2 font-semibold text-accent-dark"
+        className="h-[34px] w-full max-w-[170px] min-w-0 rounded-control border border-accent bg-accent-soft px-2 font-semibold text-accent-dark md:w-auto md:max-w-none"
       >
         {user.branches.map((b) => (
           <option key={b.id} value={b.id}>
@@ -125,7 +139,9 @@ function UserMenu() {
   if (!user) return null
   return (
     <>
-      <Avatar name={user.full_name} />
+      <span className="flex-none">
+        <Avatar name={user.full_name} />
+      </span>
       <span className="hidden max-w-[220px] truncate md:inline">{user.full_name}</span>
       <Button
         size="sm"

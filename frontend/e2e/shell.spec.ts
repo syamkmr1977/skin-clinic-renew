@@ -29,14 +29,22 @@ test('sign in, shell, gallery and sign out', async ({ page }, info) => {
   await page.getByLabel(/Username or mobile/).fill(LOGIN!)
   await page.getByLabel(/Password/).fill(PASSWORD!)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { name: /Welcome/ })).toBeVisible()
+  // The first password check on a cold server can take several seconds.
+  await expect(page.getByRole('heading', { name: /Welcome/ })).toBeVisible({ timeout: 15_000 })
   await noSideways(page)
 
   const menu = page.getByRole('navigation', { name: 'Main menu' })
   if (project === 'mobile') {
     await expect(menu).toBeHidden()
     await shot(page, '3-home', project)
-    await page.getByRole('button', { name: 'Menu' }).click()
+    const menuButton = page.getByRole('button', { name: 'Menu' })
+    await expect(page.getByLabel('Branch')).toBeVisible() // the picker keeps its name on mobile
+    await menuButton.click()
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(menuButton).toBeFocused()
+    await menuButton.click()
     await expect(menu).toBeVisible()
     await shot(page, '4-menu-open', project)
   } else {

@@ -2,11 +2,14 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, text
 
+from app.core.errors import NotSignedIn
 from app.core.settings_stub import get_setting
 from app.modules.access.models import AppUser
 from app.modules.audit.models import AuditLog
+from app.modules.auth import service
 from app.modules.auth.routes import REFRESH_COOKIE
 from tests.conftest import PASSWORD, sign_in
 
@@ -148,3 +151,27 @@ def test_failed_sign_in_audit_never_stores_the_password(client, world, db):
     for row in db.scalars(select(AuditLog)):
         assert "Secret-typed-1" not in str(row.after) + str(row.before) + str(row.description)
     assert db.scalar(select(AppUser).where(AppUser.id == world.users["admin"].id)).failed_sign_ins == 1
+
+
+def _bump_behind_the_session(db, user, failed: int) -> None:
+    """Change the row as another sign-in would, leaving this session's copy of the user stale."""
+    db.execute(
+        text("UPDATE app_user SET failed_sign_ins = :n, version = version + 1 WHERE id = :id"),
+        {"n": failed, "id": user.id},
+    )
+
+
+def test_sign_in_after_another_sign_in_changed_the_row_is_not_a_conflict(db, world):
+    user = world.users["admin"]
+    _bump_behind_the_session(db, user, 0)
+    issued = service.sign_in(db, user.username, PASSWORD, ip="198.51.100.7", user_agent="test")
+    assert issued.user.id == user.id
+
+
+def test_failed_attempts_from_concurrent_sign_ins_are_all_counted(db, world):
+    user = world.users["admin"]
+    _bump_behind_the_session(db, user, 2)
+    with pytest.raises(NotSignedIn):
+        service.sign_in(db, user.username, "wrong-pass-1", ip="198.51.100.7", user_agent="test")
+    db.refresh(user)
+    assert user.failed_sign_ins == 3

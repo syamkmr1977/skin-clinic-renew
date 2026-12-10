@@ -88,6 +88,9 @@ def sign_in(
         db.commit()
         raise NotSignedIn(GENERIC_FAILURE, code="sign_in_failed")
 
+    # Re-read the row under a lock so concurrent sign-ins to one account take turns: neither is
+    # refused as an edit conflict and no failed attempt is lost from the lock-out count.
+    db.refresh(user, with_for_update=True)
     org = user.organisation_id
     db.info["audit_disabled"] = True  # counters below are recorded as explicit events, not row diffs
     try:
