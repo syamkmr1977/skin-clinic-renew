@@ -83,6 +83,15 @@ def app(db):
 
 
 @pytest.fixture
+def storage(app, tmp_path):
+    from app.modules.files.storage import LocalDiskStorage, get_storage
+
+    disk = LocalDiskStorage(tmp_path / "files")
+    app.dependency_overrides[get_storage] = lambda: disk
+    return disk
+
+
+@pytest.fixture
 def client(app) -> Iterator[TestClient]:
     with TestClient(app, base_url="http://testserver") as c:
         yield c

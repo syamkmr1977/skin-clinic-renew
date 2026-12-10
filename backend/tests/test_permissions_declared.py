@@ -5,7 +5,13 @@ from fastapi.routing import APIRoute
 from app.core.permissions import ACCESS_ATTR, PERMISSIONS
 from app.main import create_app
 
-PUBLIC_ALLOWED = {"/api/v1/health", "/api/v1/auth/login", "/api/v1/auth/refresh"}
+# The file content route is checked by its signed, expiring token instead of a sign-in header.
+PUBLIC_ALLOWED = {
+    "/api/v1/health",
+    "/api/v1/auth/login",
+    "/api/v1/auth/refresh",
+    "/api/v1/files/content/{token}",
+}
 
 
 def _rules(dependant) -> list[tuple[str, str | None]]:

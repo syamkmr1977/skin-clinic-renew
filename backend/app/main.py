@@ -8,6 +8,7 @@ from app.core.logging import configure_logging, install_request_logging
 from app.models import registry  # noqa: F401 - registers every model
 from app.modules.audit import service as _audit  # noqa: F401 - installs the audit hook
 from app.modules.auth.routes import router as auth_router
+from app.modules.files.routes import router as files_router
 from app.modules.health.routes import router as health_router
 
 API_PREFIX = "/api/v1"
@@ -28,5 +29,6 @@ def create_app() -> FastAPI:
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(health_router)
     api.include_router(auth_router)
+    api.include_router(files_router)
     app.include_router(api)
     return app

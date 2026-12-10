@@ -15,6 +15,9 @@ DEFAULTS: dict[str, Any] = {
     "security.idle_lock_minutes": 15,
     "security.sign_in_attempts_per_minute": 10,
     "security.idempotency_hours": 24,
+    "files.max_upload_mb": 20,
+    "files.link_minutes": 5,
+    "files.preview_max_px": 2048,
 }
 
 

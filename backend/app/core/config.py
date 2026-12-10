@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str = Field(min_length=32)
     ENVIRONMENT: Literal["development", "test", "staging", "production"] = "development"
     LOG_LEVEL: str = "INFO"
+    # Private file storage (F-01-T06). A folder outside the web root; never served directly.
+    FILE_STORAGE_DIR: str = "var/files"
 
     @property
     def is_production_like(self) -> bool:

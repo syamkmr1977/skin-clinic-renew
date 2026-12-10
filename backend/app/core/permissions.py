@@ -21,6 +21,8 @@ from app.core.request_context import Actor
 PERMISSIONS: dict[str, tuple[str, str]] = {
     "audit.view": ("audit", "View the activity history"),
     "files.upload": ("files", "Upload files"),
+    "files.view": ("files", "Open files (photos, consent pages, reports)"),
+    "files.original": ("files", "Download an original image with its embedded details"),
     "admin.users.manage": ("admin", "Manage users, roles and branches"),
     "admin.settings.manage": ("admin", "Change settings"),
 }

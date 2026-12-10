@@ -50,8 +50,9 @@ class AppUser(CoreColumns, OrgScoped, LegacyTrace, Base):
     employee_code: Mapped[str | None] = mapped_column(String(CODE_LEN), info={"source": "tbl_Login.empid"})
     # STUB(F-04): foreign key to the doctor master when it is built.
     doctor_id: Mapped[int | None] = mapped_column(BigInteger, info={"source": "tbl_Login.docid"})
-    # STUB(F-01-T06): foreign key to stored_file when file storage is built in stage 2.
-    photo_file_id: Mapped[int | None] = mapped_column(BigInteger, info={"source": "tbl_Login.photopath"})
+    photo_file_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("stored_file.id", ondelete="RESTRICT"), info={"source": "tbl_Login.photopath"}
+    )
     is_system: Mapped[bool] = mapped_column(
         Boolean,
         server_default="false",

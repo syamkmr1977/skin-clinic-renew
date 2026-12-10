@@ -4,7 +4,7 @@ F-02 adds the screens and services; the columns are complete now so the master l
 place for every source field.
 """
 
-from sqlalchemy import BigInteger, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import (
@@ -28,8 +28,11 @@ class Organisation(CoreColumns, LegacyTrace, Base):
         String(NAME_LEN), nullable=False, info={"source": "tbl_Hospital.projectname"}
     )
     gstin: Mapped[str | None] = mapped_column(String(15))
-    # STUB(F-01-T06): becomes a foreign key to stored_file when file storage is built in stage 2.
-    logo_file_id: Mapped[int | None] = mapped_column(BigInteger, info={"source": "tbl_Hospital.photopath"})
+    logo_file_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("stored_file.id", use_alter=True, ondelete="RESTRICT"),
+        info={"source": "tbl_Hospital.photopath"},
+    )
 
 
 class Branch(CoreColumns, OrgScoped, LegacyTrace, Base):

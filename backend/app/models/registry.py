@@ -4,6 +4,7 @@ from app.models.base import Base
 from app.modules.access.models import AppUser, Permission, Role, RolePermission, UserBranch, UserRole
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import AuthSession, IdempotencyRequest
+from app.modules.files.models import StoredFile
 from app.modules.org.models import Branch, Organisation
 
 __all__ = [
@@ -18,5 +19,6 @@ __all__ = [
     "Role",
     "RolePermission",
     "UserBranch",
+    "StoredFile",
     "UserRole",
 ]

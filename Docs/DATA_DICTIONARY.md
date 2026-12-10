@@ -22,7 +22,7 @@ application that fills the column during migration.
 | is_employee | BOOLEAN | no |  |  | tbl_Login.employeestatus |
 | employee_code | VARCHAR(30) | yes |  |  | tbl_Login.empid |
 | doctor_id | BIGINT | yes |  |  | tbl_Login.docid |
-| photo_file_id | BIGINT | yes |  |  | tbl_Login.photopath |
+| photo_file_id | BIGINT | yes | stored_file.id |  | tbl_Login.photopath |
 | is_system | BOOLEAN | no |  | System account (for example the migration user); cannot sign in |  |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
@@ -129,7 +129,7 @@ First result of a create or payment request, replayed for a repeat (REQ-NFR-006,
 | code | VARCHAR(30) | no |  |  |  |
 | name | VARCHAR(150) | no |  |  | tbl_Hospital.projectname |
 | gstin | VARCHAR(15) | yes |  |  |  |
-| logo_file_id | BIGINT | yes |  |  | tbl_Hospital.photopath |
+| logo_file_id | BIGINT | yes | stored_file.id |  | tbl_Hospital.photopath |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
@@ -187,6 +187,34 @@ The list of actions comes from code (app.core.permissions); synced into this tab
 | created_by | BIGINT | yes | app_user.id |  |  |
 | updated_by | BIGINT | yes | app_user.id |  |  |
 | organisation_id | BIGINT | no | organisation.id |  |  |
+
+## stored_file
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| branch_id | BIGINT | yes | branch.id |  |  |
+| category | VARCHAR(30) | no |  |  |  |
+| is_clinical | BOOLEAN | no |  | Viewing it is audited (TR-SEC-06) |  |
+| storage_key | VARCHAR(200) | no |  |  |  |
+| preview_key | VARCHAR(200) | yes |  | Viewing copy of an image, without location or camera data |  |
+| original_name | VARCHAR(255) | yes |  |  |  |
+| content_type | VARCHAR(100) | no |  |  | Tbl_PatientDocument.filetype |
+| size_bytes | BIGINT | no |  |  |  |
+| sha256 | VARCHAR(64) | no |  |  |  |
+| linked_table | VARCHAR(60) | yes |  |  |  |
+| linked_id | BIGINT | yes |  |  |  |
+| original_path | TEXT | yes |  | Path in the current application, kept for tracing migrated files | Tbl_PatientDocument.filepath / imagepath |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
 
 ## user_branch
 
