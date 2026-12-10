@@ -38,4 +38,26 @@ Checks, as the pipeline runs them:
 .\.venv\Scripts\python.exe scripts\gen_data_dictionary.py   # after any model change
 ```
 
+## Screens (local)
+
+Needs Node 22 or later. The screens call the API only at `/api/v1`; in development Vite passes
+it to the API on port 8030.
+
+```powershell
+cd frontend
+npm ci
+npm run dev            # http://localhost:5180 (the API must be running)
+npm run lint ; npm run typecheck ; npm test ; npm run build
+```
+
+Browser checks at desktop, tablet and mobile widths (both servers running, a test account with
+invented data):
+
+```powershell
+npx playwright install chromium        # once
+$env:E2E_LOGIN="..."; $env:E2E_PASSWORD="..."; $env:E2E_SCREENSHOTS="C:\temp\shots"; npm run e2e
+```
+
+The UI gallery at http://localhost:5180/dev/ui shows every shared component (development only).
+
 Ports for this build: API 8030, web 5180 (the earlier app keeps 8022 and 5175).
