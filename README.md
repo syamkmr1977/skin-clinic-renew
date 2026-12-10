@@ -4,9 +4,38 @@ Patient and treatment platform for Renew Aesthetics, built from scratch. Feature
 `develop`; `main` holds released code.
 
 - Requirements, features and tasks: [Docs/MASTER-PRD.md](Docs/MASTER-PRD.md)
+- Tables and columns, with the source field of the current application: [Docs/DATA_DICTIONARY.md](Docs/DATA_DICTIONARY.md)
 - Working rules for contributors and coding assistants: [CLAUDE.md](CLAUDE.md)
 
 Stack: React 19, TypeScript, Vite, Tailwind 4 · FastAPI, SQLAlchemy 2, Alembic, Pydantic 2 ·
-PostgreSQL.
+PostgreSQL (outside Docker).
 
-Set-up and run instructions are added with feature F-01 (Foundation).
+## Backend (local, without Docker)
+
+Needs Python 3.12 and a PostgreSQL server with two empty databases, for example `renew_dev` and
+`renew_test`.
+
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+copy .env.example .env          # then fill in the database addresses and JWT_SECRET
+.\.venv\Scripts\alembic.exe upgrade head          # migrations are always a separate step
+.\.venv\Scripts\python.exe -m app.cli bootstrap --org-code REN --org-name "Renew Aesthetics" `
+    --branch-code TVM --branch-name "Trivandrum" --username admin --full-name "Administrator"
+.\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --port 8030 --reload
+```
+
+`bootstrap` asks for the administrator's password at the prompt; it is never an argument.
+API documentation (development only): http://127.0.0.1:8030/api/v1/docs
+
+Checks, as the pipeline runs them:
+
+```powershell
+.\.venv\Scripts\ruff.exe check . ; .\.venv\Scripts\ruff.exe format --check .
+.\.venv\Scripts\mypy.exe app scripts
+.\.venv\Scripts\python.exe -m pytest --cov=app     # uses TEST_DATABASE_URI (*_test), rebuilt every run
+.\.venv\Scripts\python.exe scripts\gen_data_dictionary.py   # after any model change
+```
+
+Ports for this build: API 8030, web 5180 (the earlier app keeps 8022 and 5175).
