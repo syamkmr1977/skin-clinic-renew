@@ -32,6 +32,7 @@ htmlcov/
 .idea/
 .DS_Store
 *.log
+logs/
 
 # Local private file storage
 **/var/files/
