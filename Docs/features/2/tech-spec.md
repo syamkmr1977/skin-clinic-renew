@@ -226,8 +226,8 @@ integration: full backend suite, screen tests, browser tests at three widths, on
 MEDIUM. Unknowns: whether the local PostgreSQL role may create databases (EXT-2-2); whether the
 local server accepts connections from Docker (`listen_addresses` / `pg_hba.conf`, EXT-2-3); the
 `pg_dump` version on the CI runner (must be 15 or newer; if not, the job installs
-`postgresql-client` from the PostgreSQL repository); private-repository Actions minutes
-(EXT-2-1).
+`postgresql-client` from the PostgreSQL repository). Actions minutes are no longer an unknown:
+the repository is public (EXT-2-1 met).
 
 ### Cheaper safe alternative
 
@@ -245,7 +245,7 @@ this workflow and have no ledger.
 
 | Id | Obligation | Owner | Evidence / status | Blocks |
 |---|---|---|---|---|
-| `EXT-2-1` | GitHub Actions enabled for the private repository, with free minutes available | Product Owner | open | merge |
+| `EXT-2-1` | GitHub Actions enabled for the repository, with minutes available | Product Owner | met: repository made public by the PO on 2026-12-14 (Actions minutes free for public repositories); `gh api repos/syamkmr1977/skin-clinic-renew/actions/permissions` → `enabled: true`, `allowed_actions: all` | merge |
 | `EXT-2-2` | Local PostgreSQL role in `SQLALCHEMY_DATABASE_URI` may create and drop databases (for `restore-check` and its tests) | Product Owner | open | merge |
 | `EXT-2-3` | Docker Desktop running, and the local PostgreSQL accepting connections from Docker for the compose check | Product Owner | open | none |
 
