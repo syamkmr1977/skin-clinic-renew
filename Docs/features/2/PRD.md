@@ -51,9 +51,12 @@ To build:
 10. **CI (T08).** A GitHub Actions workflow named `CI` at `.github/workflows/ci.yml` runs on every pull request to `develop` (including when a draft is marked ready) with two jobs:
     - `Backend`: lint and format check, type check, and the full backend test suite against a PostgreSQL service with an empty test database; migrations applied by an explicit `alembic upgrade head` step.
     - `Frontend`: lint, type check, screen tests and production build.
-    Both jobs must pass for a pull request to be releasable (the workflow's `required_ci`). No secret and no real data is used; any key the tests need is generated in the job.
+    Both jobs must pass for a pull request to be releasable (the workflow's `required_ci`).
+    The browser tests (Playwright, three widths) are not part of CI; they stay a local sign-off
+    step with screenshots for screen features. No secret and no real data is used; any key the tests need is generated in the job.
 11. **Containers (T08).** A Docker compose file runs the API and the screens; the database stays outside Docker and is reached through `SQLALCHEMY_DATABASE_URI`; migrations are a separate command, never run on container start (REQ-NFR-008; inv#4).
-12. **Backup (T09).** One command backs up the database (a full PostgreSQL dump) and the private file storage into a dated backup set, with a manifest of what it contains. It can be scheduled to run daily. How many sets are kept is a setting (inv#9).
+12. **Backup (T09).** One command backs up the database (a full PostgreSQL dump) and the private file storage into a dated backup set, with a manifest of what it contains. It can be scheduled to run daily. How many sets are kept is a setting, default 14; older sets
+    are removed only after a new set completes (inv#9).
 13. **Restore (T09).** One command restores a chosen backup set into an empty database and file folder. A restore check restores the latest set into a scratch database and compares table row counts and file count and checksums with the manifest, and reports pass or fail. The check is run and its result recorded before F-01 is done (REQ-NFR-009).
 14. **Migrations after a backup (T09).** The documented order for applying migrations is: backup, then `alembic upgrade head` (REQ-NFR-008).
 
@@ -71,14 +74,14 @@ To build:
 - `develop` and `main`: only the Product Owner merges or pushes them (inv#1).
 - No migration of real data, no production environment, no DNS (F-22, F-23).
 
-## Open product decisions
+## Product decisions (all resolved in definition, folded into the requirements above)
 
 | Question | Recommendation | Decision |
 |---|---|---|
 | Should the Feature cover the whole of F-01 or only T08 and T09? | Whole F-01, built tasks recorded with evidence | Whole F-01 (PO, 2026-12-14) |
 | Fill the four canonical documents with this project's content in F-01? | Yes, all four, invariants from the CLAUDE.md hard rules | Yes, all four (PO, 2026-12-14) |
-| Should CI also run the browser tests (Playwright, three widths)? | No: keep them a local sign-off step for screen features; CI runs Backend and Frontend only, which keeps CI fast and needs no running servers or test account | *open* |
-| How many daily backup sets are kept by default? | 14 (two weeks), as a setting; production keeping off the server is F-23 | *open* |
+| Should CI also run the browser tests (Playwright, three widths)? | No: keep them a local sign-off step for screen features; CI runs Backend and Frontend only, which keeps CI fast and needs no running servers or test account | Local only; CI runs Backend and Frontend (PO, 2026-12-14) |
+| How many daily backup sets are kept by default? | 14 (two weeks), as a setting; production keeping off the server is F-23 | 14, as a setting (PO, 2026-12-14) |
 
 ## Deferred / out of scope
 
