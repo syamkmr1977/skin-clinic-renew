@@ -206,10 +206,10 @@ task statuses). Anything else is a scope change.
 
 | Task | Agent compute h P50 / P90 | Elapsed h P50 / P90 |
 |---|---|---|
-| T08-a CI workflow (`ci.yml`, Backend and Frontend jobs) | 0.75 / 2 | 1 / 3 |
-| T08-b Docker compose, Dockerfiles, nginx | 0.75 / 1.5 | 1 / 2 |
-| T09-a Backup command, manifest, keep-14 cleanup | 1 / 2 | 1.5 / 2.5 |
-| T09-b Restore, restore check, schedule and runbook | 1.5 / 2.5 | 2.5 / 3.5 |
+| T1 (F-01-T08-a) CI workflow (`ci.yml`, Backend and Frontend jobs) | 0.75 / 2 | 1 / 3 |
+| T2 (F-01-T08-b) Docker compose, Dockerfiles, nginx | 0.75 / 1.5 | 1 / 2 |
+| T3 (F-01-T09-a) Backup command, manifest, keep-14 cleanup | 1 / 2 | 1.5 / 2.5 |
+| T4 (F-01-T09-b) Restore, restore check, schedule and runbook | 1.5 / 2.5 | 2.5 / 3.5 |
 
 ### Proof and validation cardinality
 
@@ -248,6 +248,23 @@ this workflow and have no ledger.
 | `EXT-2-1` | GitHub Actions enabled for the private repository, with free minutes available | Product Owner | open | merge |
 | `EXT-2-2` | Local PostgreSQL role in `SQLALCHEMY_DATABASE_URI` may create and drop databases (for `restore-check` and its tests) | Product Owner | open | merge |
 | `EXT-2-3` | Docker Desktop running, and the local PostgreSQL accepting connections from Docker for the compose check | Product Owner | open | none |
+
+## Execution recommendation
+
+Four tasks, run **one at a time** (one lane; no `dia-concurrency` block, so the limit is 1):
+T1 CI → T2 containers → T3 backup → T4 restore and restore check. T4 depends on T3 (it reads
+the backup set and manifest T3 defines). T1 and T2 have no ordering dependency, but no pair of
+tasks meets the A8 safe class cleanly: T1 and T3 both shape what the `Backend` job runs (T3's
+tests need `pg_dump` on the runner), T2 and T3 both change `backend/.env.example` and
+`README.md`, and T3 changes `backend/app/core/` (a High-Risk path). Parallel lanes would save
+under an hour on a ~6 h critical path, so serial is the preferred option.
+
+Proof plan: focused local tests per task (`tests/test_backup.py` for T3 and T4; the local compose
+check for T2); T1 is proven by its own run on the draft PR, and every later push re-runs both
+jobs, so no intermediate `dia-ci-full` run is needed. At the Feature boundary: full backend
+suite, screen tests, browser tests at three widths, and one recorded `backup` + `restore-check`
+on `renew_dev`. Faster option and trade-off: run T1 and T2 in parallel — saves ~1 h elapsed,
+costs a likely `README.md` merge conflict and a second reviewer context.
 
 ## Open architecture decisions
 
