@@ -2,6 +2,7 @@
 
 Every route declares exactly one access rule through a dependency:
 - ``require("code")``: signed in and holding the permission,
+- ``require_any("a", "b")``: signed in and holding at least one of the permissions,
 - ``signed_in()``: any signed-in user (own profile, sign-out),
 - ``public()``: no sign-in (sign-in itself, health).
 
@@ -87,6 +88,26 @@ def require(permission: str) -> Any:
         return actor
 
     setattr(dependency, ACCESS_ATTR, ("permission", permission))
+    return Depends(dependency)
+
+
+def require_any(*permissions: str) -> Any:
+    """One rule that accepts any of ``permissions`` (for a read shown on several screens)."""
+    if len(permissions) < 2:
+        raise ValueError("require_any needs two or more permissions; use require() for one")
+    unknown = [p for p in permissions if p not in PERMISSIONS]
+    if unknown:
+        raise ValueError(f"Unknown permissions {unknown!r}: add them to app.core.permissions.PERMISSIONS")
+
+    get_actor = _actor_dependency()
+
+    def dependency(actor: Actor = Depends(get_actor)) -> Actor:
+        _refuse_pending_password(actor)
+        if not any(actor.can(p) for p in permissions):
+            raise Forbidden("You do not have permission for this action.")
+        return actor
+
+    setattr(dependency, ACCESS_ATTR, ("any_permission", permissions))
     return Depends(dependency)
 
 

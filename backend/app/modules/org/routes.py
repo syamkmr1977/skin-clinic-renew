@@ -1,7 +1,10 @@
-"""Admin endpoints for branches, outside locations and departments (F-02-T01).
+"""Admin endpoints for branches, outside locations and departments (F-02-T01), licence and
+branding (F-02-T04).
 
 Reads need ``admin.branches.view``; changes need ``admin.branches.manage``. Creates take an
-``Idempotency-Key`` header (``run_once``); edits send the ``version`` they loaded.
+``Idempotency-Key`` header (``run_once``); edits send the ``version`` they loaded. Licence and
+branding need ``admin.settings.manage``; the licence status is shown on both Users and roles and
+Branches and locations, so either view permission reads it.
 """
 
 from collections.abc import Sequence
@@ -12,24 +15,30 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.idempotency import HEADER, run_once
-from app.core.permissions import require
+from app.core.permissions import require, require_any
 from app.core.request_context import Actor
 from app.modules.org import service
-from app.modules.org.models import Branch, Department
+from app.modules.org.models import Branch, Department, Organisation
 from app.modules.org.schemas import (
     BranchCreate,
     BranchOptionsOut,
     BranchOut,
     BranchUpdate,
+    BrandingIn,
+    BrandingOut,
     DepartmentCreate,
     DepartmentOut,
     DepartmentUpdate,
+    LicenceIn,
+    LicenceOut,
+    LicenceStatusOut,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 VIEW = "admin.branches.view"
 MANAGE = "admin.branches.manage"
+SETTINGS = "admin.settings.manage"
 
 
 @router.get("/branches", response_model=list[BranchOut])
@@ -101,3 +110,59 @@ def update_department(
     department = service.update_department(db, actor, department_id, body)
     db.commit()
     return department
+
+
+# --- Licence and branding (F-02-T04) --------------------------------------------------------------
+
+
+@router.get("/licence-status", response_model=LicenceStatusOut)
+def licence_status(
+    actor: Actor = require_any("admin.users.view", VIEW), db: Session = Depends(get_db)
+) -> LicenceStatusOut:
+    return service.licence_status(db, actor)
+
+
+@router.get("/organisation/licence", response_model=LicenceOut)
+def get_licence(actor: Actor = require(SETTINGS), db: Session = Depends(get_db)) -> Organisation:
+    return service.get_licence(db, actor)
+
+
+@router.put("/organisation/licence", response_model=LicenceOut)
+def save_licence(
+    body: LicenceIn, actor: Actor = require(SETTINGS), db: Session = Depends(get_db)
+) -> Organisation:
+    organisation = service.save_licence(db, actor, body)
+    db.commit()
+    return organisation
+
+
+@router.get("/organisation/branding", response_model=BrandingOut)
+def get_organisation_branding(
+    actor: Actor = require(SETTINGS), db: Session = Depends(get_db)
+) -> Organisation:
+    return service.get_organisation_branding(db, actor)
+
+
+@router.put("/organisation/branding", response_model=BrandingOut)
+def save_organisation_branding(
+    body: BrandingIn, actor: Actor = require(SETTINGS), db: Session = Depends(get_db)
+) -> Organisation:
+    organisation = service.save_organisation_branding(db, actor, body)
+    db.commit()
+    return organisation
+
+
+@router.get("/branches/{branch_id}/branding", response_model=BrandingOut)
+def get_branch_branding(
+    branch_id: int, actor: Actor = require(SETTINGS), db: Session = Depends(get_db)
+) -> Branch:
+    return service.get_branch_branding(db, actor, branch_id)
+
+
+@router.put("/branches/{branch_id}/branding", response_model=BrandingOut)
+def save_branch_branding(
+    branch_id: int, body: BrandingIn, actor: Actor = require(SETTINGS), db: Session = Depends(get_db)
+) -> Branch:
+    branch = service.save_branch_branding(db, actor, branch_id, body)
+    db.commit()
+    return branch

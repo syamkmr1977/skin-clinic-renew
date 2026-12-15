@@ -6,9 +6,12 @@
 - Edits carry the ``version`` the screen loaded (inv#11); audit rows are written by the session
   hook (inv#6).
 - ``outside_location`` is accepted only while the setting ``locations.outside_enabled`` is on.
+- Licence details and the over-limit status, organisation branding and branch overrides
+  (F-02-T04): only the actor's own organisation is read or changed.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import Select, func, select
@@ -19,10 +22,21 @@ from app.core.request_context import Actor
 from app.core.scoping import ensure_visible, scoped
 from app.core.settings_stub import get_setting
 from app.core.versioning import check_version
-from app.modules.org.models import BRANCH_KINDS, Branch, Department
-from app.modules.org.schemas import BranchCreate, BranchUpdate, DepartmentCreate, DepartmentUpdate
+from app.modules.access.models import AppUser
+from app.modules.files.models import StoredFile
+from app.modules.org.models import BRANCH_KINDS, Branch, Department, Organisation
+from app.modules.org.schemas import (
+    BranchCreate,
+    BranchUpdate,
+    BrandingIn,
+    DepartmentCreate,
+    DepartmentUpdate,
+    LicenceIn,
+    LicenceStatusOut,
+)
 
 OUTSIDE_LOCATION = "outside_location"
+LOGO_CATEGORY = "logo"
 
 
 def outside_enabled(actor: Actor) -> bool:
@@ -159,3 +173,138 @@ def update_department(db: Session, actor: Actor, department_id: int, data: Depar
     _apply(department, changes)
     db.flush()
     return department
+
+
+# --- Licence (F-02-T04; REQ-ACC-009, D-01) --------------------------------------------------------
+
+
+def _organisation(db: Session, actor: Actor) -> Organisation:
+    """The actor's own organisation: the only one these endpoints read or change (inv#2)."""
+    organisation = db.get(Organisation, actor.organisation_id)
+    if organisation is None:
+        raise NotFound("Record not found.")
+    return organisation
+
+
+def _save_whole(record: Any, data: LicenceIn | BrandingIn) -> None:
+    check_version(record, data.version)
+    _apply(record, data.model_dump(exclude={"version"}))
+
+
+def get_licence(db: Session, actor: Actor) -> Organisation:
+    return _organisation(db, actor)
+
+
+def save_licence(db: Session, actor: Actor, data: LicenceIn) -> Organisation:
+    organisation = _organisation(db, actor)
+    _save_whole(organisation, data)
+    db.flush()
+    return organisation
+
+
+def _over(count: int, allowed: int | None, warn: bool) -> bool:
+    return warn and allowed is not None and count > allowed
+
+
+def licence_status(db: Session, actor: Actor) -> LicenceStatusOut:
+    """Counts of the whole organisation: active, unblocked, non-system users and active branches
+    of both kinds. A warning only; nothing is refused because of the licence."""
+    organisation = _organisation(db, actor)
+    users = db.scalar(
+        select(func.count(AppUser.id)).where(
+            AppUser.organisation_id == organisation.id,
+            AppUser.is_active.is_(True),
+            AppUser.is_blocked.is_(False),
+            AppUser.is_system.is_(False),
+        )
+    )
+    branches = db.scalar(
+        select(func.count(Branch.id)).where(
+            Branch.organisation_id == organisation.id, Branch.is_active.is_(True)
+        )
+    )
+    warn = bool(get_setting("licence.warn_over_limit", organisation_id=organisation.id))
+    return LicenceStatusOut(
+        licence_holder=organisation.licence_holder,
+        support_ends_on=organisation.support_ends_on,
+        users_active=users or 0,
+        users_allowed=organisation.licence_users_allowed,
+        branches_active=branches or 0,
+        branches_allowed=organisation.licence_branches_allowed,
+        over_users=_over(users or 0, organisation.licence_users_allowed, warn),
+        over_branches=_over(branches or 0, organisation.licence_branches_allowed, warn),
+        warn_enabled=warn,
+    )
+
+
+# --- Branding (F-02-T04; REQ-ACC-008) --------------------------------------------------------------
+
+
+def _check_logo(db: Session, actor: Actor, file_id: int | None) -> None:
+    """A logo is an active stored file of the actor's organisation (404 otherwise) in the logo
+    category, so branding can never expose another kind of file to every user."""
+    if file_id is None:
+        return
+    stored = ensure_visible(db.get(StoredFile, file_id), actor)
+    if not stored.is_active:
+        raise NotFound("Record not found.")
+    if stored.category != LOGO_CATEGORY:
+        raise AppError(
+            "Choose a file uploaded as a logo.", code="invalid_logo", status_code=422, field="logo_file_id"
+        )
+
+
+def get_organisation_branding(db: Session, actor: Actor) -> Organisation:
+    return _organisation(db, actor)
+
+
+def save_organisation_branding(db: Session, actor: Actor, data: BrandingIn) -> Organisation:
+    organisation = _organisation(db, actor)
+    _check_logo(db, actor, data.logo_file_id)
+    _save_whole(organisation, data)
+    db.flush()
+    return organisation
+
+
+def get_branch_branding(db: Session, actor: Actor, branch_id: int) -> Branch:
+    return get_branch(db, actor, branch_id)
+
+
+def save_branch_branding(db: Session, actor: Actor, branch_id: int, data: BrandingIn) -> Branch:
+    branch = get_branch(db, actor, branch_id)
+    _check_logo(db, actor, data.logo_file_id)
+    _save_whole(branch, data)
+    db.flush()
+    return branch
+
+
+@dataclass(frozen=True)
+class ResolvedBranding:
+    display_name: str
+    logo_file_id: int | None
+    accent_colour: str | None
+    bill_header_lines: str | None
+
+
+def resolve_branding(db: Session, organisation_id: int, branch_id: int | None) -> ResolvedBranding:
+    """Each field from the branch when it sets one, else from the organisation; the name falls
+    back to the organisation's name so the shell always has one."""
+    organisation = db.get(Organisation, organisation_id)
+    if organisation is None:
+        raise NotFound("Record not found.")
+    branch = None
+    if branch_id is not None:
+        branch = db.scalar(
+            select(Branch).where(Branch.id == branch_id, Branch.organisation_id == organisation_id)
+        )
+
+    def pick(field: str) -> Any:
+        value = getattr(branch, field, None) if branch is not None else None
+        return value if value is not None else getattr(organisation, field)
+
+    return ResolvedBranding(
+        display_name=pick("display_name") or organisation.name,
+        logo_file_id=pick("logo_file_id"),
+        accent_colour=pick("accent_colour"),
+        bill_header_lines=pick("bill_header_lines"),
+    )
