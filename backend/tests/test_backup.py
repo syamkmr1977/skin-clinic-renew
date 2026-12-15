@@ -357,6 +357,23 @@ def _counts_in(name: str) -> dict[str, int]:
         eng.dispose()
 
 
+def _contents(uri: str) -> dict[str, str]:
+    """A digest of every table's rows (compared, never printed), to prove values survive a restore."""
+    eng = create_engine(_normalise(uri), poolclass=NullPool)
+    try:
+        with eng.connect() as conn:
+            digests = {}
+            for schema, table in _tables(conn):
+                sql = (
+                    f"SELECT md5(coalesce(string_agg(t::text, chr(10) ORDER BY t::text), '')) "  # noqa: S608
+                    f'FROM "{schema}"."{table}" t'
+                )
+                digests[f"{schema}.{table}"] = conn.execute(text(sql)).scalar_one()
+            return digests
+    finally:
+        eng.dispose()
+
+
 def _tree(root: Path) -> list[tuple[str, bytes]]:
     return sorted((p.relative_to(root).as_posix(), p.read_bytes()) for p in root.rglob("*") if p.is_file())
 
@@ -415,8 +432,38 @@ def test_restore_into_an_empty_database_and_folder(good_set, target_databases, t
     assert code == 0, out.err
 
     assert _counts_in(target) == manifest["tables"]
+    assert _contents(_uri_for(target)) == _contents(TEST_URI)  # values too, not only counts
     assert _tree(files_dir) == _tree(good_set / "files")
     assert len(_tree(files_dir)) == len(manifest["files"]) == 3
+
+
+def test_a_restore_that_fails_part_way_leaves_the_target_database_as_it_was(
+    good_set, target_databases, tmp_path
+):
+    """The restore is one transaction: an error after tables and data exist rolls all of it back."""
+    ops = _ops()
+    target = target_databases()
+    eng = create_engine(_uri_for(target), poolclass=NullPool)
+    with eng.begin() as conn:  # an event trigger is not a relation, so the target still counts as empty
+        conn.execute(
+            text(
+                "CREATE FUNCTION refuse_index() RETURNS event_trigger LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION 'invented failure part way'; END $$"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE EVENT TRIGGER refuse_index ON ddl_command_end WHEN TAG IN ('CREATE INDEX') "
+                "EXECUTE FUNCTION refuse_index()"
+            )
+        )
+    eng.dispose()
+    files_dir = tmp_path / "restored-files"
+
+    with pytest.raises(ops.BackupError, match="psql"):
+        ops.run_restore(good_set, _uri_for(target), files_dir)
+    assert _relations(target) == []  # tables created before the failure were rolled back
+    assert not files_dir.exists()  # files are copied only after the database restore succeeded
 
 
 # 4 / AC1 ---------------------------------------------------------------------------------------
