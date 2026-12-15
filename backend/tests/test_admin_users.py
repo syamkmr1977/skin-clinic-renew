@@ -4,10 +4,11 @@ All names, usernames, mobile numbers and passwords are invented.
 """
 
 import logging
+import re
 import uuid
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -345,22 +346,16 @@ def _pending_routes(app):
     """Every signed-in route except the three a user with a temporary password may call."""
     allowed = {f"{AUTH}/me", f"{AUTH}/logout", f"{AUTH}/change-password"}
     out = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or route.path in allowed:
+    # Included routers are nested in FastAPI 0.166; iter_route_contexts gives the full paths.
+    for ctx in iter_route_contexts(app.routes):
+        route = ctx.original_route
+        if not isinstance(route, APIRoute) or ctx.path in allowed:
             continue
         rules = [getattr(d.call, ACCESS_ATTR, None) for d in route.dependant.dependencies]
-        rules += [
-            getattr(sub.call, ACCESS_ATTR, None)
-            for d in route.dependant.dependencies
-            for sub in d.dependencies
-        ]
         if ("public", None) in rules:
             continue
-        path = route.path
-        for name in ("user_id", "branch_id", "department_id", "file_id"):
-            path = path.replace("{" + name + "}", "1")
-        for method in route.methods:
-            out.append((method, path))
+        path = re.sub(r"\{[^}]+\}", "1", ctx.path)
+        out.extend((method, path) for method in route.methods)
     return out
 
 

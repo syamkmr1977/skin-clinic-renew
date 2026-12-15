@@ -4,6 +4,8 @@
 - Repeated failures lock the account for a set time; limits come from settings (STUB(F-03)).
 - Every sign-in, failure and lock-out is written to the audit log.
 - Refresh tokens are random, stored only as a digest, and rotated on every refresh.
+- A signed-in user changes their own password (F-02-T02); a new password meets the strength
+  rule and is stored only as a hash; the change ends the user's other sessions.
 """
 
 from dataclasses import dataclass
@@ -12,9 +14,11 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import NotSignedIn, TooManyRequests
+from app.core.errors import AppError, NotSignedIn, TooManyRequests
 from app.core.ratelimit import sign_in_limiter
+from app.core.request_context import Actor
 from app.core.security import (
+    check_password_strength,
     create_access_token,
     hash_password,
     needs_rehash,
@@ -222,13 +226,64 @@ def sign_out(db: Session, session_id: int, *, user_id: int, organisation_id: int
     db.commit()
 
 
-def revoke_all_sessions(db: Session, user_id: int, reason: str) -> int:
-    """Used when a user is blocked (F-02): every device loses access at once."""
+def revoke_all_sessions(db: Session, user_id: int, reason: str, *, keep_session_id: int | None = None) -> int:
+    """Used when a user is blocked or their password changes (F-02): every device loses access at
+    once, except ``keep_session_id`` (the session that changed its own password)."""
     now = datetime.now(UTC)
-    sessions = db.scalars(
-        select(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
-    ).all()
+    query = select(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+    if keep_session_id is not None:
+        query = query.where(AuthSession.id != keep_session_id)
+    sessions = db.scalars(query).all()
     for s in sessions:
         s.revoked_at = now
         s.revoked_reason = reason
     return len(sessions)
+
+
+def check_new_password(password: str, organisation_id: int, *, field: str) -> None:
+    """TR-SEC-02 strength rule for a new or temporary password; the minimum length is a setting."""
+    min_length = int(get_setting("security.password_min_length", organisation_id=organisation_id))
+    problem = check_password_strength(password, min_length=min_length)
+    if problem:
+        raise AppError(problem, code="weak_password", status_code=422, field=field)
+
+
+def change_password(db: Session, actor: Actor, current: str, new: str) -> None:
+    """The signed-in user changes their own password; clears a pending forced change."""
+    assert actor.user_id is not None
+    user = db.get(AppUser, actor.user_id)
+    assert user is not None
+
+    def event(action: str) -> None:
+        record_event(
+            db,
+            action,
+            organisation_id=user.organisation_id,
+            user_id=user.id,
+            ip_address=actor.ip_address,
+            table_name="app_user",
+            record_id=user.id,
+        )
+
+    if not verify_password(current, user.password_hash):
+        event("password_change_failed")
+        db.commit()
+        raise AppError(
+            "The current password is incorrect.",
+            code="current_password_incorrect",
+            status_code=422,
+            field="current",
+        )
+    check_new_password(new, user.organisation_id, field="new")
+    if verify_password(new, user.password_hash):
+        raise AppError(
+            "Choose a password different from the current one.",
+            code="password_unchanged",
+            status_code=422,
+            field="new",
+        )
+    user.password_hash = hash_password(new)
+    user.must_change_password = False
+    revoke_all_sessions(db, user.id, "password_changed", keep_session_id=actor.session_id)
+    event("password_changed")
+    db.commit()

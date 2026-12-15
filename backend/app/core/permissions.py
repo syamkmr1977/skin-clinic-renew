@@ -5,6 +5,10 @@ Every route declares exactly one access rule through a dependency:
 - ``signed_in()``: any signed-in user (own profile, sign-out),
 - ``public()``: no sign-in (sign-in itself, health).
 
+While a user must change a temporary password (F-02-T02), ``require(...)`` and ``signed_in()``
+refuse with 403 ``password_change_required``; only routes declared with
+``signed_in(allow_pending_password=True)`` (own profile, sign-out, change password) answer.
+
 tests/test_permissions_declared.py fails any route without one. The permission list lives here
 in code and is synced into the ``permission`` table (``python -m app.cli sync-permissions``).
 """
@@ -23,6 +27,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "files.upload": ("files", "Upload files"),
     "files.view": ("files", "Open files (photos, consent pages, reports)"),
     "files.original": ("files", "Download an original image with its embedded details"),
+    "admin.users.view": ("admin", "View users, their roles, branches and departments"),
     "admin.users.manage": ("admin", "Manage users, roles and branches"),
     "admin.settings.manage": ("admin", "Change settings"),
     "admin.branches.view": ("admin", "View branches, outside locations and departments"),
@@ -49,6 +54,7 @@ def require(permission: str) -> Any:
     get_actor = _actor_dependency()
 
     def dependency(actor: Actor = Depends(get_actor)) -> Actor:
+        _refuse_pending_password(actor)
         if not actor.can(permission):
             raise Forbidden("You do not have permission for this action.")
         return actor
@@ -57,10 +63,21 @@ def require(permission: str) -> Any:
     return Depends(dependency)
 
 
-def signed_in() -> Any:
+def _refuse_pending_password(actor: Actor) -> None:
+    if actor.must_change_password:
+        raise Forbidden(
+            "Please change your temporary password before continuing.", code="password_change_required"
+        )
+
+
+def signed_in(*, allow_pending_password: bool = False) -> Any:
+    """Any signed-in user. ``allow_pending_password`` only for the own profile, sign-out and
+    change-password routes, which a user with a temporary password must still reach."""
     get_actor = _actor_dependency()
 
     def dependency(actor: Actor = Depends(get_actor)) -> Actor:
+        if not allow_pending_password:
+            _refuse_pending_password(actor)
         return actor
 
     setattr(dependency, ACCESS_ATTR, ("signed_in", None))
