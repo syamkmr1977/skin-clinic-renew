@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.core.permissions import ACCESS_ATTR
+from app.core.settings_stub import get_setting
 from app.devdata.synthetic import Synthetic
 from app.modules.access.models import AppUser, UserBranch, UserDepartment, UserRole
 from app.modules.audit.models import AuditLog
@@ -439,6 +440,47 @@ def test_reset_password_refuses_a_weak_temporary_password(client, admin, world, 
     assert r.status_code == 422 and r.json()["error"]["code"] == "weak_password"
     db.refresh(desk)
     assert desk.must_change_password is False
+
+
+def test_wrong_current_passwords_lock_the_account_like_sign_in(client, world, db):
+    """F-01's lock-out (REQ-ACC-010) also counts wrong current passwords on change-password."""
+    attempts = int(get_setting("security.lockout_attempts", organisation_id=world.organisation.id))
+    desk = world.users[f"desk_{world.branches[0].code}"]
+    headers = sign_in(client, desk.username)
+    url = f"{AUTH}/change-password"
+    wrong = {"current": "Not-the-one-1", "new": NEW_PASSWORD}
+
+    # A correct current password before the limit resets the counter, as a successful sign-in does.
+    assert client.post(url, headers=headers, json=wrong).status_code == 422
+    db.refresh(desk)
+    assert desk.failed_sign_ins == 1
+    r = client.post(url, headers=headers, json={"current": PASSWORD, "new": "weak"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "weak_password"
+    db.refresh(desk)
+    assert desk.failed_sign_ins == 0 and desk.locked_until is None
+
+    for _ in range(attempts - 1):
+        r = client.post(url, headers=headers, json=wrong)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "current_password_incorrect"
+    db.refresh(desk)
+    assert desk.failed_sign_ins == attempts - 1 and desk.locked_until is None
+
+    r = client.post(url, headers=headers, json=wrong)
+    assert r.status_code == 401 and r.json()["error"]["code"] == "account_locked"
+    db.refresh(desk)
+    assert desk.locked_until is not None
+
+    # Locked: the next call is refused without checking the password, the token no longer works,
+    # every session is ended, and sign-in is refused as locked.
+    r = client.post(url, headers=headers, json={"current": PASSWORD, "new": NEW_PASSWORD})
+    assert r.status_code == 401
+    assert client.get(f"{AUTH}/me", headers=headers).status_code == 401
+    sessions = db.scalars(select(AuthSession).where(AuthSession.user_id == desk.id)).all()
+    assert sessions and all(s.revoked_at is not None for s in sessions)
+    r = client.post(f"{AUTH}/login", json={"login": desk.username, "password": PASSWORD})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "account_locked"
+    actions = [a.action for a in db.scalars(select(AuditLog).where(AuditLog.user_id == desk.id))]
+    assert actions.count("password_change_failed") == attempts + 1 and "account_locked" in actions
 
 
 def test_signed_in_user_changes_their_own_password(app, client, world):
