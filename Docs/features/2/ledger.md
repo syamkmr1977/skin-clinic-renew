@@ -1,5 +1,19 @@
 # Ledger — #2
 
+<!-- dia-profile ledger -->
+```json
+{
+ "feature": 2,
+ "pr": 7,
+ "pushes": "unavailable",
+ "runnerMin": "unavailable",
+ "categoryMin": "unavailable",
+ "productionChanges": 4,
+ "perChangeMin": "unavailable"
+}
+```
+<!-- /dia-profile ledger -->
+
 | UTC time | kind | role | duration | note |
 |---|---|---|---|---|
 | 2026-12-15 06:35 | lane start | coordinator | — | task=5 |
@@ -22,6 +36,6 @@
 | 2026-12-15 07:54 | integrate | coordinator | 34 min | task=6 feature head 2a13eed4a2caa6f7e085d37627971fe00c2779f6; elapsed lane start to integration 34 min (approved P50 2.5 h / P90 3.5 h); agent compute 30 min (approved P50 1.5 h / P90 2.5 h); below the forecast threshold |
 | 2026-12-15 08:19 | verify repair agent | implementation | 11.6 min | task=2 tokens=91119 repair R1-R4 head=9420928 |
 | 2026-12-15 08:20 | review agent | reviewer | 0.8 min | task=2 tokens=65611 verify repair verdict=PASS comment=7728390168 |
-| 2026-12-15 08:20 | verify push | coordinator | — | head a2192b0 (canonical documents, Master PRD 0.1.2) |
+| 2026-12-15 08:20 | verify push | coordinator | — | head a2192b0dd21bc9995d64d3e8b10fe1810bd8f6af (canonical documents, Master PRD 0.1.2) |
 | 2026-12-15 08:20 | verify push | coordinator | — | head 893eae749c691644043a4f0780d102052c3e4e5e (merge of verify repair R1-R4: 4b83b97, 9420928) |
 | 2026-12-15 08:20 | verify push | coordinator | — | head a8f1d4c1fdf3adca1a31c04646146c7ce15ebb3c (codebase state test count) |
