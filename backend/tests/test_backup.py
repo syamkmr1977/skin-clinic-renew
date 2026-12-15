@@ -51,7 +51,8 @@ def _live_counts(engine) -> dict[str, int]:
         counts = {}
         for schema, table in _tables(conn):
             name = table if schema == "public" else f"{schema}.{table}"
-            counts[name] = conn.execute(text(f'SELECT count(*) FROM "{schema}"."{table}"')).scalar_one()
+            sql = f'SELECT count(*) FROM "{schema}"."{table}"'  # noqa: S608 - catalogue names
+            counts[name] = conn.execute(text(sql)).scalar_one()
         return counts
 
 
@@ -141,15 +142,12 @@ def test_backup_writes_a_complete_set_matching_the_database_and_files(
     assert dump.read_bytes()[:5] == b"PGDMP"  # custom format
 
     expected = sorted(
-        {
-            "path": p.relative_to(stored_files).as_posix(),
-            "size": p.stat().st_size,
-            "sha256": _sha256(p),
-        }.items()
+        (p.relative_to(stored_files).as_posix(), p.stat().st_size, _sha256(p))
         for p in stored_files.rglob("*")
         if p.is_file()
     )
-    assert sorted(e.items() for e in manifest["files"]) == expected
+    assert len(expected) == 3
+    assert sorted((e["path"], e["size"], e["sha256"]) for e in manifest["files"]) == expected
     for entry in manifest["files"]:
         copy = folder / "files" / entry["path"]
         assert copy.stat().st_size == entry["size"] and _sha256(copy) == entry["sha256"]

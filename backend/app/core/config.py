@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     # Private file storage (F-01-T06). A folder outside the web root; never served directly.
     FILE_STORAGE_DIR: str = "var/files"
+    # Backup sets (F-01-T09). Git-ignored and outside any web root: a set holds the whole database.
+    BACKUP_DIR: str = "var/backups"
+    # Folder of the PostgreSQL client programs (pg_dump, pg_restore). Empty means PATH.
+    PG_BIN_DIR: str = ""
 
     @property
     def is_production_like(self) -> bool:
