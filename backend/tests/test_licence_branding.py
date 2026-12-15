@@ -50,9 +50,9 @@ def admin(client, world):
     return sign_in(client, world.users["admin"].username)
 
 
-def _user_with(db, world, username, permissions):
-    """A user of ORGA holding only ``permissions`` (seed 3: mobiles distinct from the worlds')."""
-    synthetic = Synthetic(db, seed=3)
+def _user_with(db, world, username, permissions, seed=3):
+    """A user of ORGA holding only ``permissions`` (seeds 3+: mobiles distinct from the worlds')."""
+    synthetic = Synthetic(db, seed=seed)
     role = synthetic.role(world.organisation, f"only_{username.replace('.', '_')}", permissions)
     return synthetic.user(world.organisation, username, PASSWORD, roles=[role], branches=world.branches[:1])
 
@@ -167,7 +167,7 @@ def test_licence_limits_cannot_be_negative(client, admin):
 
 def test_status_is_readable_with_either_view_permission(client, db, world):
     _user_with(db, world, "orga.usersview", ["admin.users.view"])
-    _user_with(db, world, "orga.branchview", ["admin.branches.view"])
+    _user_with(db, world, "orga.branchview", ["admin.branches.view"], seed=5)
     for username in ("orga.usersview", "orga.branchview"):
         headers = sign_in(client, username)
         assert client.get(f"{API}/licence-status", headers=headers).status_code == 200, username

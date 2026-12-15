@@ -1,4 +1,7 @@
-"""Request and response shapes for branches, outside locations and departments (F-02-T01)."""
+"""Request and response shapes for branches, outside locations and departments (F-02-T01), licence
+and branding (F-02-T04)."""
+
+from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -100,4 +103,65 @@ class DepartmentOut(BaseModel):
     code: str
     name: str
     is_active: bool
+    version: int
+
+
+# --- Licence and branding (F-02-T04; REQ-ACC-008, REQ-ACC-009; PRD req. 12, 13) -------------------
+
+ACCENT_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+
+
+class _Put(_In):
+    """A whole-record save: every field is replaced (an omitted field is cleared). ``version`` is
+    the copy the screen loaded (inv#11)."""
+
+    version: int | None = None
+
+
+class LicenceIn(_Put):
+    licence_holder: str | None = Field(default=None, max_length=NAME_LEN)
+    licence_users_allowed: int | None = Field(default=None, ge=0)
+    licence_branches_allowed: int | None = Field(default=None, ge=0)
+    support_ends_on: date | None = None
+
+
+class LicenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    licence_holder: str | None
+    licence_users_allowed: int | None
+    licence_branches_allowed: int | None
+    support_ends_on: date | None
+    version: int
+
+
+class LicenceStatusOut(BaseModel):
+    """Counts against the licence. ``over_*`` is false while the warning setting is off or no
+    limit is set; nothing is ever refused because of it (REQ-ACC-009)."""
+
+    licence_holder: str | None
+    support_ends_on: date | None
+    users_active: int
+    users_allowed: int | None
+    branches_active: int
+    branches_allowed: int | None
+    over_users: bool
+    over_branches: bool
+    warn_enabled: bool
+
+
+class BrandingIn(_Put):
+    """Organisation branding, or a branch's overrides (null = the organisation's value)."""
+
+    display_name: str | None = Field(default=None, max_length=NAME_LEN)
+    logo_file_id: int | None = None
+    accent_colour: str | None = Field(default=None, pattern=ACCENT_PATTERN)
+    bill_header_lines: str | None = None
+
+
+class BrandingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    display_name: str | None
+    logo_file_id: int | None
+    accent_colour: str | None
+    bill_header_lines: str | None
     version: int
