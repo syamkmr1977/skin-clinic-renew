@@ -59,6 +59,14 @@ the system described in `Architecture.summary.md`: FastAPI app in `backend/app` 
      `pg_dump` version, Alembic revision, exact row count per table, and for every file its
      relative path, size and SHA-256; plus the SHA-256 of `database.dump`. The set is written to
      `<name>.partial` and renamed only when complete, so a failed run never looks like a set.
+   - **One snapshot for the dump and the manifest.** The clinic may be writing while the backup
+     runs, so the row counts and the Alembic revision must describe exactly the data in the dump.
+     The command opens one connection, starts a `REPEATABLE READ, READ ONLY` transaction, calls
+     `pg_export_snapshot()`, reads every table's row count and the Alembic revision inside that
+     transaction, then runs `pg_dump --snapshot=<id>` and keeps the transaction open until
+     `pg_dump` has exited; the transaction is then closed in every case, success or failure.
+     Writes are not paused. The file copy is not part of the snapshot: its manifest entries are
+     taken from the copied files themselves, so they always agree with the set.
      After a complete set, sets beyond `backup.keep_sets` (default 14, read through
      `get_setting`, inv#9) are removed oldest first; `.partial` folders older than a day are
      removed too. Exit code non-zero on any failure.
@@ -92,8 +100,10 @@ the system described in `Architecture.summary.md`: FastAPI app in `backend/app` 
   in `settings_stub.DEFAULTS` and moves to the registry with F-03 like the others.
 - **Command line**: `app.cli` subcommand pattern (`sync-permissions`, `bootstrap`,
   `seed-synthetic`) — three more subcommands, same style.
-- **Database access**: `app.core.db.get_sessionmaker` for row counts and the Alembic revision;
-  `psycopg` (installed) for `CREATE/DROP DATABASE` on the scratch database.
+- **Database access**: one SQLAlchemy connection from `app.core.db` (the engine built from
+  `SQLALCHEMY_DATABASE_URI`) holds the exported snapshot and reads the row counts and the
+  Alembic revision inside it; `psycopg` (installed) for `CREATE/DROP DATABASE` on the scratch
+  database.
 - **Vite config** already proxies `/api`; the nginx config copies that rule for the container.
 - Not reused: the `FileStorage` interface has no listing method; the backup reads the local
   storage folder directly. That is correct only for the local driver; the object-storage driver
@@ -179,7 +189,13 @@ No migration, so no database rollback.
   4. restore refuses a non-empty database, a non-empty folder, and the configured database;
   5. restore refuses a set whose dump checksum does not match;
   6. `restore-check` on a good set passes and drops its scratch database;
-  7. `restore-check` on a set with one altered file fails and still drops its scratch database.
+  7. `restore-check` on a set with one altered file fails and still drops its scratch database;
+  8. **writes during the backup:** a test hook, run after the snapshot is exported and before
+     `pg_dump` starts, inserts and deletes rows from a second connection; the manifest counts
+     equal the counts at the snapshot, not after the writes, and `restore-check` on that set
+     passes;
+  9. after a failing `pg_dump` (as in test 2), no backup connection is left open in
+     `pg_stat_activity` (the snapshot transaction was closed).
   Tests 4–7 need `CREATE DATABASE` rights; CI's service user has them; locally see EXT-2-2.
 - **Unchanged behaviour:** the full backend suite, screen tests, and the browser tests at three
   widths run once at the Feature boundary (Verify).
@@ -292,6 +308,7 @@ All decisions are resolved and folded into the sections above.
 | Running lint, types, tests and build on every PR | HARD ENFORCEMENT |
 | Refusing restore into a non-empty or live target | HARD ENFORCEMENT |
 | Writing the dump, file copy and manifest | RECONSTRUCTION / MECHANICS |
+| Binding the manifest counts to the dump's snapshot | HARD ENFORCEMENT |
 | Comparing a restored copy with the manifest | HARD ENFORCEMENT |
 | Removing sets beyond the kept number | RECONSTRUCTION / MECHANICS |
 | Building and running the containers | RECONSTRUCTION / MECHANICS |
