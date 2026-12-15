@@ -149,7 +149,7 @@ and frontend commands; within that bound:
 | Id | Obligation | Owner | Required before | Evidence / status | Blocks |
 |---|---|---|---|---|---|
 | EXT-2-1 | GitHub Actions enabled, minutes available | Product Owner | merge | met: repository public (2026-12-14); Actions enabled; CI runs green on PR #7 | merge |
-| EXT-2-2 | Local PostgreSQL role may create and drop databases | Product Owner | merge | observed at Verify: the role in `TEST_DATABASE_URI` and `SQLALCHEMY_DATABASE_URI` is `postgres` (superuser, CREATEDB); restore tests and the recorded restore check created and dropped databases. For the PO to confirm | merge |
+| EXT-2-2 | Local PostgreSQL role may create and drop databases | Product Owner | merge | met: confirmed by the Product Owner in the Release session on 2026-12-15 ("EXT-2-2 confirmed"); observed at Verify: the role in `TEST_DATABASE_URI` and `SQLALCHEMY_DATABASE_URI` is `postgres` (superuser, CREATEDB); restore tests and the recorded restore check created and dropped databases | merge |
 | EXT-2-3 | Docker running; local PostgreSQL accepting connections from Docker | Product Owner | — | observed: Docker Engine 29.9.2 running; the api container reached `renew_dev` through `host.docker.internal` (#4 AC2) | none |
 
 ## Estimate against actual
