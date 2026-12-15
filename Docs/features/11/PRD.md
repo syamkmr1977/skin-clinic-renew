@@ -43,8 +43,8 @@ administrator is warned, not blocked, when users or branches exceed the licence.
 1. **Branches (T01; REQ-ACC-001).** An administrator creates, edits and deactivates branches with
    code (unique in the organisation), name, address, GSTIN, state, phone and email. Branches are
    never deleted (inv#5). Every change is audited with before and after values (inv#6).
-2. **Outside locations (T01; REQ-LOC-007, D-32).** A branch has a kind: `branch` or
-   `outside_location`. An outside location can be added only while the setting
+2. **Outside locations (T01; REQ-LOC-007, D-32).** A branch has a kind: `clinic` or
+   `outside_location` (the values F-01 already stores). An outside location can be added only while the setting
    `locations.outside_enabled` is on (default **off**); with it off the kind is refused on the
    server and not offered on the screen. F-02 records the kind only; outside-location patients
    and consultations are F-19.
@@ -55,7 +55,8 @@ administrator is warned, not blocked, when users or branches exceed the licence.
 4. **Users (T02; REQ-ACC-002).** An administrator creates and edits users of their organisation
    with full name, username, mobile, email, one or more roles, one or more branches (or "all
    branches", REQ-ACC-004) with a default branch, and zero or more departments of those
-   branches. Username and mobile are unique in the organisation. A user is never deleted.
+   branches. Username and mobile are unique across the system (sign-in names no organisation,
+   as built in F-01). A user is never deleted.
 5. **Block and unblock (T02; REQ-ACC-006).** An administrator blocks or unblocks a user. A blocked
    user cannot sign in, and any session they hold stops working at its next request; their past
    records still show their name (AC-ACC-02). An administrator cannot block themselves.
