@@ -1,26 +1,34 @@
-"""Backup command (F-01-T09 part a; PRD req. 12; tech spec Testing 1-3, 8 (manifest part) and 9).
+"""Backup, restore and restore check (F-01-T09; PRD req. 12-13; tech spec Testing 1-9).
 
 pg_dump reads only committed data, so these tests commit invented data from the synthetic generator
 through their own session and empty every table again afterwards (the test database holds no
 committed rows between tests). PostgreSQL client programs are found through PG_BIN_DIR (empty means
 PATH), as in the application.
+
+Restore tests create their own target databases on the test server, named <test database>_t4_<random>,
+and drop them again in every outcome; restore-check's scratch database is <test database>_restore_check.
+No other database is touched.
 """
 
 import hashlib
 import importlib
 import json
 import re
+import tempfile
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app.core import settings_stub
 from app.core.config import get_settings
+from app.core.db import _normalise
 from app.devdata.synthetic import Synthetic
 from app.modules.access.models import UserBranch
 from app.modules.org.models import Organisation
@@ -28,6 +36,8 @@ from tests.conftest import PASSWORD, TEST_URI
 
 SET_NAME = re.compile(r"^\d{8}-\d{6}$")
 T0 = datetime(2026, 12, 1, 2, 0, 0, tzinfo=UTC)
+TEST_DB = str(make_url(_normalise(TEST_URI)).database)
+SCRATCH_DB = f"{TEST_DB}_restore_check"
 
 
 def _ops() -> ModuleType:
@@ -226,7 +236,9 @@ def test_fourth_backup_with_keep_three_removes_exactly_the_oldest_set(committed,
 # 8 / AC7 ---------------------------------------------------------------------------------------
 
 
-def test_manifest_counts_describe_the_snapshot_not_writes_made_during_the_backup(engine, committed, cli_env):
+def test_manifest_counts_describe_the_snapshot_not_writes_made_during_the_backup(
+    engine, committed, cli_env, no_leftover_scratch
+):
     ops = _ops()
     before = _live_counts(engine)
     with engine.connect() as conn:
@@ -245,6 +257,11 @@ def test_manifest_counts_describe_the_snapshot_not_writes_made_during_the_backup
     assert after["user_branch"] == before["user_branch"] - 1
     assert result.manifest["tables"] == before
     assert result.manifest["alembic_revision"] == revision_before
+
+    # AC7: the set restores to exactly what its manifest says, writes during the backup included.
+    check = ops.run_restore_check(str(result.path))
+    assert check.passed, check.problems
+    assert not _database_exists(SCRATCH_DB) and not check.work_dir.exists()
 
 
 # 9 / AC8 ---------------------------------------------------------------------------------------
@@ -278,3 +295,368 @@ def test_no_backup_connection_is_left_open_after_a_failing_pg_dump(engine, commi
     while _backup_connections(engine) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert _backup_connections(engine) == []
+
+
+# Restore and restore check (F-01-T09 part b) ---------------------------------------------------
+
+
+def _admin_engine():
+    return create_engine(_normalise(TEST_URI), poolclass=NullPool, isolation_level="AUTOCOMMIT")
+
+
+def _uri_for(name: str, host: str | None = None) -> str:
+    url = make_url(_normalise(TEST_URI)).set(database=name)
+    if host is not None:
+        url = url.set(host=host)
+    return url.render_as_string(hide_password=False)
+
+
+def _database_exists(name: str) -> bool:
+    eng = _admin_engine()
+    try:
+        with eng.connect() as conn:
+            found = conn.execute(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name}).first()
+            return found is not None
+    finally:
+        eng.dispose()
+
+
+def _drop_database(name: str) -> None:
+    # Only for databases these tests (or the code under test) created: names are fixed above.
+    assert name.startswith(TEST_DB + "_")
+    eng = _admin_engine()
+    try:
+        with eng.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    finally:
+        eng.dispose()
+
+
+def _relations(name: str) -> list[tuple[str, str]]:
+    eng = create_engine(_uri_for(name), poolclass=NullPool)
+    try:
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT n.nspname, c.relname FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                    "AND n.nspname NOT LIKE 'pg\\_%' ORDER BY 1, 2"
+                )
+            )
+            return [(r[0], r[1]) for r in rows]
+    finally:
+        eng.dispose()
+
+
+def _counts_in(name: str) -> dict[str, int]:
+    eng = create_engine(_uri_for(name), poolclass=NullPool)
+    try:
+        return _live_counts(eng)
+    finally:
+        eng.dispose()
+
+
+def _tree(root: Path) -> list[tuple[str, bytes]]:
+    return sorted((p.relative_to(root).as_posix(), p.read_bytes()) for p in root.rglob("*") if p.is_file())
+
+
+@pytest.fixture
+def target_databases():
+    """Factory of empty databases on the test server; every one is dropped afterwards."""
+    created: list[str] = []
+
+    def make() -> str:
+        name = f"{TEST_DB}_t4_{uuid.uuid4().hex[:8]}"
+        eng = _admin_engine()
+        try:
+            with eng.connect() as conn:
+                conn.execute(text(f'CREATE DATABASE "{name}" TEMPLATE template0'))
+        finally:
+            eng.dispose()
+        created.append(name)
+        return name
+
+    yield make
+    for name in created:
+        _drop_database(name)
+    assert not any(_database_exists(n) for n in created)
+
+
+@pytest.fixture
+def no_leftover_scratch():
+    """restore-check's scratch database must not exist before the test or be left after it."""
+    if _database_exists(SCRATCH_DB):
+        pytest.fail(f"{SCRATCH_DB} exists before the test; not touching a database this run did not create")
+    yield
+    leaked = _database_exists(SCRATCH_DB)
+    if leaked:
+        _drop_database(SCRATCH_DB)  # created during this test, so ours to remove
+    assert not leaked, f"{SCRATCH_DB} was left behind"
+
+
+@pytest.fixture
+def good_set(committed, cli_env) -> Path:
+    return _ops().run_backup(now=T0).path
+
+
+# Restore succeeds into an empty target ----------------------------------------------------------
+
+
+def test_restore_into_an_empty_database_and_folder(good_set, target_databases, tmp_path, capsys):
+    from app.cli import main
+
+    target = target_databases()
+    files_dir = tmp_path / "restored-files"
+    manifest = json.loads((good_set / "manifest.json").read_text(encoding="utf-8"))
+
+    code = main(["restore", str(good_set), "--database-uri", _uri_for(target), "--files-dir", str(files_dir)])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+
+    assert _counts_in(target) == manifest["tables"]
+    assert _tree(files_dir) == _tree(good_set / "files")
+    assert len(_tree(files_dir)) == len(manifest["files"]) == 3
+
+
+# 4 / AC1 ---------------------------------------------------------------------------------------
+
+
+def test_restore_refuses_a_non_empty_target_database(good_set, target_databases, tmp_path, capsys):
+    from app.cli import main
+
+    target = target_databases()
+    eng = create_engine(_uri_for(target), poolclass=NullPool)
+    with eng.begin() as conn:  # one table in a schema other than public is enough to refuse
+        conn.execute(text("CREATE SCHEMA other"))
+        conn.execute(text("CREATE TABLE other.kept (id int)"))
+        conn.execute(text("INSERT INTO other.kept VALUES (1)"))
+    eng.dispose()
+    files_dir = tmp_path / "restored-files"
+
+    code = main(["restore", str(good_set), "--database-uri", _uri_for(target), "--files-dir", str(files_dir)])
+
+    assert code != 0
+    assert "not empty" in capsys.readouterr().err.lower()
+    assert _relations(target) == [("other", "kept")]  # nothing restored
+    assert _counts_in(target) == {"other.kept": 1}
+    assert not files_dir.exists()  # nothing written
+
+
+def test_restore_refuses_a_non_empty_target_folder(good_set, target_databases, tmp_path, capsys):
+    from app.cli import main
+
+    target = target_databases()
+    files_dir = tmp_path / "restored-files"
+    (files_dir / "sub").mkdir(parents=True)
+    (files_dir / "sub" / "existing.txt").write_bytes(b"invented existing content")
+    before = _tree(files_dir)
+
+    code = main(["restore", str(good_set), "--database-uri", _uri_for(target), "--files-dir", str(files_dir)])
+
+    assert code != 0
+    assert "not empty" in capsys.readouterr().err.lower()
+    assert _relations(target) == []  # the database was not written
+    assert _tree(files_dir) == before
+
+
+def test_restore_refuses_a_target_folder_that_is_a_file(good_set, target_databases, tmp_path):
+    ops = _ops()
+    target = target_databases()
+    not_a_folder = tmp_path / "a-file"
+    not_a_folder.write_bytes(b"x")
+    with pytest.raises(ops.BackupError):
+        ops.run_restore(good_set, _uri_for(target), not_a_folder)
+    assert _relations(target) == [] and not_a_folder.read_bytes() == b"x"
+
+
+def test_restore_refuses_the_configured_application_database(engine, good_set, tmp_path, capsys):
+    from app.cli import main
+
+    before = _live_counts(engine)
+    files_dir = tmp_path / "restored-files"
+
+    code = main(["restore", str(good_set), "--database-uri", TEST_URI, "--files-dir", str(files_dir)])
+
+    assert code != 0
+    assert "configured" in capsys.readouterr().err.lower()
+    assert _live_counts(engine) == before
+    assert not files_dir.exists()
+
+
+@pytest.mark.parametrize(("configured_host", "target_host"), [("localhost", "127.0.0.1"), ("127.0.0.1", "")])
+def test_restore_refuses_the_configured_database_under_another_address(
+    good_set, target_databases, tmp_path, monkeypatch, configured_host, target_host
+):
+    """Even when the configured database is empty, another spelling of its address is refused."""
+    ops = _ops()
+    target = target_databases()
+    monkeypatch.setenv("SQLALCHEMY_DATABASE_URI", _uri_for(target, host=configured_host))
+    get_settings.cache_clear()
+    files_dir = tmp_path / "restored-files"
+    target_uri = _uri_for(target, host=target_host or None)
+    if not target_host:
+        url = make_url(target_uri)
+        target_uri = url.set(host=None, port=url.port or 5432).render_as_string(hide_password=False)
+
+    with pytest.raises(ops.BackupError, match="(?i)configured"):
+        ops.run_restore(good_set, target_uri, files_dir)
+    assert _relations(target) == [] and not files_dir.exists()
+
+
+def test_restore_refuses_the_configured_database_by_server_identity(
+    good_set, target_databases, tmp_path, monkeypatch
+):
+    """If the addresses look different (a host alias), the server-side identity still refuses."""
+    ops = _ops()
+    target = target_databases()
+    monkeypatch.setenv("SQLALCHEMY_DATABASE_URI", _uri_for(target))
+    get_settings.cache_clear()
+    monkeypatch.setattr(ops, "same_address", lambda a, b: False)
+    files_dir = tmp_path / "restored-files"
+
+    with pytest.raises(ops.BackupError, match="(?i)configured"):
+        ops.run_restore(good_set, _uri_for(target), files_dir)
+    assert _relations(target) == [] and not files_dir.exists()
+
+
+def test_restore_refuses_an_unknown_format_version(good_set, target_databases, tmp_path):
+    ops = _ops()
+    target = target_databases()
+    manifest_path = good_set / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["format_version"] = 2
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    files_dir = tmp_path / "restored-files"
+
+    with pytest.raises(ops.BackupError, match="format_version"):
+        ops.run_restore(good_set, _uri_for(target), files_dir)
+    assert _relations(target) == [] and not files_dir.exists()
+
+
+# 5 / AC2 ---------------------------------------------------------------------------------------
+
+
+def test_restore_refuses_a_set_whose_dump_checksum_differs(good_set, target_databases, tmp_path, capsys):
+    from app.cli import main
+
+    target = target_databases()
+    with (good_set / "database.dump").open("ab") as fh:
+        fh.write(b"\0")
+    files_dir = tmp_path / "restored-files"
+
+    code = main(["restore", str(good_set), "--database-uri", _uri_for(target), "--files-dir", str(files_dir)])
+
+    assert code != 0
+    assert "sha256" in capsys.readouterr().err.lower()
+    assert _relations(target) == [] and not files_dir.exists()
+
+
+# 6 / AC3 ---------------------------------------------------------------------------------------
+
+
+def test_restore_check_on_a_good_set_passes_and_leaves_nothing_behind(
+    good_set, cli_env, tmp_path, monkeypatch, capsys, no_leftover_scratch
+):
+    from app.cli import main
+
+    work_root = tmp_path / "tmp"
+    work_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(work_root))
+    manifest = json.loads((good_set / "manifest.json").read_text(encoding="utf-8"))
+
+    code = main(["restore-check"])  # no argument: the latest set
+    out = capsys.readouterr()
+
+    assert code == 0, out.out + out.err
+    assert "pass" in out.out.lower()
+    report = json.loads((good_set / "restore-check.json").read_text(encoding="utf-8"))
+    assert report["result"] == "pass" and report["problems"] == []
+    assert report["set"] == good_set.name
+    assert report["tables"] == len(manifest["tables"]) and report["files"] == len(manifest["files"])
+    assert report["rows"] == sum(manifest["tables"].values())
+    assert not _database_exists(SCRATCH_DB)
+    assert list(work_root.iterdir()) == []
+
+
+def test_restore_check_picks_the_latest_set(committed, cli_env, no_leftover_scratch):
+    ops = _ops()
+    ops.run_backup(now=T0)
+    latest = ops.run_backup(now=T0 + timedelta(hours=1)).path
+    result = ops.run_restore_check()
+    assert result.passed, result.problems
+    assert result.report_path == latest / "restore-check.json"
+    assert not (cli_env / T0.strftime("%Y%m%d-%H%M%S") / "restore-check.json").exists()
+
+
+def test_restore_check_refuses_when_the_scratch_database_exists_and_keeps_it(
+    good_set, cli_env, capsys, no_leftover_scratch
+):
+    from app.cli import main
+
+    eng = _admin_engine()
+    with eng.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{SCRATCH_DB}" TEMPLATE template0'))
+    eng.dispose()
+    try:
+        code = main(["restore-check", str(good_set)])
+        assert code != 0
+        assert "exists" in capsys.readouterr().err.lower()
+        assert _database_exists(SCRATCH_DB)  # not ours to drop
+        assert not (good_set / "restore-check.json").exists()
+    finally:
+        _drop_database(SCRATCH_DB)
+
+
+# 7 / AC4 ---------------------------------------------------------------------------------------
+
+
+def test_restore_check_on_a_set_with_one_altered_file_fails_naming_it(
+    good_set, cli_env, tmp_path, monkeypatch, capsys, no_leftover_scratch
+):
+    from app.cli import main
+
+    work_root = tmp_path / "tmp"
+    work_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(work_root))
+    altered = good_set / "files" / "2" / "report.pdf"
+    data = bytearray(altered.read_bytes())
+    data[-1] ^= 0x01  # same size, different content
+    altered.write_bytes(bytes(data))
+
+    code = main(["restore-check", good_set.name])
+    out = capsys.readouterr()
+
+    assert code != 0
+    assert "fail" in out.out.lower() and "2/report.pdf" in out.out
+    report = json.loads((good_set / "restore-check.json").read_text(encoding="utf-8"))
+    assert report["result"] == "fail"
+    assert len(report["problems"]) == 1 and "2/report.pdf" in report["problems"][0]
+    assert not _database_exists(SCRATCH_DB)
+    assert list(work_root.iterdir()) == []
+
+
+def test_restore_check_fails_when_a_table_count_differs_from_the_manifest(good_set, no_leftover_scratch):
+    ops = _ops()
+    manifest_path = good_set / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["tables"]["app_user"] += 1
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = ops.run_restore_check(str(good_set))
+
+    assert not result.passed
+    assert len(result.problems) == 1 and "app_user" in result.problems[0]
+    assert not _database_exists(SCRATCH_DB) and not result.work_dir.exists()
+
+
+def test_restore_check_fails_and_cleans_up_when_the_restore_fails(good_set, no_leftover_scratch):
+    ops = _ops()
+    with (good_set / "database.dump").open("ab") as fh:
+        fh.write(b"\0")
+
+    result = ops.run_restore_check(str(good_set))
+
+    assert not result.passed and "sha256" in result.problems[0].lower()
+    assert json.loads(result.report_path.read_text(encoding="utf-8"))["result"] == "fail"
+    assert not _database_exists(SCRATCH_DB) and not result.work_dir.exists()
