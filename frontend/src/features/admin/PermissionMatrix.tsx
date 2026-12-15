@@ -25,11 +25,13 @@ export function PermissionMatrix() {
   const catalogue = usePermissionCatalogue()
   const queryClient = useQueryClient()
   const headingId = useId()
-  const [edits, setEdits] = useState<Map<number, Set<string>>>(new Map())
+  // Each edited role keeps the version it was loaded at, so a refetch during editing cannot move
+  // the version under the edit: a save then gets 409 instead of overwriting a newer change (inv#11).
+  const [edits, setEdits] = useState<Map<number, { version: number; codes: Set<string> }>>(new Map())
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
 
   const columns = (roles.data ?? []).filter((r) => r.is_active)
-  const granted = (r: Role) => edits.get(r.id) ?? new Set(r.permission_codes)
+  const granted = (r: Role) => edits.get(r.id)?.codes ?? new Set(r.permission_codes)
 
   const toggle = (r: Role, code: string, on: boolean) => {
     setMessage(null)
@@ -38,8 +40,9 @@ export function PermissionMatrix() {
     else next.delete(code)
     setEdits((prev) => {
       const map = new Map(prev)
-      if (same(next, new Set(r.permission_codes))) map.delete(r.id)
-      else map.set(r.id, next)
+      const base = prev.get(r.id)?.version ?? r.version
+      if (base === r.version && same(next, new Set(r.permission_codes))) map.delete(r.id)
+      else map.set(r.id, { version: base, codes: next })
       return map
     })
   }
@@ -50,7 +53,7 @@ export function PermissionMatrix() {
         method: 'PUT',
         json: columns
           .filter((r) => edits.has(r.id))
-          .map((r) => ({ role_id: r.id, version: r.version, permission_codes: [...granted(r)].sort() })),
+          .map((r) => ({ role_id: r.id, version: edits.get(r.id)!.version, permission_codes: [...granted(r)].sort() })),
       }),
     onSuccess: (changed) => {
       queryClient.setQueryData<Role[]>(keys.roles, (old) =>

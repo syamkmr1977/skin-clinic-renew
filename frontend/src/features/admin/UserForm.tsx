@@ -47,14 +47,21 @@ export function UserForm({
   // Roles: the active ones, and any inactive one the user still holds (so it can be removed).
   const roleChoices = roles.filter((r) => r.is_active || roleIds.includes(r.id))
   const branchChoices = branches.filter((b) => b.is_active || branchIds.includes(b.id))
-  const reachable = allBranches ? branchChoices.map((b) => b.id) : branchIds
+  // With all branches the server checks departments against the organisation's active branches.
+  const reachable = allBranches ? branchChoices.filter((b) => b.is_active).map((b) => b.id) : branchIds
   const departmentQueries = useDepartmentsOf(reachable, canSeeDepartments)
   const departments = departmentQueries
     .flatMap((q) => q.data ?? [])
     .filter((d) => d.is_active || departmentIds.includes(d.id))
   const departmentsLoading = departmentQueries.some((q) => q.isPending && q.fetchStatus !== 'idle')
   const codeOf = new Map(branches.map((b) => [b.id, b.code]))
-  const effectiveDefault = defaultBranch !== null && reachable.includes(defaultBranch) ? defaultBranch : (reachable[0] ?? null)
+  // The server accepts a default branch only from branch_ids, which is empty with all branches,
+  // so an all-branches user has no default (the Default branch list is not shown then).
+  const effectiveDefault = allBranches
+    ? null
+    : defaultBranch !== null && branchIds.includes(defaultBranch)
+      ? defaultBranch
+      : (branchIds[0] ?? null)
 
   const toggle = (list: number[], id: number, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id))
 
@@ -166,22 +173,24 @@ export function UserForm({
               ))}
         </ChoiceGroup>
 
-        <Select
-          label="Default branch"
-          className="md:col-span-1"
-          disabled={reachable.length === 0}
-          value={effectiveDefault ?? ''}
-          onChange={(e) => setDefaultBranch(Number(e.target.value))}
-          options={
-            reachable.length === 0
-              ? [{ value: '', label: 'Choose a branch first' }]
-              : reachable.map((id) => ({ value: id, label: branchChoices.find((b) => b.id === id)?.name ?? `#${id}` }))
-          }
-          hint="Opens first after sign-in"
-        />
+        {allBranches ? null : (
+          <Select
+            label="Default branch"
+            className="md:col-span-1"
+            disabled={branchIds.length === 0}
+            value={effectiveDefault ?? ''}
+            onChange={(e) => setDefaultBranch(Number(e.target.value))}
+            options={
+              branchIds.length === 0
+                ? [{ value: '', label: 'Choose a branch first' }]
+                : branchIds.map((id) => ({ value: id, label: branchChoices.find((b) => b.id === id)?.name ?? `#${id}` }))
+            }
+            hint="Opens first after sign-in"
+          />
+        )}
 
         {canSeeDepartments ? (
-          <ChoiceGroup legend="Departments" className="md:col-span-2">
+          <ChoiceGroup legend="Departments" className={allBranches ? 'md:col-span-3' : 'md:col-span-2'}>
             {departmentsLoading ? (
               <Hint>Loading departments…</Hint>
             ) : departments.length === 0 ? (
