@@ -206,6 +206,33 @@ describe('Users and roles', () => {
     expect(call?.headers['Idempotency-Key']).toBeTruthy()
   })
 
+  it('sends no default branch for an all-branches user, on create and on edit (correction F1)', async () => {
+    const fetch = adminApi(
+      on('POST', '/admin/users', () => json(201, user({ id: 9, full_name: 'Every Branch Person', all_branches: true, branch_ids: [] }))),
+      on('PATCH', '/admin/users/1', () => json(200, USERS[0])),
+    )
+    renderApp('/admin/users')
+    await screen.findByText('Desk Person')
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }))
+    let d = within(await screen.findByRole('dialog', { name: 'New user' }))
+    await userEvent.type(d.getByLabelText(/Full name/), 'Every Branch Person')
+    await userEvent.type(d.getByLabelText(/Username/), 'every.branch')
+    await userEvent.click(d.getByRole('checkbox', { name: 'Receptionist' }))
+    await userEvent.click(d.getByRole('checkbox', { name: 'All branches' }))
+    expect(d.queryByLabelText('Default branch')).not.toBeInTheDocument()
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/admin/users')).toHaveLength(1))
+    expect(callsTo(fetch, 'POST', '/admin/users')[0]?.body).toMatchObject({ all_branches: true, branch_ids: [], default_branch_id: null })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // An existing all-branches user whose record still names a default branch (fixture: 11).
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Test Admin' }))
+    d = within(await screen.findByRole('dialog', { name: 'Edit user · Test Admin' }))
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(callsTo(fetch, 'PATCH', '/admin/users/1')).toHaveLength(1))
+    expect(callsTo(fetch, 'PATCH', '/admin/users/1')[0]?.body).toMatchObject({ all_branches: true, branch_ids: [], default_branch_id: null })
+  })
+
   it('checks the user form on the screen before calling the server', async () => {
     const fetch = adminApi()
     renderApp('/admin/users')
@@ -312,6 +339,28 @@ describe('Permissions by role', () => {
     expect(await screen.findByText('This change would leave no one able to manage users and roles.')).toBeInTheDocument()
     expect(t.getByRole('checkbox', { name: 'Manage users · Organisation admin' })).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Save permissions' })).toBeEnabled()
+  })
+
+  it('sends the version each role was loaded at, even after the roles list refetches (correction F2)', async () => {
+    let roles = ROLES
+    const fetch = adminApi(
+      on('GET', '/admin/roles', () => json(200, roles)),
+      on('PUT', '/admin/roles/matrix', () => json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else. Reload it and try again.' } })),
+    )
+    const { client } = renderApp('/admin/users')
+    const t = within(await screen.findByRole('table', { name: 'Permissions by role' }))
+    await userEvent.click(t.getByRole('checkbox', { name: 'Manage users · Receptionist' }))
+    // Another administrator changes the Receptionist role; the list refetches during the edit.
+    roles = [ROLES[0]!, { ...ROLES[1]!, permission_codes: ['admin.users.view'], version: 9 }]
+    const before = callsTo(fetch, 'GET', '/admin/roles').length
+    await client.invalidateQueries({ queryKey: ['admin', 'roles'] })
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/admin/roles').length).toBeGreaterThan(before))
+    expect(t.getByRole('checkbox', { name: 'Manage users · Receptionist' })).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    expect(await screen.findByText('This record was changed by someone else. Reload it and try again.')).toBeInTheDocument()
+    expect(callsTo(fetch, 'PUT', '/admin/roles/matrix')[0]?.body).toEqual([
+      { role_id: 2, version: 3, permission_codes: ['admin.users.manage'] },
+    ])
   })
 
   it('discards unsaved edits', async () => {
