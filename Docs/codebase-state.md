@@ -27,7 +27,7 @@ Nothing is in production yet. Everything below runs in development only (API 803
 - **CI (T08 a):** workflow `CI`, jobs `Backend` and `Frontend`, green on draft PR #7.
 - **Containers (T08 b):** Docker compose with `api` and `web`; database outside Docker; no migration on start.
 - **Backup and restore (T09):** `backup`, `restore`, `restore-check` commands; 14 sets kept by default (setting); daily Windows scheduled task documented for the development machine.
-- **Checks:** 81 backend tests (57 before F-01's T08/T09 plus 24 backup and restore tests), 20 screen tests, 6 browser tests.
+- **Checks:** 84 backend tests (57 before F-01's T08/T09 plus 27 backup and restore tests), 20 screen tests, 6 browser tests.
 
 ## Built, not wired
 
