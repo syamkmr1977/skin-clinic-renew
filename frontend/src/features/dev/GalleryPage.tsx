@@ -1,14 +1,34 @@
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardFoot, CardHead } from '../../components/ui/Card'
-import { Badge, Note, PageHeader } from '../../components/ui/Misc'
+import { Checkbox } from '../../components/ui/Checkbox'
+import { ChoiceGroup } from '../../components/ui/ChoiceGroup'
+import { DataTable, GrantMark, GroupRow, NameCell, RowActions, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
+import { Dialog } from '../../components/ui/Dialog'
+import { FilterBar } from '../../components/ui/FilterBar'
+import { Badge, Hint, Note, PageHeader } from '../../components/ui/Misc'
+import { Select } from '../../components/ui/Select'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
 import { TextField } from '../../components/ui/TextField'
+import { matchesSearch } from '../../lib/search'
+
+type Sample = { id: number; name: string; code: string; active: boolean }
+const SAMPLES: Sample[] = [
+  { id: 1, name: 'Sample one', code: 'S1', active: true },
+  { id: 2, name: 'Sample two', code: 'S2', active: true },
+  { id: 3, name: 'Sample three', code: 'S3', active: false },
+]
 
 // Development only: every shared component in one place, to check the look against the approved
 // prototype at desktop, tablet and mobile widths before screens use it. Invented text only.
 export function GalleryPage() {
   const [busy, setBusy] = useState(false)
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [dialog, setDialog] = useState(false)
+  const rows = SAMPLES.filter(
+    (r) => matchesSearch(search, r.name, r.code) && (filter === 'all' || (filter === 'off' ? !r.active : r.active)),
+  )
   return (
     <>
       <PageHeader
@@ -84,6 +104,118 @@ export function GalleryPage() {
           <ErrorState message="Cannot reach the server." onRetry={() => undefined} />
         </Card>
       </div>
+      <Card>
+        <CardHead title="Filter bar" />
+        <FilterBar
+          searchLabel="Search samples"
+          search={search}
+          onSearch={setSearch}
+          chips={[
+            { value: 'all', label: 'All', count: SAMPLES.length },
+            { value: 'on', label: 'Active', count: SAMPLES.filter((r) => r.active).length },
+            { value: 'off', label: 'Inactive', count: SAMPLES.filter((r) => !r.active).length },
+          ]}
+          filter={filter}
+          onFilter={setFilter}
+          shown={rows.length}
+          unit={['sample', 'samples']}
+        />
+      </Card>
+      <Card>
+        <CardHead title="Data table" />
+        <DataTable
+          label="Sample rows"
+          rows={rows}
+          rowKey={(r) => r.id}
+          muted={(r) => !r.active}
+          empty={<EmptyState title="Nothing matches">Change the search or the filter.</EmptyState>}
+          columns={[
+            { key: 'name', header: 'Name', cell: (r) => <NameCell name={r.name} sub={r.code} /> },
+            { key: 'status', header: 'Status', cell: (r) => <Badge tone={r.active ? 'teal' : 'grey'}>{r.active ? 'Active' : 'Inactive'}</Badge> },
+            {
+              key: 'actions',
+              header: 'Actions',
+              hideHeader: true,
+              align: 'right',
+              cell: (r) => (
+                <RowActions>
+                  <Button size="sm" aria-label={`Edit ${r.name}`}>
+                    Edit
+                  </Button>
+                </RowActions>
+              ),
+            },
+          ]}
+        />
+      </Card>
+      <div className="grid gap-[18px] xl:grid-cols-2">
+        <Card>
+          <CardHead title="Checkbox and select" />
+          <CardBody className="flex flex-col gap-4">
+            <div className="flex flex-wrap gap-4">
+              <Checkbox label="Sample choice" defaultChecked />
+              <Checkbox label="Disabled choice" disabled />
+            </div>
+            <ChoiceGroup legend="Choice group" error="Pick at least one">
+              <Checkbox variant="chip" label="Chip choice" defaultChecked />
+              <Checkbox variant="chip" label="Another chip" />
+            </ChoiceGroup>
+            <Hint>A hint: a short muted line of help.</Hint>
+            <Select
+              label="Sample list"
+              hint="Pick one"
+              options={[
+                { value: 'a', label: 'First option' },
+                { value: 'b', label: 'Second option' },
+              ]}
+            />
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHead title="Dialog" />
+          <CardBody>
+            <Button onClick={() => setDialog(true)}>Open a dialog</Button>
+          </CardBody>
+        </Card>
+      </div>
+      <Card>
+        <CardHead title="Grid with groups" />
+        <TableScroll>
+          <table aria-label="Sample grid" className={tableClass}>
+            <thead>
+              <tr>
+                <th scope="col" className={`${thClass} text-left`}>Item</th>
+                <th scope="col" className={`${thClass} text-center`}>Column A</th>
+                <th scope="col" className={`${thClass} text-center`}>Column B</th>
+              </tr>
+            </thead>
+            <tbody>
+              <GroupRow title="Sample group" span={3} />
+              <tr>
+                <td className={tdClass}><SubText text="Sample item" sub="sample.code" /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
+              </tr>
+            </tbody>
+          </table>
+        </TableScroll>
+      </Card>
+      {dialog ? (
+        <Dialog
+          title="Sample dialog"
+          onClose={() => setDialog(false)}
+          footer={
+            <>
+              <Button onClick={() => setDialog(false)}>Cancel</Button>
+              <Button variant="primary" onClick={() => setDialog(false)}>
+                Save
+              </Button>
+            </>
+          }
+        >
+          <TextField label="Sample field" />
+        </Dialog>
+      ) : null}
     </>
   )
 }

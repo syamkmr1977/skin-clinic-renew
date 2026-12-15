@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { GalleryPage } from '../features/dev/GalleryPage'
 import { initials } from '../lib/format'
 import { visibleMenu } from './layout/menu'
 import { Button } from './ui/Button'
@@ -54,5 +55,53 @@ describe('shared components', () => {
   it('initials ignore a title', () => {
     expect(initials('Dr. Test Person')).toBe('TP')
     expect(initials('Single')).toBe('S')
+  })
+
+  it('Setup entries follow admin.users.view and admin.branches.view', () => {
+    const labels = (perms: string[]) =>
+      visibleMenu((p) => perms.includes(p), false).flatMap((g) => g.items.map((i) => i.label))
+    expect(labels(['admin.users.view'])).toContain('Users & roles')
+    expect(labels(['admin.users.view'])).not.toContain('Branches & locations')
+    expect(labels(['admin.branches.view'])).toContain('Branches & locations')
+    expect(labels(['admin.branches.view'])).not.toContain('Users & roles')
+    expect(visibleMenu((p) => p === 'admin.users.view', false).find((g) => g.items.some((i) => i.label === 'Users & roles'))?.title).toBe('Setup')
+  })
+})
+
+describe('gallery: components added in F-02', () => {
+  it('shows the data table, filter bar, checkbox, select and dialog', () => {
+    render(<GalleryPage />)
+    for (const title of ['Data table', 'Filter bar', 'Checkbox and select', 'Dialog']) {
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
+    }
+    expect(screen.getByRole('table', { name: 'Sample rows' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Sample choice' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Sample list' })).toBeInTheDocument()
+  })
+
+  it('filter bar narrows the sample rows and marks the pressed chip', async () => {
+    render(<GalleryPage />)
+    const table = screen.getByRole('table', { name: 'Sample rows' })
+    const before = within(table).getAllByRole('row').length
+    const chips = screen.getByRole('group', { name: 'Filter' })
+    const inactive = within(chips).getByRole('button', { name: /Inactive/ })
+    await userEvent.click(inactive)
+    expect(inactive).toHaveAttribute('aria-pressed', 'true')
+    expect(within(table).getAllByRole('row').length).toBeLessThan(before)
+    await userEvent.click(within(chips).getByRole('button', { name: /All/ }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search samples' }), 'zzz-nothing')
+    expect(screen.getByText('Nothing matches')).toBeInTheDocument()
+  })
+
+  it('dialog opens with focus inside, closes on Escape and returns focus', async () => {
+    render(<GalleryPage />)
+    const open = screen.getByRole('button', { name: 'Open a dialog' })
+    await userEvent.click(open)
+    const dialog = screen.getByRole('dialog', { name: 'Sample dialog' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(open).toHaveFocus()
   })
 })

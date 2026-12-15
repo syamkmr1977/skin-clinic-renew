@@ -38,6 +38,11 @@ export function Note({ tone = 'warn', children }: { tone?: keyof typeof NOTE; ch
   )
 }
 
+/** A short muted line of help under or beside a control. */
+export function Hint({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <p className={`m-0 text-[12.5px] text-muted ${className}`}>{children}</p>
+}
+
 export function Avatar({ name }: { name: string }) {
   return (
     <span
