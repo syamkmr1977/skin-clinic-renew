@@ -87,3 +87,20 @@ $env:E2E_LOGIN="..."; $env:E2E_PASSWORD="..."; $env:E2E_SCREENSHOTS="C:\temp\sho
 The UI gallery at http://localhost:5180/dev/ui shows every shared component (development only).
 
 Ports for this build: API 8030, web 5180 (the earlier app keeps 8022 and 5175).
+
+## Pipeline
+
+GitHub Actions workflow `CI` (`.github/workflows/ci.yml`) runs on every pull request to `develop`
+(opened, updated, reopened, or a draft marked ready for review), on every push to `develop`, and
+by hand. A pull request is releasable only when both jobs pass at its head:
+
+- **Backend** — Python 3.12 and a throwaway `postgres:15` service with an empty `renew_test`
+  database: `ruff check .`, `ruff format --check .`, `mypy app scripts`, `alembic upgrade head`
+  (its own step, proving the migrations apply to an empty database), then `pytest --cov=app`.
+- **Frontend** — Node 22: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`,
+  `npm run build`.
+
+The pipeline uses no repository secret, `.env` file or real data: the JWT key is generated in the
+job for each run and masked, and the tests use invented data only. The browser checks
+(Playwright, three widths) are not part of the pipeline; they stay a local sign-off step for
+screen features (see *Screens (local)* above).
