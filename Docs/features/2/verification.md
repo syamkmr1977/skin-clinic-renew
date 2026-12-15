@@ -1,18 +1,22 @@
 ---
-verifiedRevision: d3cbf4a6c2faf74850927c38051eca3a8e931142
+verifiedRevision: 9e4d3bda7a07cb589f7aef90a9ebedd410e43a4a
 ---
 
 # Verification — F-01 Foundation and delivery pipeline (#2)
 
 Produced by `Verify Feature #2` against the Feature-branch head above. Scope: the approved planning
 package `8bdf68b9…26b5` (PRD `2f0a9ac`, tech spec `2c37cdf`, tasks #3–#6), accepted on #2
-(review 7725951116, decision 7725982015). Draft PR #7.
+(review 7725951116, decision 7725982015). PR #7.
+
+Re-run after final-acceptance review 7730606340 (changes-requested, S1: no prototype sign-off
+evidence for requirement 8). This run adds that evidence and the Product Owner's sign-off.
 
 ## Verified revision
 
 `verifiedRevision` is the Feature-branch head this report was produced against. Its product code
-equals that of `0e6ce9b` (only `Docs/features/2/ledger.md` changed after it), where CI run
-49496413447 passed both required jobs.
+equals that of `0e6ce9b` (after it only `Docs/features/2/ledger.md`, `verification.md` and the
+sign-off screenshots under `Docs/features/2/signoff/` changed), where CI run 49496413447 passed
+both required jobs; CI run 49497181979 passed again at `a1c8e13`.
 
 ## Per-requirement checklist
 
@@ -27,7 +31,7 @@ Every approved requirement of `Docs/features/2/PRD.md` at the scope revision.
 | 5 | Audit row with before/after in the same transaction | T05 (built) | `tests/test_audit.py` | satisfied |
 | 6 | Private files, signed expiring links, viewing copy without location | T06 (built) | `tests/test_files.py` (10 tests) | satisfied |
 | 7 | Shared version and idempotency checks exist and are tested | T04/T05 (built) | `tests/test_core.py`, `tests/test_model_rules.py` | satisfied |
-| 8 | App shell from the prototype, permission-filtered menu, states, keyboard access, three widths | T07 (built) | Vitest 20/20 (CI); Playwright 6/6 at desktop, tablet, mobile (local, this Verify) | satisfied |
+| 8 | App shell from the prototype, permission-filtered menu, states, keyboard access, three widths | T07 (built) | Vitest 20/20 (CI); Playwright 6/6 at desktop, tablet, mobile (local); screenshots beside the prototype at the three widths, differences approved by the Product Owner (section **Prototype sign-off** below) | satisfied |
 | 9 | Separate test database, invented data, generator | T10 part (built) | `tests/conftest.py` `*_test` guard (refusal shown in #3 AC5); `tests/test_synthetic.py` | satisfied |
 | 10 | CI workflow `CI`, jobs `Backend` and `Frontend`, on PRs to `develop` incl. ready-for-review, no secrets | #3 T1: `7e7f171`, `6b0f701` (merge `b4b63c6`) | Runs 49484308054 (`abc484c`) and 49496413447 (`0e6ce9b`) green; every step ran; `alembic upgrade head` on the empty service database; reviews 7726567559, 7726617278 | satisfied |
 | 11 | Docker compose: api and screens; database outside; no migration on start | #4 T2: `940de2f` (merge `d9d6abc`) | Live checks on built images and running containers (build, health and sign-in through `web`, no secrets in images or history, non-root, dot-file and listing probes, only two ports, unchanged schema fingerprint); review 7727052200 | satisfied |
@@ -53,6 +57,37 @@ Every approved requirement of `Docs/features/2/PRD.md` at the scope revision.
 | `develop` and `main` only merged or pushed by the PO | No push to either; work on `feature/F-01-foundation` and local task branches | satisfied |
 | No real data, no production, no DNS | Invented data only; nothing deployed | satisfied |
 
+## Prototype sign-off (PRD requirement 8, CLAUDE.md UI standard)
+
+Screenshots taken at Verify by the browser tests with `E2E_SCREENSHOTS` set (invented E2E account),
+at desktop 1440 px, tablet 1024 px and mobile 390 px, beside the approved prototype
+(`Renew-Prototype.html`, approved 10 Dec 2026) rendered at the same widths. Commit `3aa8b6e`:
+
+| Width | Side by side | App | Prototype |
+|---|---|---|---|
+| Desktop 1440 px | [compare](signoff/compare-desktop-3-home.png) | [home](signoff/app/desktop-3-home.png), [sign-in](signoff/app/desktop-1-sign-in.png), [sign-in errors](signoff/app/desktop-2-sign-in-errors.png), [gallery](signoff/app/desktop-5-gallery.png) | [home](signoff/prototype/desktop-3-home.png) |
+| Tablet 1024 px | [compare](signoff/compare-tablet-3-home.png) | [home](signoff/app/tablet-3-home.png), [sign-in](signoff/app/tablet-1-sign-in.png), [sign-in errors](signoff/app/tablet-2-sign-in-errors.png), [gallery](signoff/app/tablet-5-gallery.png) | [home](signoff/prototype/tablet-3-home.png) |
+| Mobile 390 px | [compare](signoff/compare-mobile-3-home.png), [menu open](signoff/compare-mobile-4-menu-open.png) | [home](signoff/app/mobile-3-home.png), [menu open](signoff/app/mobile-4-menu-open.png), [sign-in](signoff/app/mobile-1-sign-in.png), [sign-in errors](signoff/app/mobile-2-sign-in-errors.png), [gallery](signoff/app/mobile-5-gallery.png) | [home](signoff/prototype/mobile-3-home.png), [menu open](signoff/prototype/mobile-4-menu-open.png) |
+
+**Matches the prototype:** sidebar (brand mark, name and branch line, active item with its left bar,
+section labels); full sidebar on desktop, icon rail on tablet, Menu button on mobile; welcome
+banner, cards, colours and type from the shared theme.
+
+**Differences, shown to the Product Owner and approved** (in the Verify session on 2026-12-15, in
+the PO's words: "approve all five, continue"):
+
+1. Top bar: the prototype's patient search, notifications and Tour come with later features; its
+   "View as" role switch is a prototype demo aid. The app shows the branch picker, the user and
+   Sign out, which F-01 requires and the prototype does not draw.
+2. Home content: the prototype's "Today" dashboard belongs to a later feature; at F-01 the home
+   screen is a welcome banner with the branch and an empty state.
+3. Mobile menu: opens as a panel under the top bar over the page (Esc closes it, focus returns to
+   the Menu button) instead of inline above the page.
+4. Mobile top bar: Menu, branch picker, initials and sign-out on one row instead of three; a long
+   branch name is shortened with an ellipsis.
+5. Sign-in: the prototype has no sign-in screen; the app's centred card with labelled fields and
+   per-field errors is approved as built.
+
 ## Recorded backup and restore check (PRD requirement 13)
 
 Run at Verify from the main checkout, against `renew_dev` (invented data), with
@@ -71,6 +106,7 @@ Run at Verify from the main checkout, against `renew_dev` (invented data), with
 | Gap | Classification | Action |
 |---|---|---|
 | Non-trigger defects from the task reviews (#5 F1, F3; #6 F1, F3) | in-scope | Repaired at Verify: RED `4b83b97`, fix `9420928`, merged `893eae7`; fresh delta review PASS (7728390168) |
+| Final acceptance S1 (7730606340): prototype sign-off evidence missing for requirement 8 | in-scope (evidence only, no code change) | Screenshots at three widths beside the prototype (`3aa8b6e`); differences 1–5 approved by the Product Owner; recorded above |
 | none open | — | — |
 
 ## Departures from the tech spec (approved within the task reviews)
@@ -98,7 +134,9 @@ and frontend commands; within that bound:
 - **Run locally at Verify**, not covered by CI:
   - `python scripts/gen_data_dictionary.py --check` → exit 0.
   - Playwright, `npx playwright test` against the dev servers (API 8030, screens 5180, started and
-    stopped by Verify) with an invented E2E account → **6 passed** (desktop, tablet, mobile × 2).
+    stopped by Verify) with an invented E2E account → **6 passed** (desktop, tablet, mobile × 2). Re-run on
+    2026-12-15 with `E2E_SCREENSHOTS` for the prototype sign-off → **6 passed**; servers again
+    started and stopped by Verify.
   - Recorded backup and restore check on `renew_dev` → PASS (section above). Named risk: a backup
     that cannot be restored (REQ-NFR-009).
 - **Cited as still valid (unchanged files since):** the container checks of #4 (images, history,
@@ -134,4 +172,5 @@ All actuals are well below P50; no forecast threshold was reached. Two ledger `i
 ## Verdict
 
 **Ready for final acceptance.** Every approved requirement traces to implementation and passing
-evidence; no in-scope gap is open; carried findings are #8, #9, #10 (triage comment 7728462156).
+evidence; requirement 8 now carries the prototype sign-off that final-acceptance finding S1 asked
+for; no in-scope gap is open; carried findings are #8, #9, #10 (triage comment 7728462156).
