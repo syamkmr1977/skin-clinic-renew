@@ -1,8 +1,9 @@
 """Users, blocking and password reset (F-02-T02; REQ-ACC-002, REQ-ACC-006; PRD req. 4-6, 15).
 
 - Users are read through ``scoped`` to the actor's organisation; system accounts are not managed
-  here. An administrator without "all branches" sees and manages only users whose branches all lie
-  within their own, and assigns only branches they hold: anything else answers 404 (inv#2).
+  here. An administrator without "all branches" sees and manages only users who hold at least one
+  of their branches and none outside them, and assigns only branches they hold: anything else
+  answers 404 (inv#2).
 - Roles, branches and departments sent for a user are looked up in the actor's organisation and
   branches (404 otherwise); departments must belong to one of the user's branches.
 - Link rows (roles, branches, departments) are deactivated, never deleted (inv#5); a change of
@@ -47,17 +48,28 @@ def _invalid(message: str, code: str, field: str) -> AppError:
 def _user_query(actor: Actor) -> Select[AppUser]:
     query = scoped(select(AppUser), AppUser, actor).where(AppUser.is_system.is_(False))
     if not actor.all_branches:
-        outside = (
-            select(UserBranch.id)
-            .join(Branch, Branch.id == UserBranch.branch_id)
-            .where(
-                UserBranch.user_id == AppUser.id,
-                UserBranch.is_active.is_(True),
-                Branch.is_active.is_(True),
-                UserBranch.branch_id.not_in(actor.branch_ids),
+        # A branch-limited administrator sees a user only when the user holds at least one of the
+        # administrator's branches and none outside them. A user with no active link to an active
+        # branch belongs to no administrator's branches: only an all-branches administrator sees
+        # them (inv#2; T2 review finding F2).
+        def held_link(*conditions: Any) -> Any:
+            return (
+                select(UserBranch.id)
+                .join(Branch, Branch.id == UserBranch.branch_id)
+                .where(
+                    UserBranch.user_id == AppUser.id,
+                    UserBranch.is_active.is_(True),
+                    Branch.is_active.is_(True),
+                    *conditions,
+                )
+                .exists()
             )
+
+        query = query.where(
+            AppUser.all_branches.is_(False),
+            held_link(UserBranch.branch_id.in_(actor.branch_ids)),
+            ~held_link(UserBranch.branch_id.not_in(actor.branch_ids)),
         )
-        query = query.where(AppUser.all_branches.is_(False), ~outside.exists())
     return query
 
 
