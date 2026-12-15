@@ -10,6 +10,7 @@
 - Blocking and a password reset end every session at once; temporary passwords are checked
   against the strength rule and stored only as a hash (inv#7). Audit rows come from the session
   hook (``password_hash`` masked) plus explicit ``password_reset`` events (inv#6).
+- A change of a user's roles and a block run under the lock-out guard (``guard.py``, F-02-T03).
 """
 
 from collections import defaultdict
@@ -25,6 +26,7 @@ from app.core.request_context import Actor
 from app.core.scoping import ensure_visible, scoped
 from app.core.security import hash_password
 from app.core.versioning import check_version
+from app.modules.access.guard import admin_must_remain
 from app.modules.access.models import AppUser, Role, UserBranch, UserDepartment, UserRole
 from app.modules.access.schemas import UserCreate, UserOut, UserUpdate
 from app.modules.audit.service import record_event
@@ -313,6 +315,12 @@ def create_user(db: Session, actor: Actor, data: UserCreate) -> UserOut:
 
 
 def update_user(db: Session, actor: Actor, user_id: int, data: UserUpdate) -> UserOut:
+    # A change of roles may remove the last administrator: refused and undone (F-02-T03).
+    with admin_must_remain(db, actor.organisation_id):
+        return _update_user(db, actor, user_id, data)
+
+
+def _update_user(db: Session, actor: Actor, user_id: int, data: UserUpdate) -> UserOut:
     user = get_user(db, actor, user_id)
     check_version(user, data.version)
     sent = data.model_fields_set
@@ -374,11 +382,13 @@ def block_user(db: Session, actor: Actor, user_id: int) -> UserOut:
     user = get_user(db, actor, user_id)
     if user.id == actor.user_id:
         raise _invalid("You cannot block your own account.", "cannot_block_self", "id")
-    if not user.is_blocked:
-        user.is_blocked = True
+    # Blocking the last administrator is refused and undone, sessions included (F-02-T03).
+    with admin_must_remain(db, actor.organisation_id):
+        if not user.is_blocked:
+            user.is_blocked = True
+            db.flush()
+        revoke_all_sessions(db, user.id, "blocked")
         db.flush()
-    revoke_all_sessions(db, user.id, "blocked")
-    db.flush()
     db.refresh(user)
     return user_out(db, user)
 

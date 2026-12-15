@@ -1,4 +1,5 @@
-"""Request and response shapes for users, blocking and password reset (F-02-T02).
+"""Request and response shapes for users, blocking and password reset (F-02-T02), and for roles
+and the permission matrix (F-02-T03).
 
 Passwords are accepted on the way in only; no response carries one (inv#7).
 """
@@ -7,7 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.base import NAME_LEN
+from app.models.base import CODE_LEN, NAME_LEN
 
 
 class _In(BaseModel):
@@ -78,3 +79,63 @@ class UserOut(BaseModel):
     is_active: bool
     last_sign_in_at: datetime | None
     version: int
+
+
+# --- Roles and the permission matrix (F-02-T03) -------------------------------------------------
+
+
+class RoleCreate(_In):
+    code: str = Field(min_length=1, max_length=CODE_LEN, pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(min_length=1, max_length=NAME_LEN)
+    description: str | None = Field(default=None, max_length=500)
+
+    _blank = field_validator("description")(_blank_to_none)
+
+
+class RoleUpdate(_In):
+    """Rename, describe, deactivate or reactivate. The code never changes."""
+
+    version: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=NAME_LEN)
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+    _blank = field_validator("description")(_blank_to_none)
+
+    @field_validator("name", "is_active")
+    @classmethod
+    def _required_fields_are_not_cleared(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be empty")
+        return value
+
+
+class RoleOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    description: str | None
+    is_active: bool
+    is_seeded: bool
+    permission_codes: list[str]
+    version: int
+
+
+class MatrixEntry(_In):
+    """One role column of the matrix: the codes it should hold, and the version the screen loaded."""
+
+    role_id: int
+    version: int | None = None
+    permission_codes: list[str] = Field(max_length=500)
+
+
+class PermissionOut(BaseModel):
+    id: int
+    code: str
+    description: str
+
+
+class PermissionGroupOut(BaseModel):
+    module: str
+    title: str
+    permissions: list[PermissionOut]

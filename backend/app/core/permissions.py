@@ -21,7 +21,8 @@ from fastapi import Depends
 from app.core.errors import Forbidden
 from app.core.request_context import Actor
 
-# code -> (module, description). Features add their own entries.
+# code -> (module, description). Features add their own entries, with their default roles in
+# DEFAULT_ROLES and, for a new module, its title in MODULE_TITLES (inv#9).
 PERMISSIONS: dict[str, tuple[str, str]] = {
     "audit.view": ("audit", "View the activity history"),
     "files.upload": ("files", "Upload files"),
@@ -35,6 +36,32 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "admin",
         "Add, edit and deactivate branches, outside locations and departments",
     ),
+    "admin.roles.manage": ("admin", "Add, rename and deactivate roles and change their permissions"),
+}
+
+# module -> title shown above its permissions in the matrix editor.
+MODULE_TITLES: dict[str, str] = {
+    "admin": "Branches, users, roles, settings",
+    "audit": "Activity history",
+    "files": "Files",
+}
+
+# code -> the seeded roles (app.modules.access.defaults.SEEDED_ROLES) that get it by default
+# (Master PRD §3.2). ``sync-permissions`` grants a code to these roles only in the run that first
+# inserts the code, and a newly created seeded role gets all of its defaults; an administrator's
+# later changes are never undone.
+DEFAULT_ROLES: dict[str, tuple[str, ...]] = {
+    "audit.view": ("admin", "manager"),
+    # The features that use files grant them to their roles.
+    "files.upload": ("admin",),
+    "files.view": ("admin",),
+    "files.original": ("admin",),
+    "admin.users.view": ("admin", "manager"),
+    "admin.users.manage": ("admin",),
+    "admin.settings.manage": ("admin",),
+    "admin.branches.view": ("admin", "manager"),
+    "admin.branches.manage": ("admin",),
+    "admin.roles.manage": ("admin",),
 }
 
 ACCESS_ATTR = "__access_rule__"
