@@ -30,3 +30,9 @@ class TokenOut(BaseModel):
     token_type: str = "bearer"  # noqa: S105 - token kind, not a secret
     expires_in: int
     user: MeOut
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=200, repr=False)
+    new: str = Field(min_length=1, max_length=200, repr=False)

@@ -14,7 +14,7 @@ from app.core.settings_stub import get_setting
 from app.modules.access.models import AppUser
 from app.modules.auth import service
 from app.modules.auth.deps import client_ip
-from app.modules.auth.schemas import BranchOut, MeOut, SignInRequest, TokenOut
+from app.modules.auth.schemas import BranchOut, ChangePasswordRequest, MeOut, SignInRequest, TokenOut
 from app.modules.org.models import Branch
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -92,7 +92,10 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
 
 @router.post("/logout", status_code=204)
 def logout(
-    request: Request, response: Response, actor: Actor = signed_in(), db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    actor: Actor = signed_in(allow_pending_password=True),
+    db: Session = Depends(get_db),
 ) -> Response:
     assert actor.session_id is not None and actor.user_id is not None
     service.sign_out(
@@ -108,7 +111,17 @@ def logout(
 
 
 @router.get("/me", response_model=MeOut)
-def me(actor: Actor = signed_in(), db: Session = Depends(get_db)) -> MeOut:
+def me(actor: Actor = signed_in(allow_pending_password=True), db: Session = Depends(get_db)) -> MeOut:
     user = db.get(AppUser, actor.user_id)
     assert user is not None
     return _me(db, user, actor)
+
+
+@router.post("/change-password", status_code=204)
+def change_password(
+    body: ChangePasswordRequest,
+    actor: Actor = signed_in(allow_pending_password=True),
+    db: Session = Depends(get_db),
+) -> Response:
+    service.change_password(db, actor, body.current, body.new)
+    return Response(status_code=204)
