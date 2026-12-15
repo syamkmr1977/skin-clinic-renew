@@ -25,6 +25,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "files.original": ("files", "Download an original image with its embedded details"),
     "admin.users.manage": ("admin", "Manage users, roles and branches"),
     "admin.settings.manage": ("admin", "Change settings"),
+    "admin.branches.view": ("admin", "View branches, outside locations and departments"),
+    "admin.branches.manage": (
+        "admin",
+        "Add, edit and deactivate branches, outside locations and departments",
+    ),
 }
 
 ACCESS_ATTR = "__access_rule__"
