@@ -12,3 +12,7 @@
 | 2026-12-15 13:24 | correction agent | implementation | 2.2 min | task=13 tokens=187589 problem=security-privacy attempt=1 head=0efb0c7 |
 | 2026-12-15 13:24 | review agent | reviewer | 0.8 min | task=13 tokens=71154 verdict=PASS scope=correction-delta comment=7736438739 |
 | 2026-12-15 13:24 | integrate | coordinator | 30 min | task=13 feature head b5f52aeffffb3afce7e3ed6055512b378a722a0a; elapsed lane start to integration 30 min (approved P50 2 h / P90 3.5 h); agent compute 27.2 min (approved P50 1.5 h / P90 3 h); below the forecast threshold |
+| 2026-12-15 13:25 | lane start | coordinator | — | task=14 |
+| 2026-12-15 13:49 | implementation agent | implementation | 23.8 min | task=14 tokens=165748 |
+| 2026-12-15 13:52 | review agent | reviewer | 1.9 min | task=14 tokens=103320 verdict=PASS comment=7737223882 |
+| 2026-12-15 13:52 | integrate | coordinator | 27 min | task=14 feature head 3550ea22fed9ca37bc2a2029e5fb413b9e2c53ae; elapsed lane start to integration 27 min (approved P50 2 h / P90 3.5 h); agent compute 25.7 min (approved P50 1.5 h / P90 3 h); below the forecast threshold |
