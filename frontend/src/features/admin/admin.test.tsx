@@ -104,10 +104,18 @@ describe('Setup menu', () => {
 
 describe('Users and roles', () => {
   it('shows a loading state, then the users with roles, branches and status', async () => {
-    adminApi()
+    // The list answers only once the loading state has been seen, so the check does not race it.
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((done) => (release = done))
+    const slowUsers: Route = (url, init) =>
+      url === '/api/v1/admin/users' && (init.method ?? 'GET') === 'GET'
+        ? (gate.then(() => json(200, USERS)) as unknown as Response)
+        : undefined
+    adminApi(slowUsers)
     renderApp('/admin/users')
     expect(await screen.findByRole('heading', { name: 'Users and roles' })).toBeInTheDocument()
-    expect(screen.getAllByRole('status').some((s) => /Loading/.test(s.textContent ?? ''))).toBe(true)
+    expect(await screen.findByText('Loading users…')).toBeInTheDocument()
+    release()
     const desk = within(await screen.findByRole('table', { name: 'Users' })).getByText('Desk Person').closest('tr') as HTMLElement
     expect(within(desk).getByText('Receptionist')).toBeInTheDocument()
     expect(within(desk).getByText('TB1')).toBeInTheDocument()
