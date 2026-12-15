@@ -18,6 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "files.max_upload_mb": 20,
     "files.link_minutes": 5,
     "files.preview_max_px": 2048,
+    "backup.keep_sets": 14,
 }
 
 

@@ -34,5 +34,6 @@ htmlcov/
 *.log
 logs/
 
-# Local private file storage
+# Local private file storage and backup sets
 **/var/files/
+**/var/backups/

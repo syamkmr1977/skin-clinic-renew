@@ -38,6 +38,32 @@ Checks, as the pipeline runs them:
 .\.venv\Scripts\python.exe scripts\gen_data_dictionary.py   # after any model change
 ```
 
+## Backup
+
+One command backs up the database (a full `pg_dump`) and the private file storage into a dated
+set `BACKUP_DIR/<UTC yyyymmdd-hhmmss>/` with `database.dump`, `files/` and `manifest.json` (row count
+per table, Alembic revision, and size and SHA-256 of the dump and of every file). The counts and the
+dump come from one database snapshot, so the clinic can keep working while it runs.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli backup
+```
+
+- Settings: `BACKUP_DIR` (default `var/backups`, git-ignored) and `PG_BIN_DIR` (folder of
+  `pg_dump`; empty means PATH, locally `C:\Program Files\PostgreSQL\18\bin`). How many sets are
+  kept is the setting `backup.keep_sets` (default 14); older sets are removed only after a new set
+  is complete.
+- A run that fails leaves only a `<name>.partial` folder and exits non-zero; unfinished folders
+  older than a day are removed by a later run. The output shows counts and checksums only.
+- A set holds everything in the database, including password hashes: keep `BACKUP_DIR` private.
+
+**Migration order:** always back up first, then apply migrations:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli backup
+.\.venv\Scripts\alembic.exe upgrade head
+```
+
 ## Screens (local)
 
 Needs Node 22 or later. The screens call the API only at `/api/v1`; in development Vite passes

@@ -4,6 +4,7 @@
     python -m app.cli bootstrap --org-code REN --org-name "..." --branch-code TVM --branch-name "..." \
         --username admin --full-name "..."          (password typed at a prompt, never an argument)
     python -m app.cli seed-synthetic --org-code DEMO   (development and test only; invented data)
+    python -m app.cli backup                           (database and files into BACKUP_DIR; F-01-T09)
 """
 
 import argparse
@@ -98,6 +99,28 @@ def cmd_seed_synthetic(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(_: argparse.Namespace) -> int:
+    from app.ops.backup import BackupError, run_backup
+
+    try:
+        result = run_backup()
+    except BackupError as exc:
+        print(f"Backup failed: {exc}", file=sys.stderr)
+        return 1
+    m = result.manifest
+    print(f"Backup set {result.path}")
+    print(f"  database {m['database']} at revision {m['alembic_revision']}, dump sha256 {m['dump_sha256']}")
+    print(f"  {len(m['tables'])} tables, {sum(m['tables'].values())} rows:")
+    for table, count in m["tables"].items():
+        print(f"    {table}: {count}")
+    print(f"  {len(m['files'])} files, {sum(f['size'] for f in m['files'])} bytes")
+    for removed in result.removed_sets:
+        print(f"  removed older set {removed.name}")
+    for removed in result.removed_partials:
+        print(f"  removed unfinished {removed.name}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -110,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--org-code", default="DEMO")
     s.add_argument("--branches", type=int, default=2)
     s.set_defaults(func=cmd_seed_synthetic)
+    sub.add_parser("backup").set_defaults(func=cmd_backup)
     args = parser.parse_args(argv)
     return int(args.func(args))
 
