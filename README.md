@@ -88,6 +88,33 @@ The UI gallery at http://localhost:5180/dev/ui shows every shared component (dev
 
 Ports for this build: API 8030, web 5180 (the earlier app keeps 8022 and 5175).
 
+## Containers (Docker compose)
+
+`docker-compose.yml` runs two services: `api` (the backend image, a non-root user) and `web`
+(nginx serving the built screens and passing `/api/` to `api`). The database stays outside
+Docker. The `api` service reads `backend/.env`, except the database address, which comes from
+`COMPOSE_DATABASE_URI`: inside a container the host's PostgreSQL is `host.docker.internal`, not
+`localhost` (the server must accept connections from Docker: `listen_addresses` and
+`pg_hba.conf`). Uploaded files are kept in the named volume `files`.
+
+```powershell
+$env:COMPOSE_DATABASE_URI="postgresql+psycopg://USER:PASSWORD@host.docker.internal:5432/renew_dev"
+docker compose build
+docker compose up -d            # screens on http://localhost:5180, API on http://localhost:8030
+```
+
+- `COMPOSE_DATABASE_URI` is required: without it `docker compose` stops with a message. Keep it
+  in your shell, never in a committed file.
+- Host ports are `API_PORT` (default 8030) and `WEB_PORT` (default 5180). While the development
+  servers use those ports, choose others, for example `$env:API_PORT=8130; $env:WEB_PORT=5280`.
+- The containers never run migrations on start. Apply them as a separate command, after a
+  backup (see *Backup*):
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli backup      # from backend/, first
+docker compose run --rm api alembic upgrade head
+```
+
 ## Pipeline
 
 GitHub Actions workflow `CI` (`.github/workflows/ci.yml`) runs on every pull request to `develop`
