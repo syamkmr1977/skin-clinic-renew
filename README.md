@@ -64,6 +64,56 @@ dump come from one database snapshot, so the clinic can keep working while it ru
 .\.venv\Scripts\alembic.exe upgrade head
 ```
 
+### Restore
+
+Restores one set into an **empty** database and an empty or absent folder. Create the database
+first (for example `CREATE DATABASE renew_restored TEMPLATE template0`), then:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli restore 20261201-020000 `
+    --database-uri postgresql://USER:PASSWORD@localhost:5432/renew_restored --files-dir D:\renew\restored-files
+```
+
+- The set is a set name in `BACKUP_DIR` or a path to a set folder.
+- Refused, with nothing written: a target database with any table (or other relation) outside the
+  system schemas, a target folder that is not empty, the configured application database
+  (`SQLALCHEMY_DATABASE_URI`, under any spelling of its address), a manifest `format_version`
+  this version does not know, and a `database.dump` whose SHA-256 differs from the manifest.
+- The database is restored in one transaction (`pg_restore --no-owner --no-privileges` writes the
+  script, `psql` runs it and stops at the first error), so a failed restore leaves the target
+  database as it was; the files are copied only after the database restore succeeded. Needs
+  `pg_restore` and `psql` in `PG_BIN_DIR`. Errors show SQLSTATE codes, never row contents.
+- To bring the clinic back on a restored database, point `SQLALCHEMY_DATABASE_URI` and
+  `FILE_STORAGE_DIR` at it, then run `alembic upgrade head` if the code is newer than the set.
+
+### Restore check
+
+Proves a set can be restored. It restores the latest set (or the one named) into a scratch database
+`<database>_restore_check` on the configured server and a temporary folder, compares every table's
+row count, the Alembic revision and every file's size and SHA-256 with the manifest, prints PASS or
+FAIL with each difference, writes `restore-check.json` into the set, and drops the scratch database
+and folder in every outcome. It refuses to run if the scratch database already exists (remove it
+yourself after checking what it is). Needs a database role that may create and drop databases.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.cli restore-check                     # the latest set
+.\.venv\Scripts\python.exe -m app.cli restore-check 20261201-020000     # a chosen set
+```
+
+### Daily schedule (development machine)
+
+A daily Windows Task Scheduler entry at 02:00 that runs the backup and then the restore check. The
+settings, `PG_BIN_DIR` included, come from `backend\.env`; adjust the path to your checkout. The
+log goes to the private, git-ignored backup folder.
+
+```powershell
+schtasks /Create /TN "Renew backup" /SC DAILY /ST 02:00 /F /TR `
+  "cmd /c cd /d D:\clinic\skin_clinic\skin-clinic-renew\backend && .venv\Scripts\python.exe -m app.cli backup >> var\backups\backup.log 2>&1 && .venv\Scripts\python.exe -m app.cli restore-check >> var\backups\backup.log 2>&1"
+schtasks /Query /TN "Renew backup"          # check it; /Run runs it now, /Delete removes it
+```
+
+The server's schedule and copies kept off the server are F-23.
+
 ## Screens (local)
 
 Needs Node 22 or later. The screens call the API only at `/api/v1`; in development Vite passes

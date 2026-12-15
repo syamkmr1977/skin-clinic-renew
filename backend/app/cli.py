@@ -5,6 +5,8 @@
         --username admin --full-name "..."          (password typed at a prompt, never an argument)
     python -m app.cli seed-synthetic --org-code DEMO   (development and test only; invented data)
     python -m app.cli backup                           (database and files into BACKUP_DIR; F-01-T09)
+    python -m app.cli restore <set> --database-uri <uri> --files-dir <dir>   (into an empty target)
+    python -m app.cli restore-check [<set>]            (latest set by default; scratch database)
 """
 
 import argparse
@@ -121,6 +123,42 @@ def cmd_backup(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_restore(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from app.ops.backup import BackupError, resolve_set, run_restore
+
+    try:
+        set_path = resolve_set(args.set, Path(get_settings().BACKUP_DIR))
+        result = run_restore(set_path, args.database_uri, Path(args.files_dir))
+    except BackupError as exc:
+        print(f"Restore failed: {exc}", file=sys.stderr)
+        return 1
+    m = result.manifest
+    print(f"Restored set {result.set_path.name} (database {m['database']}, revision {m['alembic_revision']})")
+    print(f"  {len(m['tables'])} tables, {sum(m['tables'].values())} rows; {len(m['files'])} files")
+    print(f"  files into {result.files_dir}")
+    print("  Run alembic upgrade head against it before use if the code is newer than the set.")
+    return 0
+
+
+def cmd_restore_check(args: argparse.Namespace) -> int:
+    from app.ops.backup import BackupError, run_restore_check
+
+    try:
+        result = run_restore_check(args.set)
+    except BackupError as exc:
+        print(f"Restore check could not run: {exc}", file=sys.stderr)
+        return 1
+    r = result.report
+    print(f"Restore check of set {r['set']}: {'PASS' if result.passed else 'FAIL'}")
+    print(f"  {r['tables']} tables, {r['rows']} rows, {r['files']} files compared with the manifest")
+    for problem in result.problems:
+        print(f"  - {problem}")
+    print(f"  report {result.report_path}")
+    return 0 if result.passed else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -134,6 +172,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--branches", type=int, default=2)
     s.set_defaults(func=cmd_seed_synthetic)
     sub.add_parser("backup").set_defaults(func=cmd_backup)
+    r = sub.add_parser("restore")
+    r.add_argument("set", help="set folder, or a set name in BACKUP_DIR")
+    r.add_argument("--database-uri", required=True, help="an empty database; never the application's")
+    r.add_argument("--files-dir", required=True, help="an empty or absent folder")
+    r.set_defaults(func=cmd_restore)
+    rc = sub.add_parser("restore-check")
+    rc.add_argument("set", nargs="?", default=None, help="set folder or name; default the latest set")
+    rc.set_defaults(func=cmd_restore_check)
     args = parser.parse_args(argv)
     return int(args.func(args))
 
