@@ -13,7 +13,10 @@ are in `Docs/MASTER-PRD.md`; tables and columns in `Docs/DATA_DICTIONARY.md`.
 | Modules | `backend/app/modules/<name>` | One folder per business area with `models`, `service` and `routes`: `org` (organisation, branch), `access` (users, roles, permissions, user branches), `auth` (sign-in, refresh, sign-out, sessions), `audit` (audit log), `files` (private file storage), `health`. Later features add their own module. |
 | Models | `backend/app/models` | `base.py`: the shared columns and column types every table uses; `registry.py`: imports every model for Alembic, the data dictionary and tests. |
 | Migrations | `backend/alembic` | The only way the schema changes. Run explicitly: `alembic upgrade head`. |
-| Command line | `backend/app/cli.py` | `bootstrap` (first organisation, branch and administrator), `sync-permissions`, `seed-synthetic` (invented data, development and test only). |
+| Command line | `backend/app/cli.py` | `bootstrap` (first organisation, branch and administrator), `sync-permissions`, `seed-synthetic` (invented data, development and test only), `backup`, `restore`, `restore-check`. |
+| Operations | `backend/app/ops` | `backup.py`: backup sets (`pg_dump` and the counts from one exported snapshot, a copy of the file storage, `manifest.json`), retention by the setting `backup.keep_sets`, restore into an empty target only (refuses the configured database), and the restore check in a scratch database. Restore pipes `pg_restore` to a script run by `psql` in one transaction, because the version 18 client tools emit a setting that a version 15 server rejects. Run by an operator, not through the API. |
+| Pipeline | `.github/workflows/ci.yml` | Workflow `CI` on pull requests to `develop` (and pushes to it): job `Backend` (ruff, format, mypy, `alembic upgrade head` on an empty `postgres:15` service, pytest) and job `Frontend` (lint, typecheck, Vitest, build). Browser tests stay local. |
+| Containers | `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf` | `api` (uvicorn, non-root, no migration on start) and `web` (nginx serving the build and proxying `/api/` to `api`); the database stays outside Docker (`COMPOSE_DATABASE_URI`). Ports are published on IPv4 only (`0.0.0.0`), because Docker Desktop's IPv6 loopback forwarding stalls on the development machine. |
 | Development data | `backend/app/devdata` | Generator of invented organisations, branches and users; patient, bill and stock generators come with F-06, F-11, F-14. |
 | Screens | `frontend/src` | React 19, TypeScript, Vite, Tailwind 4. `app/` routes, `features/<area>` screens, `components/` shared layout and UI parts, `lib/` API client and sign-in state, `styles/theme.css` the only place the look is defined. |
 | Governance | `scripts/governance`, `skills/`, `.claude/` | The engineering workflow's engine and skills (adopted with PR #1). Not part of the product. |
@@ -33,6 +36,7 @@ PostgreSQL. Writes run in one transaction with their audit rows (session hook in
   `backend/var/files` now; an object-storage driver for the server comes with F-23.
 - **Settings** are read through `app.core.settings_stub.get_setting` until the settings registry
   (F-03) replaces it with the same signature.
+- **Backups** in `BACKUP_DIR` (default `backend/var/backups`, git-ignored); client tools found through `PG_BIN_DIR` (empty means `PATH`).
 - No external services yet. WhatsApp (F-24) and hosting (F-23) come later.
 
 ## Runtime owners
@@ -45,7 +49,9 @@ PostgreSQL. Writes run in one transaction with their audit rows (session hook in
 | Sign-in, lock-out, sessions | `modules/auth` |
 | File access | `modules/files` (permission check, signed expiring links) |
 | Schema | Alembic migrations |
+| Merge evidence | `CI` workflow, jobs `Backend` and `Frontend` (`required_ci`) |
+| Backup and restore | `app/ops/backup.py` through the command line; the schedule on the development machine is a Windows scheduled task (README); the server schedule is F-23 |
 
 ## Local ports
 
-API 8030, screens 5180. The earlier app keeps 8022 and 5175 and is not touched.
+API 8030, screens 5180 (development servers and the compose defaults `API_PORT`, `WEB_PORT`). The earlier app keeps 8022 and 5175 and is not touched.

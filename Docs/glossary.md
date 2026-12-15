@@ -26,3 +26,7 @@ the same thing. One entry per line, `**Term**: definition.`
 - **App shell**: the signed-in frame of the screens: side menu filtered by permission, top bar with branch and sign-out.
 - **Prototype**: the approved screen design `Renew-Prototype.html` (approved 10 Dec 2026) that screens follow.
 - **Desktop, tablet, mobile**: screen widths of 1280 px and wider, 768 to 1279 px, and below 768 px.
+- **Backup set**: one dated folder made by the `backup` command: the database dump, a copy of the stored files and a manifest; 14 sets are kept by default.
+- **Manifest**: the `manifest.json` of a backup set, stating what it holds (row count per table, Alembic revision, every file's size and checksum), all taken from the same moment as the dump.
+- **Restore check**: restoring the latest backup set into a scratch database and folder and comparing them with its manifest; pass or fail, recorded in the set.
+- **Required CI**: the `CI` workflow's `Backend` and `Frontend` jobs, which must pass at a pull request's exact head before it can be released.

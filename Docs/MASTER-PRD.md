@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document ID | `MPRD-REN` |
-| Status | DRAFT — version 0.1.1, for review by the Product Owner. No item is CONFIRMED yet |
-| Version | 0.1.1 |
+| Status | DRAFT — version 0.1.2, for review by the Product Owner. No item is CONFIRMED yet |
+| Version | 0.1.2 |
 | Authority domain | Product requirements: functional requirements, business rules, roles, prints, reports, settings, data and migration, non-functional requirements; requirement IDs and status; the Release-1 features and tasks; the single open-question and decision register |
 | Owner | Product Owner: Renew Aesthetics (clinic owner). Technical Lead: the development team lead |
-| Last updated | 2026-12-10 |
+| Last updated | 2026-12-15 |
 | Source basis | `REF-FSD` Functional Specification, Renew Aesthetics V1.0 · `REF-BRD` REN-BRD draft 0.2 (2026-12-07) · `REF-SRS` REN-SRS-NB v1.2 (2026-12-10) · `REF-OLD` Medica360, the system being replaced (screens, print layouts and a database backup of 2026-11-04; structure and counts only, no patient data) |
 | Related | REN-SRS-NB v1.2 §9 (technical requirements, to become the Release-1 Tech Spec) · REN-WF v1.0 (development workflow) |
 
@@ -1427,6 +1427,7 @@ The single register for questions and decisions. IDs are never reused; resolved 
 |---|---|---|---|---|
 | 0.1.0 | 2026-12-10 | Claude Code (drafted for the project team) | First version in the Master PRD layout, from REN-SRS-NB v1.2: capabilities CAP-01…23, requirements with source IDs, business and validation rules, prints, reports, settings, data and migration, register of decisions D-01…D-40, Release-1 features F-01…F-25 with tasks | None — DRAFT |
 | 0.1.1 | 2026-12-10 | Claude Code | REQ-ACC-010 PROPOSED → PRELIMINARY (approved with the F-01 plan). A.3: tbl_Login staged without passwords. F-01 stage 1 task statuses | Product Owner approval of the F-01 plan, 2026-12-10 |
+| 0.1.2 | 2026-12-15 | Claude Code | F-01 task statuses at Feature #2 Verify: T01, T06, T07 built; T08 (CI, Docker compose) and T09 (backup, restore, restore check) delivered. No requirement status changed | Feature #2 planning decision on issue #2 (comment 7725982015) |
 
 ---
 
@@ -1476,15 +1477,15 @@ Total: 25 features, 145 tasks.
 
 | Task | Type | Work | Status |
 |---|---|---|---|
-| F-01-T01 | OPS | Repository skeleton: FastAPI, SQLAlchemy 2, Alembic, Pydantic 2; React, TypeScript, Vite, Tailwind; one setting SQLALCHEMY_DATABASE_URI and refusal to start without it | Backend built; screens in stage 2 |
+| F-01-T01 | OPS | Repository skeleton: FastAPI, SQLAlchemy 2, Alembic, Pydantic 2; React, TypeScript, Vite, Tailwind; one setting SQLALCHEMY_DATABASE_URI and refusal to start without it | Built (F-01, Feature #2) |
 | F-01-T02 | DB | Base model: id, organisation_id, branch_id, created/updated by and at, is_active, version, legacy_source / legacy_table / legacy_id (unique together) (REQ-DM-002, REQ-DM-005) | Built (stage 1) |
 | F-01-T03 | BE | Sign-in with tokens, password hashing, lock-out and session timeout (REQ-ACC-010) | Built (stage 1) |
 | F-01-T04 | BE | Organisation and branch scoping plus a permission check that every endpoint must declare; a test fails any endpoint without one (REQ-ACC-003 to REQ-ACC-005) | Built (stage 1) |
 | F-01-T05 | BE | Audit log service with before and after values, used by every write (REQ-AUD-001) | Built (stage 1) |
-| F-01-T06 | BE | Private file storage; viewing copy of images without location data; files served only through permission checks (REQ-NFR-003) | To do |
-| F-01-T07 | FE | App shell, menus by permission, shared loading, empty and error states, form controls with labels and keyboard access; checked at three widths (REQ-NFR-001) | To do |
-| F-01-T08 | OPS | Pipeline: backend and frontend tests, lint and build on every pull request; Docker compose for backend and web; database outside Docker; migrations a separate step (REQ-NFR-008) | To do |
-| F-01-T09 | OPS | Daily backup of database and files with a scripted, tested restore (REQ-NFR-009) | To do |
+| F-01-T06 | BE | Private file storage; viewing copy of images without location data; files served only through permission checks (REQ-NFR-003) | Built (F-01, Feature #2) |
+| F-01-T07 | FE | App shell, menus by permission, shared loading, empty and error states, form controls with labels and keyboard access; checked at three widths (REQ-NFR-001) | Built (F-01, Feature #2) |
+| F-01-T08 | OPS | Pipeline: backend and frontend tests, lint and build on every pull request; Docker compose for backend and web; database outside Docker; migrations a separate step (REQ-NFR-008) | Delivered in Feature #2: workflow CI (jobs Backend, Frontend); Docker compose (api, web) |
+| F-01-T09 | OPS | Daily backup of database and files with a scripted, tested restore (REQ-NFR-009) | Delivered in Feature #2: backup, restore and restore-check commands; restore check run and recorded at Verify; server schedule and off-server copies with F-23 |
 | F-01-T10 | TEST | Test harness and a generator of synthetic patients, bills and stock; no real data in any fixture | Harness and organisation/user generator built; patient, bill and stock generators come with F-06, F-11, F-14 |
 
 ### F-02 Organisation, users, roles and permissions
