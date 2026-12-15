@@ -33,6 +33,9 @@ from app.modules.auth.deps import user_can_sign_in
 from app.modules.auth.models import AuthSession
 
 GENERIC_FAILURE = "Username or password is incorrect."
+LOCKED_MESSAGE = (
+    "This account is locked after repeated failed sign-ins. Try again later or ask an administrator."
+)
 
 
 @dataclass
@@ -75,6 +78,46 @@ def _issue(db: Session, user: AppUser, *, ip: str | None, user_agent: str | None
     return IssuedTokens(access, minutes, refresh, session.expires_at, user, session)
 
 
+def _user_event(
+    db: Session, user: AppUser, action: str, *, ip: str | None, after: dict[str, str] | None = None
+) -> None:
+    record_event(
+        db,
+        action,
+        organisation_id=user.organisation_id,
+        user_id=user.id,
+        ip_address=ip,
+        table_name="app_user",
+        record_id=user.id,
+        after=after,
+    )
+
+
+def _refuse_if_locked(db: Session, user: AppUser, now: datetime, *, ip: str | None, action: str) -> None:
+    """A locked account is refused before any password is checked (REQ-ACC-010)."""
+    if user.locked_until is not None and user.locked_until > now:
+        _user_event(db, user, action, ip=ip)
+        db.commit()
+        raise NotSignedIn(LOCKED_MESSAGE, code="account_locked")
+
+
+def _count_failed_password(db: Session, user: AppUser, now: datetime, *, ip: str | None, action: str) -> bool:
+    """One wrong password (sign-in or change-password): counts toward the lock-out and locks the
+    account on reaching the set number of attempts. Returns True when this attempt locked it.
+    The caller commits."""
+    org = user.organisation_id
+    attempts = int(get_setting("security.lockout_attempts", organisation_id=org))
+    user.failed_sign_ins += 1
+    _user_event(db, user, action, ip=ip)
+    if user.failed_sign_ins < attempts:
+        return False
+    minutes = int(get_setting("security.lockout_minutes", organisation_id=org))
+    user.locked_until = now + timedelta(minutes=minutes)
+    user.failed_sign_ins = 0
+    _user_event(db, user, "account_locked", ip=ip, after={"locked_until": user.locked_until.isoformat()})
+    return True
+
+
 def sign_in(
     db: Session, login: str, password: str, *, ip: str | None, user_agent: str | None
 ) -> IssuedTokens:
@@ -98,49 +141,10 @@ def sign_in(
     org = user.organisation_id
     db.info["audit_disabled"] = True  # counters below are recorded as explicit events, not row diffs
     try:
-        if user.locked_until is not None and user.locked_until > now:
-            record_event(
-                db,
-                "sign_in_refused_locked",
-                organisation_id=org,
-                user_id=user.id,
-                ip_address=ip,
-                table_name="app_user",
-                record_id=user.id,
-            )
-            db.commit()
-            raise NotSignedIn(
-                "This account is locked after repeated failed sign-ins. "
-                "Try again later or ask an administrator.",
-                code="account_locked",
-            )
+        _refuse_if_locked(db, user, now, ip=ip, action="sign_in_refused_locked")
 
         if not password_ok:
-            attempts = int(get_setting("security.lockout_attempts", organisation_id=org))
-            user.failed_sign_ins += 1
-            record_event(
-                db,
-                "sign_in_failed",
-                organisation_id=org,
-                user_id=user.id,
-                ip_address=ip,
-                table_name="app_user",
-                record_id=user.id,
-            )
-            if user.failed_sign_ins >= attempts:
-                minutes = int(get_setting("security.lockout_minutes", organisation_id=org))
-                user.locked_until = now + timedelta(minutes=minutes)
-                user.failed_sign_ins = 0
-                record_event(
-                    db,
-                    "account_locked",
-                    organisation_id=org,
-                    user_id=user.id,
-                    ip_address=ip,
-                    table_name="app_user",
-                    record_id=user.id,
-                    after={"locked_until": user.locked_until.isoformat()},
-                )
+            _count_failed_password(db, user, now, ip=ip, action="sign_in_failed")
             db.commit()
             raise NotSignedIn(GENERIC_FAILURE, code="sign_in_failed")
 
@@ -249,31 +253,41 @@ def check_new_password(password: str, organisation_id: int, *, field: str) -> No
 
 
 def change_password(db: Session, actor: Actor, current: str, new: str) -> None:
-    """The signed-in user changes their own password; clears a pending forced change."""
+    """The signed-in user changes their own password; clears a pending forced change.
+
+    A wrong current password counts toward F-01's lock-out exactly as a failed sign-in does; the
+    attempt that locks the account also ends every session. A locked account is refused without
+    checking the password; a correct current password resets the counter.
+    """
     assert actor.user_id is not None
     user = db.get(AppUser, actor.user_id)
     assert user is not None
+    ip = actor.ip_address
+    now = datetime.now(UTC)
+    # Same row lock as sign-in, so concurrent attempts are all counted.
+    db.refresh(user, with_for_update=True)
+    db.info["audit_disabled"] = True  # counters are recorded as explicit events, not row diffs
+    try:
+        _refuse_if_locked(db, user, now, ip=ip, action="password_change_refused_locked")
+        if not verify_password(current, user.password_hash):
+            locked = _count_failed_password(db, user, now, ip=ip, action="password_change_failed")
+            if locked:
+                revoke_all_sessions(db, user.id, "account_locked")
+            db.commit()
+            if locked:
+                raise NotSignedIn(LOCKED_MESSAGE, code="account_locked")
+            raise AppError(
+                "The current password is incorrect.",
+                code="current_password_incorrect",
+                status_code=422,
+                field="current",
+            )
+        if user.failed_sign_ins:
+            user.failed_sign_ins = 0
+            db.commit()
+    finally:
+        db.info.pop("audit_disabled", None)
 
-    def event(action: str) -> None:
-        record_event(
-            db,
-            action,
-            organisation_id=user.organisation_id,
-            user_id=user.id,
-            ip_address=actor.ip_address,
-            table_name="app_user",
-            record_id=user.id,
-        )
-
-    if not verify_password(current, user.password_hash):
-        event("password_change_failed")
-        db.commit()
-        raise AppError(
-            "The current password is incorrect.",
-            code="current_password_incorrect",
-            status_code=422,
-            field="current",
-        )
     check_new_password(new, user.organisation_id, field="new")
     if verify_password(new, user.password_hash):
         raise AppError(
@@ -285,5 +299,5 @@ def change_password(db: Session, actor: Actor, current: str, new: str) -> None:
     user.password_hash = hash_password(new)
     user.must_change_password = False
     revoke_all_sessions(db, user.id, "password_changed", keep_session_id=actor.session_id)
-    event("password_changed")
+    _user_event(db, user, "password_changed", ip=ip)
     db.commit()
