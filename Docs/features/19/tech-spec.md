@@ -183,17 +183,18 @@ Focused per task (pytest on `renew_test`, Vitest for screens):
   applies at the next request (sign-in lock-out limit changed, then enforced); the §11 security
   defaults; every existing F-01/F-02 test green with `settings_stub` gone (their monkeypatching of
   `DEFAULTS` replaced by a `set_setting` fixture).
-- **T2** `tests/test_settings_registry.py`: the code scan and the consistency checks of req. 6,
-  each with a deliberately broken in-memory catalogue proving the check fails.
-- **T3** `tests/test_number_series.py`: format with tokens and padding; financial-year label and
+  Also `tests/test_settings_registry.py`: the code scan and the consistency checks of req. 6,
+  each with a deliberately broken in-memory catalogue proving the check fails (Master PRD
+  F-03-T02, carried by T1).
+- **T2** `tests/test_number_series.py`: format with tokens and padding; financial-year label and
   reset on the start month in the branch's time zone (31 March vs 1 April); never-reset series;
   a rolled-back save releases its number; two concurrent sessions never get the same number
   (two real connections, `renew_test`); raise accepted, lower refused; continuing after a loaded
   last number; organisation-wide vs branch series; another organisation's series not found.
-- **T4** `tests/test_print_settings.py`: header resolution branch → organisation for name, logo
+- **T3** `tests/test_print_settings.py`: header resolution branch → organisation for name, logo
   and header lines; branch fields; paper size per print with A5 accepted only as a choice;
   declaration and terms text.
-- **T5** Vitest for `SettingsPage` (each row type, Later-stage disabled, target picker,
+- **T4** Vitest for `SettingsPage` (each row type, Later-stage disabled, target picker,
   permission-hidden controls, loading, empty and error states), `NumberSeriesTable`,
   `BrandingForm`, `LicenceForm`; gallery entries for the new components; Playwright
   `e2e/settings.spec.ts` at three widths with `E2E_SCREENSHOTS` beside the prototype's Settings
@@ -224,16 +225,15 @@ monkeypatch `DEFAULTS`), `Docs/DATA_DICTIONARY.md`; `frontend/src/features/setti
 
 | | P50 | P90 |
 |---|---|---|
-| Critical path (excluding PO wait) | 11 h | 19 h |
+| Critical path (excluding PO wait) | 10 h | 17.5 h |
 | Agent compute | 8 h | 14.5 h |
 
 | Task | Agent compute h P50 / P90 | Elapsed h P50 / P90 |
 |---|---|---|
-| T1 (F-03-T01) Registry, catalogue, values, `get_setting` replacement, migration | 2 / 3.5 | 2.5 / 4.5 |
-| T2 (F-03-T02) Registry check test | 0.5 / 1 | 1 / 1.5 |
-| T3 (F-03-T03) Number series engine and administration | 1.5 / 3 | 2 / 3.5 |
-| T4 (F-03-T04) Print settings and the print header | 1 / 2 | 1.5 / 2.5 |
-| T5 (F-03-T05) Admin › Settings screen | 3 / 5 | 3.5 / 6 |
+| T1 (F-03-T01, T02) Registry, catalogue, values, `get_setting` replacement, migration, registry check | 2.5 / 4.5 | 3 / 5.5 |
+| T2 (F-03-T03) Number series engine and administration | 1.5 / 3 | 2 / 3.5 |
+| T3 (F-03-T04) Print settings and the print header | 1 / 2 | 1.5 / 2.5 |
+| T4 (F-03-T05) Admin › Settings screen | 3 / 5 | 3.5 / 6 |
 
 ### Proof and validation cardinality
 
@@ -254,7 +254,7 @@ a multi-select inside `SettingRow`.
 
 ### Cheaper safe alternative
 
-Registry and numbering only (T1–T3), with print settings and the screen moved to a later
+Registry and numbering only (T1–T2), with print settings and the screen moved to a later
 feature: P50 4 h / P90 7.5 h. It leaves the "done when" line (print header from settings) and
 REQ-SET-002 (the Settings screen) unmet, so it is not chosen.
 
@@ -266,21 +266,25 @@ Not applicable yet: no task is past Ready.
 
 | Id | Obligation | Owner | Evidence / status | Blocks |
 |---|---|---|---|---|
-| `EXT-19-1` | F-02 (#11) merged into `develop`, and `develop` merged into `feature/F-03-settings-registry`: the F-03 migration revises F-02's, and T1, T4 and T5 use F-02's roles, branding, licence and default-roles mechanism | Product Owner (merge), coordinator (branch update) | open | implementation |
+| `EXT-19-1` | F-02 (#11) merged into `develop`, and `develop` merged into `feature/F-03-settings-registry`: the F-03 migration revises F-02's, and T1, T3 and T4 use F-02's roles, branding, licence and default-roles mechanism | Product Owner (merge), coordinator (branch update) | open | implementation |
 
 ## Execution recommendation
 
-Five tasks, run **one at a time** (one lane): T1 → T2 → T3 → T4 → T5. Dependencies: T2 needs T1
-(the catalogue it checks); T3 needs T1 (the migration holds all F-03 schema, and
-`numbering.financial_year_start_month`); T4 needs T1 (print settings in the catalogue); T5 needs
-T1, T3 and T4 (the API it calls). T2, T3 and T4 do not depend on each other but all touch
-`modules/settings/` and the catalogue, so no pair meets the A8 safe class.
+Four tasks, run **one at a time** (one lane): T1 → T2 → T3 → T4. The Master PRD's F-03-T02 (the
+registry check test) is carried by T1, because it tests T1's catalogue and needs no context of its
+own; the Product Owner asked for fewer, larger tasks to cut per-task overhead (2026-12-15).
+Dependencies: T2 needs T1 (the migration holds all F-03 schema, and
+`numbering.financial_year_start_month`); T3 needs T1 (print settings in the catalogue); T4 needs
+T1, T2 and T3 (the API it calls). T2 and T3 do not depend on each other but both add entries to
+`catalogue.py` and routes to `modules/settings/routes.py`, so the pair does not meet the A8 safe
+class.
 
-Faster option and trade-off: run T2 beside T3 after T1 — saves about 1 h elapsed, at the cost of a
-second reviewer context and a likely conflict in `catalogue.py`.
+Faster option and trade-off: run T3 beside T2 after T1 — saves about 1.5 h elapsed, at the cost of
+a second reviewer context and a likely conflict in `catalogue.py` and `routes.py`.
 
-Implementation starts only after `EXT-19-1` is met; planning (tasks, review and decision) can
-proceed now.
+Proof plan: focused local tests per task; no intermediate `dia-ci-full` run (CI runs when the PR
+is made ready). Implementation starts only after `EXT-19-1` is met; planning (tasks, review and
+decision) can proceed now.
 
 ## Open architecture decisions
 
