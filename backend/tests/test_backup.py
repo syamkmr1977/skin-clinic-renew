@@ -181,6 +181,8 @@ def test_failing_pg_dump_leaves_only_a_partial_folder_and_exits_non_zero(
 
     ops = _ops()
     ops.run_backup(now=T0)  # an older complete set that must survive
+    # keep_sets = 1: had the failed run counted as a set, retention would remove the older one.
+    monkeypatch.setitem(settings_stub.DEFAULTS, "backup.keep_sets", 1)
     _fail_pg_dump(monkeypatch)
 
     assert main(["backup"]) != 0
@@ -231,6 +233,22 @@ def test_fourth_backup_with_keep_three_removes_exactly_the_oldest_set(committed,
     assert [p.name for p in result.removed_sets] == [names[0]]
     assert unrelated.exists() and fresh_partial.exists()
     assert not stale_partial.exists()  # a .partial older than one day is removed
+
+
+def test_retention_never_removes_the_set_this_run_just_completed(committed, cli_env, monkeypatch):
+    """If the clock moved backwards, the new set is named earlier than existing sets; it still stays."""
+    ops = _ops()
+    monkeypatch.setitem(settings_stub.DEFAULTS, "backup.keep_sets", 1)
+    cli_env.mkdir(parents=True)
+    for days in (1, 2):
+        (cli_env / (T0 + timedelta(days=days)).strftime("%Y%m%d-%H%M%S")).mkdir()
+
+    result = ops.run_backup(now=T0)
+
+    assert result.path.name == T0.strftime("%Y%m%d-%H%M%S")
+    assert (result.path / "manifest.json").is_file() and (result.path / "database.dump").is_file()
+    assert result.path not in result.removed_sets
+    assert _sets(cli_env) == [result.path.name]  # keep_sets still holds
 
 
 # 8 / AC7 ---------------------------------------------------------------------------------------
@@ -706,4 +724,50 @@ def test_restore_check_fails_and_cleans_up_when_the_restore_fails(good_set, no_l
 
     assert not result.passed and "sha256" in result.problems[0].lower()
     assert json.loads(result.report_path.read_text(encoding="utf-8"))["result"] == "fail"
+    assert not _database_exists(SCRATCH_DB) and not result.work_dir.exists()
+
+
+# Closing psql's input fails (psql stopped at an error with bytes still buffered) -----------------
+
+
+def _fail_closing_psql_input(monkeypatch) -> None:
+    """After the whole script is fed, closing psql's input raises as a broken pipe would."""
+    ops = _ops()
+    real = ops._feed_script
+
+    def feed_then_break_close(source, sink, drop_transaction_timeout):
+        real(source, sink, drop_transaction_timeout)
+
+        def broken_close() -> None:
+            del sink.close  # later closes (garbage collection) use the real method again
+            raise BrokenPipeError(32, "Broken pipe")
+
+        sink.close = broken_close
+
+    monkeypatch.setattr(ops, "_feed_script", feed_then_break_close)
+
+
+def test_restore_raises_backup_error_when_closing_psql_input_fails(
+    good_set, target_databases, tmp_path, monkeypatch
+):
+    ops = _ops()
+    target = target_databases()
+    files_dir = tmp_path / "restored-files"
+    _fail_closing_psql_input(monkeypatch)
+
+    with pytest.raises(ops.BackupError, match="psql"):
+        ops.run_restore(good_set, _uri_for(target), files_dir)
+    assert _relations(target) == []  # psql was stopped before end of input: nothing committed
+    assert not files_dir.exists()
+
+
+def test_restore_check_reports_fail_when_closing_psql_input_fails(good_set, monkeypatch, no_leftover_scratch):
+    ops = _ops()
+    _fail_closing_psql_input(monkeypatch)
+
+    result = ops.run_restore_check(str(good_set))
+
+    assert not result.passed and "psql" in result.problems[0]
+    report = json.loads((good_set / "restore-check.json").read_text(encoding="utf-8"))
+    assert report["result"] == "fail" and report["problems"] == result.problems
     assert not _database_exists(SCRATCH_DB) and not result.work_dir.exists()

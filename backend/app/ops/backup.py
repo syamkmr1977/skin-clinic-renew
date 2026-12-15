@@ -211,13 +211,21 @@ def _set_time(name: str) -> datetime:
     return datetime.strptime(name, SET_FORMAT).replace(tzinfo=UTC)
 
 
-def apply_retention(backup_dir: Path, keep_sets: int, now: datetime) -> tuple[list[Path], list[Path]]:
-    """Remove complete sets beyond keep_sets (oldest first) and .partial folders older than a day."""
+def apply_retention(
+    backup_dir: Path, keep_sets: int, now: datetime, keep: Path | None = None
+) -> tuple[list[Path], list[Path]]:
+    """Remove complete sets beyond keep_sets (oldest first) and .partial folders older than a day.
+
+    keep, the set this run just completed, is never removed and counts as one of the kept sets,
+    even when its name sorts before older sets (a clock that moved backwards).
+    """
     if keep_sets < 1:
         raise BackupError(f"backup.keep_sets must be at least 1, not {keep_sets}")
     folders = [p for p in backup_dir.iterdir() if p.is_dir()]
     complete = sorted((p for p in folders if SET_NAME.match(p.name)), key=lambda p: p.name)
-    removed_sets = complete[: max(0, len(complete) - keep_sets)]
+    others = [p for p in complete if keep is None or p.name != keep.name]
+    slots = keep_sets - (len(complete) - len(others))
+    removed_sets = others[: max(0, len(others) - slots)]
     removed_partials = [
         p
         for p in folders
@@ -280,7 +288,7 @@ def run_backup(
     except Exception as exc:  # any other failure: the .partial folder stays, no set is created
         raise BackupError(f"{type(exc).__name__}: {exc}") from exc
 
-    removed_sets, removed_partials = apply_retention(backup_dir, keep_sets, when)
+    removed_sets, removed_partials = apply_retention(backup_dir, keep_sets, when, keep=final)
     return BackupResult(final, manifest, removed_sets, removed_partials)
 
 
@@ -489,14 +497,17 @@ def _restore_database(
             reader.wait()
             if fed and reader.returncode == 0:
                 # Only a complete script reaches end of input, which is when psql commits.
-                writer.stdin.close()
-                committed = writer.wait() == 0
+                try:
+                    writer.stdin.close()  # flushes the last buffered bytes
+                except OSError:  # psql stopped at an error before reading them: not committed
+                    pass
+                else:
+                    committed = writer.wait() == 0
         finally:
             for proc in (reader, writer):
                 if proc.poll() is None:
                     proc.kill()  # psql killed before end of input: its transaction is rolled back
                 proc.wait()
-        restore_err.seek(0)
         restore_err.seek(0)
         psql_err.seek(0)
         restore_text = restore_err.read().decode("utf-8", "replace")
