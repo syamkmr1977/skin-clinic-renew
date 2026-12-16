@@ -22,10 +22,10 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.request_context import Actor
 from app.core.scoping import scoped
-from app.core.settings_stub import get_setting
 from app.modules.access.models import AppUser, UserBranch
 from app.modules.audit.models import AuditLog
 from app.modules.org.models import Branch
+from app.modules.settings.service import get_setting
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,7 @@ def _zone(db: Session, actor: Actor, branch_id: int | None) -> ZoneInfo:
                 Branch.id == branch, Branch.organisation_id == actor.organisation_id
             )
         )
-    return ZoneInfo(name or get_setting("organisation.time_zone", organisation_id=actor.organisation_id))
+    return ZoneInfo(name or get_setting("org.time_zone", organisation_id=actor.organisation_id, db=db))
 
 
 def _query(db: Session, actor: Actor, f: Filters) -> Select[AuditLog]:

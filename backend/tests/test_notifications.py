@@ -294,13 +294,23 @@ def test_bell_routes_need_a_signed_in_user(client):
         assert client.request(method, url).status_code == 401, url
 
 
-def test_unread_count_carries_the_refresh_interval_setting(client, db, world, people):
-    from app.core.settings_stub import get_setting
+def test_unread_count_carries_the_refresh_interval_setting(client, db, world, people, set_setting):
+    from app.modules.settings.service import get_setting
 
     headers = sign_in(client, people.desk1.username)
     r = client.get(f"{API}/unread-count", headers=headers)
     assert r.status_code == 200, r.text
-    assert r.json()["poll_seconds"] == get_setting("notifications.poll_seconds")
+    assert r.json()["poll_seconds"] == get_setting("notifications.poll_seconds") == 60
+    set_setting("notifications.poll_seconds", 120, organisation_id=world.organisation.id)
+    assert client.get(f"{API}/unread-count", headers=headers).json()["poll_seconds"] == 120
+
+
+def test_the_list_size_comes_from_the_organisation_setting(client, db, world, people, set_setting):
+    _seed_mine(db, world, people)
+    headers = sign_in(client, people.desk1.username)
+    assert client.get(API, headers=headers).json()["page_size"] == 20
+    set_setting("notifications.page_size", 5, organisation_id=world.organisation.id)
+    assert client.get(API, headers=headers).json()["page_size"] == 5
 
 
 def test_synthetic_notifications_are_invented_and_reach_only_the_user(db, world, people):
@@ -316,11 +326,13 @@ def test_synthetic_notifications_are_invented_and_reach_only_the_user(db, world,
 
 
 @pytest.fixture
-def switched_off(monkeypatch):  # type: ignore[no-untyped-def]
-    from app.core import settings_stub
+def switched_off(db, world, set_setting):  # type: ignore[no-untyped-def]
+    from app.modules.settings.catalogue import CATALOGUE
 
-    assert settings_stub.DEFAULTS["notifications.in_app_enabled"] is True  # on by default
-    monkeypatch.setitem(settings_stub.DEFAULTS, "notifications.in_app_enabled", False)
+    entry = CATALOGUE["notifications.in_app_enabled"]
+    assert entry.default is True and entry.scope == "organisation"  # on by default, per organisation
+    assert entry.type == "bool" and entry.stage == "built"
+    set_setting("notifications.in_app_enabled", False, organisation_id=world.organisation.id)
 
 
 def test_switched_off_notify_stores_nothing(db, world, people, switched_off):
@@ -332,15 +344,13 @@ def test_switched_off_notify_stores_nothing(db, world, people, switched_off):
 
 
 def test_switched_off_the_api_answers_empty_and_tells_the_screen_to_hide_the_bell(
-    client, db, world, people, monkeypatch
+    client, db, world, people, set_setting
 ):
-    from app.core import settings_stub
-
     _seed_mine(db, world, people)  # made while the switch was on
     headers = sign_in(client, people.desk1.username)
     on = client.get(f"{API}/unread-count", headers=headers).json()
     assert on["enabled"] is True and on["unread"] == 3
-    monkeypatch.setitem(settings_stub.DEFAULTS, "notifications.in_app_enabled", False)
+    set_setting("notifications.in_app_enabled", False, organisation_id=world.organisation.id)
     count = client.get(f"{API}/unread-count", headers=headers)
     assert count.status_code == 200 and count.json()["unread"] == 0 and count.json()["enabled"] is False
     listed = client.get(API, headers=headers)

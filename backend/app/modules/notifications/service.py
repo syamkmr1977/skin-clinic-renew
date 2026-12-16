@@ -20,18 +20,18 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFound
 from app.core.request_context import Actor
 from app.core.scoping import scoped
-from app.core.settings_stub import get_setting
 from app.modules.access.models import AppUser, Role, UserBranch, UserRole
 from app.modules.notifications.kinds import KINDS
 from app.modules.notifications.models import LINK_LEN, TITLE_LEN, Notification
 from app.modules.org.models import Branch
+from app.modules.settings.service import get_setting
 
 SWITCH = "notifications.in_app_enabled"
 
 
-def enabled(organisation_id: int) -> bool:
+def enabled(organisation_id: int, db: Session | None = None) -> bool:
     """The organisation's switch for the in-app bell (a feature the current application lacks)."""
-    return bool(get_setting(SWITCH, organisation_id=organisation_id))
+    return bool(get_setting(SWITCH, organisation_id=organisation_id, db=db))
 
 
 # One leading "/" (not "//"), then only the printable ASCII characters of a URL path, query and
@@ -132,7 +132,7 @@ def notify(
         if known is None:
             raise ValueError(f"Unknown role {role!r} in this organisation")
 
-    if not enabled(organisation_id):
+    if not enabled(organisation_id, db):
         return []
     rows = [
         Notification(
@@ -179,14 +179,14 @@ class Page:
 
 
 def unread_count(db: Session, actor: Actor) -> int:
-    if not enabled(actor.organisation_id):
+    if not enabled(actor.organisation_id, db):
         return 0
     return db.scalar(select(func.count()).select_from(_unread_ids(actor).subquery())) or 0
 
 
 def list_mine(db: Session, actor: Actor, *, page: int, page_size: int) -> Page:
     """Unread first, then newest first. Empty while the switch is off."""
-    if not enabled(actor.organisation_id):
+    if not enabled(actor.organisation_id, db):
         return Page([], 0, 0, page, page_size)
     query = _mine(actor)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
@@ -206,7 +206,7 @@ def mark_read(db: Session, actor: Actor, notification_id: int) -> Notification:
     row = db.scalar(_mine(actor).where(Notification.id == notification_id))
     if row is None:
         raise NotFound("Notification not found.")
-    if row.read_at is None and enabled(actor.organisation_id):
+    if row.read_at is None and enabled(actor.organisation_id, db):
         row.read_at = datetime.now(UTC)
         db.flush()
     return row
@@ -214,7 +214,7 @@ def mark_read(db: Session, actor: Actor, notification_id: int) -> Notification:
 
 def mark_all_read(db: Session, actor: Actor) -> int:
     """Mark every unread notification of the user read; returns how many changed."""
-    if not enabled(actor.organisation_id):
+    if not enabled(actor.organisation_id, db):
         return 0
     result = db.execute(
         update(Notification)

@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.permissions import signed_in
 from app.core.request_context import Actor
-from app.core.settings_stub import get_setting
 from app.modules.notifications import service
 from app.modules.notifications.models import Notification
 from app.modules.notifications.schemas import MarkedOut, NotificationOut, NotificationPage, UnreadOut
+from app.modules.settings.service import get_setting
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 MAX_PAGE_SIZE = 100
@@ -23,7 +23,9 @@ def my_notifications(
     actor: Actor = signed_in(),
     db: Session = Depends(get_db),
 ) -> NotificationPage:
-    size = page_size or int(get_setting("notifications.page_size", organisation_id=actor.organisation_id))
+    size = page_size or int(
+        get_setting("notifications.page_size", organisation_id=actor.organisation_id, db=db)
+    )
     found = service.list_mine(db, actor, page=page, page_size=size)
     return NotificationPage(
         items=[NotificationOut.model_validate(n) for n in found.items],
@@ -36,11 +38,11 @@ def my_notifications(
 
 @router.get("/unread-count", response_model=UnreadOut)
 def unread_count(actor: Actor = signed_in(), db: Session = Depends(get_db)) -> UnreadOut:
-    poll = int(get_setting("notifications.poll_seconds", organisation_id=actor.organisation_id))
+    poll = int(get_setting("notifications.poll_seconds", organisation_id=actor.organisation_id, db=db))
     return UnreadOut(
         unread=service.unread_count(db, actor),
         poll_seconds=poll,
-        enabled=service.enabled(actor.organisation_id),
+        enabled=service.enabled(actor.organisation_id, db),
     )
 
 

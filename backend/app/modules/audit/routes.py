@@ -11,9 +11,9 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.permissions import require
 from app.core.request_context import Actor
-from app.core.settings_stub import get_setting
 from app.modules.audit import activity
 from app.modules.audit.schemas import ActivityOptions, ActivityOut, ActivityPage
+from app.modules.settings.service import get_setting
 
 router = APIRouter(prefix="/admin/activity", tags=["admin"])
 VIEW = "audit.view"
@@ -42,7 +42,7 @@ def search_activity(
         raise _invalid("Unknown activity type.", "type")
     if date_from and date_to and date_from > date_to:
         raise _invalid("The start date is after the end date.", "date_to")
-    size = page_size or int(get_setting("activity.page_size", organisation_id=actor.organisation_id))
+    size = page_size or int(get_setting("activity.page_size", organisation_id=actor.organisation_id, db=db))
     filters = activity.Filters(
         date_from=date_from,
         date_to=date_to,

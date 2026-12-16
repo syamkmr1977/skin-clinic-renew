@@ -223,7 +223,7 @@ SECTION_11_DEFAULTS: dict[str, Any] = {
     "migration.journey_gap_days": 90,
 }
 
-# Settings F-01 and F-02 already read: kept by name, built, with their defaults.
+# Settings F-01, F-02 and F-21 read: kept by name, built, with their defaults.
 EARLIER_KEYS: dict[str, Any] = {
     "security.access_token_minutes": 15,
     "security.refresh_token_hours": 12,
@@ -235,6 +235,11 @@ EARLIER_KEYS: dict[str, Any] = {
     "backup.keep_sets": 14,
     "locations.outside_enabled": False,
     "licence.warn_over_limit": True,
+    # F-21 (Product Owner decisions on #29): not §11 rows, read by the bell and Activity history.
+    "notifications.in_app_enabled": True,
+    "notifications.page_size": 20,
+    "notifications.poll_seconds": 60,
+    "activity.page_size": 50,
 }
 
 

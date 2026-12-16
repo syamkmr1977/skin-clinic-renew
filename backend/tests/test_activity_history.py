@@ -7,6 +7,7 @@ with the records that exist today (a branch and a user). All names are invented.
 """
 
 from datetime import timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -213,6 +214,20 @@ def test_a_type_with_no_data_yet_shows_no_rows(client, world, code):
         "page": 1,
         "page_size": _search(client, headers, type=code)["page_size"],
     }
+
+
+def test_rows_per_page_come_from_the_organisation_setting(client, world, set_setting):
+    headers = sign_in(client, world.users["admin"].username)
+    assert _search(client, headers)["page_size"] == 50
+    set_setting("activity.page_size", 25, organisation_id=world.organisation.id)
+    assert _search(client, headers)["page_size"] == 25
+
+
+def test_dates_fall_back_to_the_organisation_time_zone_setting(db, world):
+    from app.modules.audit.activity import _zone
+
+    actor = SimpleNamespace(organisation_id=world.organisation.id, active_branch_id=None)
+    assert _zone(db, actor, None) == ZoneInfo("Asia/Kolkata")  # F-03's org.time_zone
 
 
 def test_options_list_the_types_users_and_branches(client, world):
