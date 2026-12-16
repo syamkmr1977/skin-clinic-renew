@@ -21,7 +21,7 @@ application that fills the column during migration.
 | last_sign_in_at | TIMESTAMP WITH TIME ZONE | yes |  |  | tbl_Login.lastlog |
 | is_employee | BOOLEAN | no |  |  | tbl_Login.employeestatus |
 | employee_code | VARCHAR(30) | yes |  |  | tbl_Login.empid |
-| doctor_id | BIGINT | yes |  |  | tbl_Login.docid |
+| doctor_id | BIGINT | yes | doctor.id |  | tbl_Login.docid |
 | photo_file_id | BIGINT | yes | stored_file.id |  | tbl_Login.photopath |
 | is_system | BOOLEAN | no |  | System account (for example the migration user); cannot sign in |  |
 | id | BIGINT | no |  |  |  |
@@ -279,6 +279,86 @@ A diagnosis keyword offered on the consultation.
 | version | INTEGER | no |  |  |  |
 | created_by | BIGINT | yes | app_user.id |  |  |
 | updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## doctor
+
+A doctor's profile: fees, free revisit days, commissions, registration, photo and signature.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| display_name | VARCHAR(150) | no |  |  | Tbl_Doctor.docname |
+| designation | VARCHAR(150) | yes |  |  | Tbl_Doctor.designation |
+| department_id | BIGINT | yes | department.id |  | Tbl_Doctor.department |
+| consultation_fee | NUMERIC(12, 2) | yes |  |  | Tbl_Doctor.consultationcharge |
+| free_consultation_days | INTEGER | yes |  | Free revisit period | Tbl_Doctor.freeconsdays |
+| registration_fee | NUMERIC(12, 2) | yes |  |  | Tbl_Doctor.regfees |
+| registration_validity_days | INTEGER | yes |  |  | Tbl_Doctor.regduration |
+| consultation_commission_pct | NUMERIC(7, 3) | yes |  |  | Tbl_Doctor.conscomsn |
+| procedure_commission_pct | NUMERIC(7, 3) | yes |  |  | Tbl_Doctor.procecomsn |
+| registration_number | VARCHAR(60) | yes |  | Printed on prescriptions (added) |  |
+| qualification | VARCHAR(150) | yes |  | Printed on prescriptions (added) |  |
+| photo_file_id | BIGINT | yes | stored_file.id |  | Tbl_Doctor.photopath |
+| signature_file_id | BIGINT | yes | stored_file.id | Printed on prescriptions (added) |  |
+| slot_minutes | INTEGER | yes |  | Empty: the setting appointments.slot_minutes (added) |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## doctor_branch
+
+A branch the doctor works at. A removed link is deactivated, never deleted.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| doctor_id | BIGINT | no | doctor.id |  | Tbl_Doctor.id |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| branch_id | BIGINT | no | branch.id |  | Tbl_Doctor.branchid |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## doctor_schedule
+
+A weekly timing of a doctor at a branch (an outside location is a branch of that kind).
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| doctor_id | BIGINT | no | doctor.id |  | Tbl_AppointmentSettings.docid |
+| weekday | SMALLINT | no |  | 0 Monday to 6 Sunday | Tbl_AppointmentSettings.day |
+| start_time | TIME WITHOUT TIME ZONE | no |  |  | Tbl_AppointmentSettings.starttime (time part) |
+| end_time | TIME WITHOUT TIME ZONE | no |  |  | Tbl_AppointmentSettings.endtime (time part) |
+| slot_minutes | INTEGER | yes |  | Empty: the doctor's slot length | Tbl_AppointmentSettings.duration |
+| break_start | TIME WITHOUT TIME ZONE | yes |  | (added) |  |
+| break_end | TIME WITHOUT TIME ZONE | yes |  | (added) |  |
+| valid_from | DATE | yes |  | (added) |  |
+| valid_to | DATE | yes |  | (added) |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| branch_id | BIGINT | no | branch.id |  | Tbl_AppointmentSettings.branchid |
 | organisation_id | BIGINT | no | organisation.id |  |  |
 | legacy_source | VARCHAR(30) | yes |  |  |  |
 | legacy_table | VARCHAR(60) | yes |  |  |  |
@@ -689,6 +769,85 @@ A place (town or locality) of an address.
 | legacy_table | VARCHAR(60) | yes |  |  |  |
 | legacy_id | VARCHAR(64) | yes |  |  |  |
 
+## procedure_master
+
+A treatment (procedure) with its type, tax, duration, consent and procedure-flow options.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  |  | tbl_Treatment.tid |
+| name | VARCHAR(150) | no |  |  | tbl_Treatment.tname |
+| description | TEXT | yes |  |  | tbl_Treatment.tdescription |
+| treatment_category_id | BIGINT | yes | treatment_category.id | (added; DM-Q-04) |  |
+| clinical_type | VARCHAR(10) | no |  | medical or cosmetic; not the treatment category | tbl_Treatment.type |
+| tax_rate_id | BIGINT | yes | tax_rate.id |  | tbl_Treatment.type (the tax rate of that type) |
+| is_clinical | BOOLEAN | no |  | Off for entries that record money, not treatment: no journeys (added) |  |
+| hsn_sac | VARCHAR(20) | yes |  |  | tbl_Treatment.hsncode |
+| duration_minutes | INTEGER | yes |  |  | tbl_Treatment.duration |
+| default_sessions | INTEGER | yes |  | (added) |  |
+| consent_required | BOOLEAN | no |  | (added) |  |
+| consent_form_id | BIGINT | yes |  | Reserved for the consent form (F-13) |  |
+| photos_required | BOOLEAN | no |  | (added) |  |
+| payment_before_queue | BOOLEAN | yes |  | Empty: the setting (REQ-PRC-007) (added) |  |
+| package_validity_months | INTEGER | yes |  | REQ-PRC-008 (added) |  |
+| room | VARCHAR(60) | yes |  | (added) |  |
+| machine | VARCHAR(60) | yes |  | (added) |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## procedure_rate
+
+A treatment's rate from a date. Added, never edited; one not yet in force may be withdrawn.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| procedure_master_id | BIGINT | no | procedure_master.id |  |  |
+| amount | NUMERIC(12, 2) | no |  |  | tbl_Treatment.tcost |
+| effective_from | DATE | no |  |  |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## procedure_requirement
+
+A detail recorded when the treatment is done (area, energy, an after photo).
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| procedure_master_id | BIGINT | no | procedure_master.id |  |  |
+| label | VARCHAR(150) | no |  |  |  |
+| detail_type | VARCHAR(10) | no |  | text, number, choice or photo |  |
+| required | BOOLEAN | no |  |  |  |
+| sort_order | INTEGER | yes |  |  |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
 ## purchase_type
 
 A kind of pharmacy purchase.
@@ -923,6 +1082,32 @@ A tax type (Medical, Cosmetic, cess) with its GST split and validity.
 | is_cess | BOOLEAN | no |  | Cess type: kept on old records, offered only while billing.cess_on_new_bills is on |  |
 | valid_from | DATE | yes |  | Empty: from the start (added) |  |
 | valid_to | DATE | yes |  | Empty: no end (added) |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## treatment_category
+
+A group of treatments chosen, consented, reported and followed up in the same way.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| default_sessions | INTEGER | yes |  | Copied to new treatments (added) |  |
+| consent_required | BOOLEAN | no |  | Copied to new treatments (added) |  |
+| photos_required | BOOLEAN | no |  | Copied to new treatments (added) |  |
+| consent_form_id | BIGINT | yes |  | Reserved for the consent form (F-13) |  |
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |

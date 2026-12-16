@@ -20,8 +20,16 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import PERMISSIONS
 from app.core.request_context import Actor
-from app.modules.masters import billing, pharmacy
-from app.modules.masters.framework import FIELD_TYPES, KINDS, FieldDef, FieldError, MasterDef
+from app.modules.masters import billing, pharmacy, treatments
+from app.modules.masters.framework import (
+    FIELD_TYPES,
+    KINDS,
+    LOOKUPS,
+    FieldDef,
+    FieldError,
+    Lookup,
+    MasterDef,
+)
 from app.modules.masters.models.billing import (
     COMMISSION_TYPES,
     CorporateDiscount,
@@ -37,6 +45,7 @@ from app.modules.masters.models.clinical import (
     Investigation,
     InvestigationCategory,
 )
+from app.modules.masters.models.doctors import Doctor
 from app.modules.masters.models.lists import (
     BILL_CODE_PATTERN,
     AppointmentType,
@@ -62,6 +71,8 @@ from app.modules.masters.models.pharmacy import (
     Supplier,
     Unit,
 )
+from app.modules.masters.models.treatments import CLINICAL_TYPES, ProcedureMaster, TreatmentCategory
+from app.modules.org.models import Department
 
 VIEW = "masters.view"
 MANAGE = "masters.manage"
@@ -76,10 +87,13 @@ FRONT_DESK = "Front desk"
 PHARMACY_GROUP = "Pharmacy"
 CLINICAL_GROUP = "Clinical"
 PLACES_GROUP = "Places"
+DOCTORS_GROUP = "Doctors and treatments"
 
 _PERCENT: dict[str, Any] = {"minimum": Decimal(0), "maximum": Decimal(100)}
 _NOT_NEGATIVE: dict[str, Any] = {"minimum": Decimal(0)}
 _DAYS: dict[str, Any] = {"minimum": 0, "maximum": 3650}
+# Minutes in a day: the natural bound of a slot or a treatment's duration.
+_MINUTES: dict[str, Any] = {"minimum": 1, "maximum": 24 * 60}
 # GSTIN: state code, PAN, entity number, Z, check character; PAN: five letters, four digits, a
 # letter (statutory formats; letters in either case).
 GSTIN_PATTERN = r"(?i)[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]"
@@ -350,9 +364,81 @@ _ENTRIES: tuple[MasterDef, ...] = (
     ),
     _simple("places", "Places", PLACES_GROUP, Place, _PHARMACY_READ),
     _simple("cities", "Cities", PLACES_GROUP, City, _PHARMACY_READ),
+    # F-04-T3: doctors (A.1 9.13.5); their branches, weekly timings and user link have their own
+    # routes (masters/doctors.py).
+    MasterDef(
+        key="doctors", title="Doctors", group=DOCTORS_GROUP, model=Doctor, kind="rich",
+        display="display_name",
+        fields=(
+            FieldDef("display_name", "Name", "text", required=True, unique=True),
+            FieldDef("designation", "Designation", "text"),
+            FieldDef("department_id", "Department", "ref", ref="departments"),
+            FieldDef("consultation_fee", "Consultation fee", "money", **_NOT_NEGATIVE),
+            FieldDef("free_consultation_days", "Free revisit days", "int", in_list=False, **_DAYS),
+            FieldDef("registration_fee", "Registration fee", "money", in_list=False, **_NOT_NEGATIVE),
+            FieldDef(
+                "registration_validity_days", "Registration valid (days)", "int", in_list=False, **_DAYS
+            ),
+            FieldDef(
+                "consultation_commission_pct", "Consultation commission %", "rate", in_list=False, **_PERCENT
+            ),
+            FieldDef("procedure_commission_pct", "Procedure commission %", "rate", in_list=False, **_PERCENT),
+            FieldDef("registration_number", "Registration number", "text", max_length=60),
+            FieldDef("qualification", "Qualification", "text", in_list=False),
+            FieldDef(
+                "photo_file_id", "Photo", "file", file_category="doctor_photo", in_list=False,
+                importable=False,
+            ),
+            FieldDef(
+                "signature_file_id", "Signature", "file", file_category="doctor_signature", in_list=False,
+                importable=False,
+            ),
+            FieldDef("slot_minutes", "Slot (minutes)", "int", **_MINUTES),
+        ),
+        match_key=("display_name",), search=("display_name", "designation", "registration_number"),
+        view=(VIEW,), manage=(MANAGE,),
+    ),
+    # F-04-T3: treatment categories and treatments (A.1 9.13.6); a treatment's dated rates and
+    # required details have their own routes (masters/treatments.py).
+    _simple(
+        "treatment-categories", "Treatment categories", DOCTORS_GROUP, TreatmentCategory, _ALL,
+        fields=(
+            FieldDef("default_sessions", "Default sessions", "int", minimum=1),
+            FieldDef("consent_required", "Consent required", "bool", default=False),
+            FieldDef("photos_required", "Photos required", "bool", default=False),
+        ),
+    ),
+    MasterDef(
+        key="treatments", title="Procedures and pricing", group=DOCTORS_GROUP, model=ProcedureMaster,
+        kind="rich",
+        fields=(
+            _code(),
+            _name(),
+            FieldDef("description", "Description", "long_text", in_list=False),
+            FieldDef("treatment_category_id", "Category", "ref", ref="treatment-categories"),
+            FieldDef("clinical_type", "Type", "choice", required=True, choices=CLINICAL_TYPES),
+            FieldDef("is_clinical", "Clinical", "bool", default=True, in_list=False),
+            FieldDef("tax_rate_id", "Tax rate", "ref", ref="tax-rates"),
+            FieldDef("hsn_sac", "HSN/SAC", "text", max_length=20, in_list=False),
+            FieldDef("duration_minutes", "Duration (minutes)", "int", **_MINUTES),
+            FieldDef("default_sessions", "Sessions", "int", minimum=1),
+            FieldDef("consent_required", "Consent required", "bool", default=False, in_list=False),
+            FieldDef("photos_required", "Photos required", "bool", default=False, in_list=False),
+            FieldDef("payment_before_queue", "Payment before queue", "bool", in_list=False),
+            FieldDef("package_validity_months", "Package validity (months)", "int", minimum=1),
+            FieldDef("room", "Room", "text", max_length=60),
+            FieldDef("machine", "Machine", "text", max_length=60, in_list=False),
+        ),
+        match_key=("code", "name"), search=("name", "code", "hsn_sac"),
+        view=(VIEW,), manage=(MANAGE,), prepare=treatments.prepare_treatment,
+    ),
 )  # fmt: skip
 
 MASTERS: dict[str, MasterDef] = {m.key: m for m in _ENTRIES}
+
+# Reference targets maintained by other features: F-02's departments (a doctor's department). A
+# department of a branch the actor does not see is answered like a missing one.
+LOOKUPS.update({"departments": Lookup(key="departments", title="Departments", model=Department)})
 
 _CORE = {"id", "created_at", "created_by", "updated_at", "updated_by", "is_active", "version"}
 _SHARED = _CORE | {"organisation_id", "legacy_source", "legacy_table", "legacy_id"}
@@ -378,10 +464,12 @@ def check_catalogue(entries: Iterable[MasterDef]) -> list[str]:
                 problems.append(f"{where}: field {f.name} is not a column of {m.model.__tablename__}")
             if f.type not in FIELD_TYPES:
                 problems.append(f"{where}: field {f.name} has unknown type {f.type!r}")
-            if f.type == "ref" and f.ref not in keys:
+            if f.type == "ref" and f.ref not in keys and f.ref not in LOOKUPS:
                 problems.append(f"{where}: field {f.name} refers to undeclared master {f.ref!r}")
             if f.type != "ref" and f.ref is not None:
                 problems.append(f"{where}: field {f.name} names a master but is not a reference")
+            if f.file_category is not None and f.type != "file":
+                problems.append(f"{where}: field {f.name} has a file category but is not a file")
             if f.type == "choice" and not f.choices:
                 problems.append(f"{where}: choice field {f.name} has no choices")
         if len(set(names)) != len(names):

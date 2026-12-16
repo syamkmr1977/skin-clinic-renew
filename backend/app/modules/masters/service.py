@@ -25,7 +25,14 @@ from app.core.scoping import scoped
 from app.core.versioning import check_version
 from app.modules.masters import usage
 from app.modules.masters.catalogue import MASTERS
-from app.modules.masters.framework import FieldError, MasterDef, option_clauses, output, validate_row
+from app.modules.masters.framework import (
+    FieldError,
+    MasterDef,
+    option_clauses,
+    output,
+    reference_target,
+    validate_row,
+)
 
 STATUSES = ("all", "active", "inactive")
 
@@ -106,7 +113,7 @@ def _references(db: Session, mdef: MasterDef, record: Any) -> dict[str, Any]:
         value = getattr(record, f.name)
         if f.type != "ref" or value is None:
             continue
-        target = MASTERS[f.ref or ""]
+        target = reference_target(MASTERS, f.ref or "")
         row = db.get(target.model, value)
         refs[f.name] = (
             None
@@ -264,3 +271,20 @@ def set_active(
         if active and mdef.on_activate is not None:
             mdef.on_activate(db, record)
     return serialize(mdef, record)
+
+
+def fetch_for(db: Session, actor: Actor, key: str, record_id: int, *, write: bool) -> Any:
+    """A record of master ``key`` for the dedicated child routes (doctor branches and timings,
+    treatment rates and required details): the master's read or write rule first (403), then the
+    record of the actor's organisation (404 otherwise)."""
+    mdef = _manageable(actor, key) if write else _viewable(actor, key)
+    return _fetch(db, actor, mdef, record_id)
+
+
+def flush_unique(db: Session, message: str, code: str, field: str | None = None) -> None:
+    """Flush; a uniqueness race the checks could not see answers 409 with ``code``."""
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:
+        raise Conflict(message, code=code, field=field) from None

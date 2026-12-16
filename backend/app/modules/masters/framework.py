@@ -61,6 +61,7 @@ class FieldDef:
     pattern: str | None = None
     pattern_help: str | None = None
     default: Any = None  # used on create when the field is not sent, and for a cleared value
+    file_category: str | None = None  # for type "file": the stored file's category it must have
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,31 @@ class MasterDef:
         object.__setattr__(self, "field_map", {f.name: f for f in self.fields})
 
 
-def option_clauses(db: Session, actor: Actor, mdef: MasterDef) -> list[ColumnElement[bool]]:
+@dataclass(frozen=True)
+class Lookup:
+    """A reference target that is not a master of this module (for example F-02's departments): a
+    ``ref`` field may name it like a master. It is read and checked like a master's rows (of the
+    organisation, of a branch the actor sees, offered when active and meeting ``options``), but it
+    is maintained by its own feature."""
+
+    key: str
+    title: str
+    model: Any
+    display: str = "name"
+    options: Callable[[Session, Actor], list[ColumnElement[bool]]] | None = None
+
+
+# Filled by the catalogue: the non-master reference targets, by key.
+LOOKUPS: dict[str, Lookup] = {}
+
+
+def reference_target(masters: Mapping[str, MasterDef], key: str) -> MasterDef | Lookup:
+    """The master or lookup a ``ref`` field names."""
+    target = masters.get(key)
+    return target if target is not None else LOOKUPS[key]
+
+
+def option_clauses(db: Session, actor: Actor, mdef: MasterDef | Lookup) -> list[ColumnElement[bool]]:
     """The conditions a row must meet to be offered for a new record."""
     clauses: list[ColumnElement[bool]] = [mdef.model.is_active.is_(True)]
     if mdef.options is not None:
@@ -218,10 +243,19 @@ def _reference_error(
         stored = db.get(StoredFile, value)
         if stored is None or stored.organisation_id != actor.organisation_id or not stored.is_active:
             return FieldError(fdef.name, "unknown_reference", "This file was not found.", 404)
+        if fdef.file_category is not None and stored.category != fdef.file_category:
+            return FieldError(
+                fdef.name, "invalid_file", f"Choose a file uploaded as the {fdef.label.lower()}."
+            )
         return None
-    target = masters[fdef.ref or ""]
+    target = reference_target(masters, fdef.ref or "")
     row = db.get(target.model, value)
-    if row is None or row.organisation_id != actor.organisation_id:
+    branch_id = getattr(row, "branch_id", None)
+    if (
+        row is None
+        or row.organisation_id != actor.organisation_id
+        or (branch_id is not None and not actor.can_see_branch(branch_id))
+    ):
         return FieldError(fdef.name, "unknown_reference", "This value was not found.", 404)
     if current is not None and getattr(current, fdef.name) == value:
         return None
