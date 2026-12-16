@@ -4,12 +4,14 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AppShell } from '../components/layout/AppShell'
 import { LoadingState } from '../components/ui/States'
 import { ChangePasswordPage } from '../features/account/ChangePasswordPage'
+import { ActivityPage } from '../features/admin/ActivityPage'
 import { BranchesPage } from '../features/admin/BranchesPage'
 import { UsersPage } from '../features/admin/UsersPage'
 import { LockScreen } from '../features/auth/LockScreen'
 import { SignInPage } from '../features/auth/SignInPage'
 import { HomePage } from '../features/home/HomePage'
 import { NotFoundPage } from '../features/home/NotFoundPage'
+import { SettingsPage } from '../features/settings/SettingsPage'
 import { AuthProvider } from '../lib/auth'
 import { useAuth } from '../lib/authContext'
 import { makeQueryClient } from '../lib/queryClient'
@@ -71,6 +73,22 @@ export function AppRoutes() {
           element={
             <RequirePermission permission="admin.branches.view">
               <BranchesPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/activity"
+          element={
+            <RequirePermission permission="audit.view">
+              <ActivityPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/settings"
+          element={
+            <RequirePermission permission="admin.settings.view">
+              <SettingsPage />
             </RequirePermission>
           }
         />

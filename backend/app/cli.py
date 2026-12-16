@@ -18,11 +18,11 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.security import check_password_strength, hash_password
-from app.core.settings_stub import get_setting
 from app.models import registry  # noqa: F401
 from app.modules.access.models import AppUser, UserBranch, UserRole
 from app.modules.audit import service as _audit  # noqa: F401
 from app.modules.org.models import Branch, Organisation
+from app.modules.settings.service import get_setting
 
 
 def _ask_password() -> str:
@@ -119,7 +119,9 @@ def cmd_seed_synthetic(args: argparse.Namespace) -> int:
         return 2
     password = _ask_password()
     with get_sessionmaker()() as db:
-        world = Synthetic(db).world(args.org_code, password=password, branch_count=args.branches)
+        gen = Synthetic(db)
+        world = gen.world(args.org_code, password=password, branch_count=args.branches)
+        gen.notifications(world, world.users["admin"])
         db.commit()
         print("Users:", ", ".join(u.username for u in world.users.values()))
     return 0
