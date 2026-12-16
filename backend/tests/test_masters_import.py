@@ -16,6 +16,8 @@ Every workbook is built in the test with openpyxl; every name, code and number i
 
 import io
 import os
+import struct
+import time
 import uuid
 import zipfile
 from datetime import timedelta
@@ -312,12 +314,31 @@ def test_ac2_every_rule_of_the_screen_applies(client, admin):
     assert _errors(rows[4]) == {"cgst_pct": "invalid_value", "is_cess": "invalid_value"}
 
 
-def test_ac2_medicine_without_an_item_code_takes_the_next_number(client, admin):
-    data = _xlsx(["Item code", "Name"], [[None, "Invented Lotion"]])
+def test_ac2_medicine_without_an_item_code_takes_the_next_number_and_a_repeat_adds_nothing(client, admin):
+    """Review F3 (PRD req. 9): a blank item code is matched by name, so a repeat updates."""
+    data = _xlsx(["Item code", "Name", "Last purchase rate"], [[None, "Invented Lotion", 40]])
     report = _report(_save(client, admin, "medicines", data))
-    assert report["saved"] == 1
+    assert report["saved"] == 1 and [r["action"] for r in report["rows"]] == ["add"]
     (row,) = _rows(client, admin, "medicines")
-    assert row["values"]["item_code"]
+    code = row["values"]["item_code"]
+    assert code
+    again = _report(_save(client, admin, "medicines", data))
+    assert again["counts"]["add"] == 0 and [r["action"] for r in again["rows"]] == ["unchanged"]
+    changed = _xlsx(["Item code", "Name", "Last purchase rate"], [[None, "INVENTED LOTION", 45]])
+    report = _report(_save(client, admin, "medicines", changed))
+    assert [r["action"] for r in report["rows"]] == ["update"]
+    (row,) = _rows(client, admin, "medicines")
+    assert row["values"]["item_code"] == code and row["values"]["last_purchase_rate"] == "45.00"
+    assert row["values"]["name"] == "Invented Lotion"
+
+
+def test_ac2_a_blank_item_code_matching_several_medicines_is_ambiguous(client, admin):
+    _made(client, admin, "medicines", {"item_code": "AMB-1", "name": "Invented Twin Gel"})
+    _made(client, admin, "medicines", {"item_code": "AMB-2", "name": "Invented Twin Gel"})
+    data = _xlsx(["Item code", "Name"], [[None, "invented twin gel"]])
+    report = _report(_save(client, admin, "medicines", data))
+    assert _errors(report["rows"][0]) == {"name": "ambiguous_match"} and report["saved"] == 0
+    assert len(_rows(client, admin, "medicines")) == 2
 
 
 def test_ac2_bill_category_import_creates_its_series(client, admin, db, world):
@@ -527,6 +548,49 @@ def test_ac4_an_unknown_column_is_refused(client, admin):
     assert r.json()["error"]["field"] == "Invented column"
 
 
+def _patch_central(data: bytes, name: str, *, flag: int | None = None, method: int | None = None) -> bytes:
+    """The workbook with the central-directory record of ``name`` flagged encrypted or given an
+    unknown compression method."""
+    buf = bytearray(data)
+    pos, hit = 0, False
+    while (pos := buf.find(b"PK\x01\x02", pos)) >= 0:
+        size = struct.unpack_from("<H", buf, pos + 28)[0]
+        if bytes(buf[pos + 46 : pos + 46 + size]).decode() == name:
+            if flag is not None:
+                struct.pack_into("<H", buf, pos + 8, struct.unpack_from("<H", buf, pos + 8)[0] | flag)
+            if method is not None:
+                struct.pack_into("<H", buf, pos + 10, method)
+            hit = True
+        pos += 4
+    assert hit
+    return bytes(buf)
+
+
+@pytest.mark.parametrize("part", ["[Content_Types].xml", "xl/worksheets/sheet1.xml"])
+@pytest.mark.parametrize("change", [{"flag": 0x1}, {"method": 99}], ids=["encrypted", "unknown-method"])
+def test_ac4_an_encrypted_or_unreadable_part_is_refused(client, admin, part, change):
+    """Review F1: every failure reading the container is 422 invalid_file, never a server error."""
+    data = _patch_central(_xlsx(["Name"], [["Invented Gender X"]]), part, **change)
+    r = _preview(client, admin, "genders", data)
+    assert _file_error(r) == "invalid_file" and r.json()["error"]["field"] == "file"
+
+
+def test_ac4_a_sheet_wider_than_the_column_limit_is_refused_quickly(client, admin):
+    """Review F4: a header at column XFD would make every row 16384 cells wide."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws.cell(row=1, column=16384, value="Name")
+    for n in range(2, 2002):
+        ws.cell(row=n, column=1, value=f"Invented filler {n}")
+    out = io.BytesIO()
+    wb.save(out)
+    started = time.monotonic()
+    r = _preview(client, admin, "genders", out.getvalue())
+    assert _file_error(r) == "too_many_columns"
+    assert time.monotonic() - started < 5
+
+
 # --- AC5: setting, permission, audit ------------------------------------------------------------
 
 
@@ -597,6 +661,53 @@ def test_ac5_the_import_is_audited(client, admin, db, world):
     assert (
         db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "masters.import")) == 1
     )
+
+
+# --- Whole numbers out of range (review F2) ------------------------------------------------------
+
+
+def test_a_whole_number_beyond_the_column_range_is_a_row_error(client, admin):
+    data = _xlsx(
+        ["Code", "Name", "Type", "Sessions"],
+        [["INVX2", "Invented Peel Y", "medical", 3], ["INVX3", "Invented Peel Z", "medical", 10**12]],
+    )
+    rows = _report(_preview(client, admin, "treatments", data))["rows"]
+    assert rows[0]["errors"] == [] and _errors(rows[1]) == {"default_sessions": "out_of_range"}
+    report = _report(_save(client, admin, "treatments", data))
+    assert report["saved"] == 1 and report["skipped"] == 1
+    assert [r["values"]["code"] for r in _rows(client, admin, "treatments")] == ["INVX2"]
+
+
+def test_the_api_refuses_a_whole_number_beyond_the_column_range(client, admin):
+    r = client.post(
+        f"{API}/treatments",
+        headers={**admin, **_key()},
+        json={"name": "Invented Peel API", "clinical_type": "medical", "default_sessions": 10**12},
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "out_of_range", r.text
+
+
+def test_an_unexpected_database_error_on_a_row_keeps_the_other_rows(client, admin, monkeypatch):
+    from sqlalchemy.exc import DataError
+
+    from app.modules.masters import excel
+
+    original = excel.MasterImporter.process
+
+    def process(self, db, actor, number, cells, formulas):
+        if cells.get("name") == "Invented Boom":
+            raise DataError("INSERT", {}, Exception("invented database failure"))
+        return original(self, db, actor, number, cells, formulas)
+
+    monkeypatch.setattr(excel.MasterImporter, "process", process)
+    data = _xlsx(["Name"], [["Invented Calm"], ["Invented Boom"], ["Invented Quiet"]])
+    report = _report(_save(client, admin, "genders", data))
+    assert report["saved"] == 2 and report["skipped"] == 1
+    assert report["rows"][1]["errors"][0]["code"] == "row_not_saved"
+    assert sorted(r["values"]["name"] for r in _rows(client, admin, "genders")) == [
+        "Invented Calm",
+        "Invented Quiet",
+    ]
 
 
 # --- Treatments with rate columns ---------------------------------------------------------------
