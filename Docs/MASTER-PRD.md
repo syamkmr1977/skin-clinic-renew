@@ -1470,7 +1470,7 @@ Each feature is one branch and one or more pull requests, built with the REN-WF 
 
 Total: 25 features, 145 tasks.
 
-**Delivery phases (D-41).** Release 1 is delivered in two phases. **Phase 1:** F-01 to F-21 (19 features still to build on 16 Dec 2026), built in up to three lanes where the dependencies allow. **Phase 2:** F-22, F-23, F-24 and F-25. Go-live (F-23) and the history migration (F-22) are in phase 2, so phase 1 ends with a complete build that is not yet live. No requirement or task changes scope or status.
+**Delivery phases (D-41).** Release 1 is delivered in two phases. **Phase 1:** F-01 to F-21 (19 features still to build on 16 Dec 2026), built in up to three lanes where the dependencies allow. **Phase 2:** F-22, F-23, F-24 and F-25. Go-live (F-23) and the history migration (F-22) are in phase 2, so phase 1 ends with F-01 to F-21 built, not yet live. No requirement or task changes scope or status.
 
 ### F-01 Foundation and delivery pipeline
 
