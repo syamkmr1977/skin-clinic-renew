@@ -76,3 +76,6 @@ def test_every_source_field_is_named():
         "Tbl_City.",
     ):
         assert any(s.startswith(prefix) for s in sources), prefix
+    # F-04-T3: doctors, their timings and the treatments (Appendix A.1 9.13.5, 9.13.6).
+    for prefix in ("Tbl_Doctor.", "Tbl_AppointmentSettings.", "tbl_Treatment."):
+        assert any(s.startswith(prefix) for s in sources), prefix

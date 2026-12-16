@@ -622,12 +622,16 @@ MASTER_SAMPLES = {
     "cities": {"name": "Zeta City"},
     "medicines": {"name": "Zeta Medicine", "item_code": "ZMED-1"},
     "suppliers": {"name": "Zeta Supplier", "code": "ZSUP"},
+    # F-04-T3: doctors, treatment categories and treatments.
+    "doctors": {"display_name": "Zeta Doctor", "consultation_fee": "500.00"},
+    "treatment-categories": {"name": "Zeta Treatment Category", "default_sessions": 3},
+    "treatments": {"name": "Zeta Treatment", "clinical_type": "cosmetic", "code": "ZTRT"},
 }
 
 
 def _marker(body: dict[str, Any]) -> str:
-    """The display text of a sample (a clinical field has a label instead of a name)."""
-    return str(body.get("name") or body["label"])
+    """The display text of a sample (a clinical field has a label, a doctor a display name)."""
+    return str(body.get("name") or body.get("display_name") or body["label"])
 
 
 def _foreign_masters(ctx: Ctx) -> dict[str, Any]:
@@ -719,6 +723,194 @@ def _status_master(action: str) -> Callable[[Ctx], None]:
     return run
 
 
+# Doctor and treatment child rows (masters/routes.py, F-04-T3): ORGB's doctor with a branch link,
+# timings and a linked user, and ORGB's treatment with a rate and a required detail, all made by
+# ORGB's administrator. ORGA's own doctor and treatment are used to send ORGB's ids in the body.
+
+DOCTORS = f"{MASTERS}/doctors"
+TREATMENTS = f"{MASTERS}/treatments"
+FOREIGN_REQUIREMENT = "Zeta Required Detail"
+
+
+@dataclass
+class ForeignChildren:
+    doctor: dict[str, Any]
+    treatment: dict[str, Any]
+    rate: dict[str, Any]
+    requirement: dict[str, Any]
+
+
+def _foreign_children(ctx: Ctx) -> ForeignChildren:
+    headers = sign_in(ctx.client, ctx.foreign.user.username)
+    branch_id = ctx.foreign.branch.id
+
+    def ok(method: str, url: str, body: Any, status: int = 200) -> Any:
+        r = ctx.client.request(method, url, headers={**headers, **_key()}, json=body)
+        assert r.status_code == status, r.text
+        return r.json()
+
+    doctor = ok("POST", DOCTORS, {"display_name": "Zeta Child Doctor"}, 201)
+    ok("PUT", f"{DOCTORS}/{doctor['id']}/branches", {"version": doctor["version"], "branch_ids": [branch_id]})
+    version = ok("GET", f"{DOCTORS}/{doctor['id']}/branches", None)["version"]
+    version = ok(
+        "PUT", f"{DOCTORS}/{doctor['id']}/schedule?branch_id={branch_id}",
+        {"version": version, "rows": [{"weekday": 1, "start_time": "09:00", "end_time": "12:00"}]},
+    )["version"]  # fmt: skip
+    ok("PUT", f"{DOCTORS}/{doctor['id']}/user", {"version": version, "user_id": ctx.foreign.user.id})
+    doctor = ok("GET", f"{DOCTORS}/{doctor['id']}", None)
+    treatment = ok("POST", TREATMENTS, {"name": "Zeta Child Treatment", "clinical_type": "cosmetic"}, 201)
+    rate = ok(
+        "POST",
+        f"{TREATMENTS}/{treatment['id']}/rates",
+        {"amount": "777.00", "effective_from": "2098-01-01"},
+        201,
+    )
+    saved = ok(
+        "PUT", f"{TREATMENTS}/{treatment['id']}/requirements",
+        {"version": treatment["version"], "items": [{"label": FOREIGN_REQUIREMENT, "detail_type": "text"}]},
+    )  # fmt: skip
+    treatment = ok("GET", f"{TREATMENTS}/{treatment['id']}", None)
+    ctx.foreign.markers.extend(["Zeta Child Doctor", "Zeta Child Treatment", FOREIGN_REQUIREMENT])
+    return ForeignChildren(doctor, treatment, rate, saved["items"][0])
+
+
+def _own_doctor(ctx: Ctx) -> dict[str, Any]:
+    doctor = ctx.ok("POST", DOCTORS, {"display_name": "Invented Own Doctor"}, 201).json()
+    branch_id = ctx.world.branches[0].id
+    ctx.ok(
+        "PUT", f"{DOCTORS}/{doctor['id']}/branches", {"version": doctor["version"], "branch_ids": [branch_id]}
+    )
+    return ctx.ok("GET", f"{DOCTORS}/{doctor['id']}").json()
+
+
+def _own_treatment(ctx: Ctx) -> dict[str, Any]:
+    return ctx.ok(
+        "POST", TREATMENTS, {"name": "Invented Own Treatment", "clinical_type": "cosmetic"}, 201
+    ).json()
+
+
+def _doctor_record(ctx: Ctx, doctor_id: int) -> Any:
+    from app.modules.masters.models.doctors import Doctor
+
+    return ctx.db.get(Doctor, doctor_id)
+
+
+def _treatment_record(ctx: Ctx, treatment_id: int) -> Any:
+    from app.modules.masters.models.treatments import ProcedureMaster
+
+    return ctx.db.get(ProcedureMaster, treatment_id)
+
+
+def _get_doctor_branches(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    ctx.not_found("GET", f"{DOCTORS}/{theirs.doctor['id']}/branches")
+
+
+def _put_doctor_branches(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    d = theirs.doctor
+    _unchanged(ctx, _doctor_record(ctx, d["id"]), lambda: ctx.not_found(
+        "PUT", f"{DOCTORS}/{d['id']}/branches", {"version": d["version"], "branch_ids": []}
+    ))  # fmt: skip
+    own = _own_doctor(ctx)
+    r = ctx.not_found(
+        "PUT", f"{DOCTORS}/{own['id']}/branches",
+        {"version": own["version"], "branch_ids": [ctx.foreign.branch.id]},
+    )  # fmt: skip
+    assert r.json()["error"]["field"] == "branch_ids"
+
+
+def _get_doctor_schedule(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    ctx.not_found("GET", f"{DOCTORS}/{theirs.doctor['id']}/schedule?branch_id={ctx.foreign.branch.id}")
+    own = _own_doctor(ctx)
+    ctx.not_found("GET", f"{DOCTORS}/{own['id']}/schedule?branch_id={ctx.foreign.branch.id}")
+
+
+def _put_doctor_schedule(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    d = theirs.doctor
+    for branch_id in (ctx.foreign.branch.id, ctx.world.branches[0].id):
+        url = f"{DOCTORS}/{d['id']}/schedule?branch_id={branch_id}"
+        _unchanged(ctx, _doctor_record(ctx, d["id"]), lambda url=url: ctx.not_found(
+            "PUT", url, {"version": d["version"], "rows": []}
+        ))  # fmt: skip
+    own = _own_doctor(ctx)
+    ctx.not_found(
+        "PUT", f"{DOCTORS}/{own['id']}/schedule?branch_id={ctx.foreign.branch.id}",
+        {"version": own["version"], "rows": []},
+    )  # fmt: skip
+
+
+def _get_doctor_user(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    ctx.not_found("GET", f"{DOCTORS}/{theirs.doctor['id']}/user")
+
+
+def _put_doctor_user(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    d = theirs.doctor
+    _unchanged(ctx, ctx.foreign.user, lambda: ctx.not_found(
+        "PUT", f"{DOCTORS}/{d['id']}/user", {"version": d["version"], "user_id": None}
+    ))  # fmt: skip
+    own = _own_doctor(ctx)
+    _unchanged(ctx, ctx.foreign.user, lambda: ctx.not_found(
+        "PUT", f"{DOCTORS}/{own['id']}/user", {"version": own["version"], "user_id": ctx.foreign.user.id}
+    ))  # fmt: skip
+
+
+def _get_treatment_rates(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    ctx.not_found("GET", f"{TREATMENTS}/{theirs.treatment['id']}/rates")
+
+
+def _add_treatment_rate(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    t = theirs.treatment
+    _unchanged(ctx, _treatment_record(ctx, t["id"]), lambda: ctx.not_found(
+        "POST", f"{TREATMENTS}/{t['id']}/rates", {"amount": "1.00", "effective_from": "2099-01-01"}
+    ))  # fmt: skip
+    from app.modules.masters.models.treatments import ProcedureRate
+
+    assert ctx.db.query(ProcedureRate).filter(ProcedureRate.procedure_master_id == t["id"]).count() == 1
+
+
+def _withdraw_treatment_rate(ctx: Ctx) -> None:
+    from app.modules.masters.models.treatments import ProcedureRate
+
+    theirs = _foreign_children(ctx)
+    t, rate = theirs.treatment, theirs.rate
+    record = ctx.db.get(ProcedureRate, rate["id"])
+    _unchanged(ctx, record, lambda: ctx.not_found(
+        "POST", f"{TREATMENTS}/{t['id']}/rates/{rate['id']}/deactivate", {"version": rate["version"]}
+    ))  # fmt: skip
+    own = _own_treatment(ctx)
+    _unchanged(ctx, record, lambda: ctx.not_found(
+        "POST", f"{TREATMENTS}/{own['id']}/rates/{rate['id']}/deactivate", {"version": rate["version"]}
+    ))  # fmt: skip
+
+
+def _get_treatment_requirements(ctx: Ctx) -> None:
+    theirs = _foreign_children(ctx)
+    ctx.not_found("GET", f"{TREATMENTS}/{theirs.treatment['id']}/requirements")
+
+
+def _put_treatment_requirements(ctx: Ctx) -> None:
+    from app.modules.masters.models.treatments import ProcedureRequirement
+
+    theirs = _foreign_children(ctx)
+    t, req = theirs.treatment, theirs.requirement
+    record = ctx.db.get(ProcedureRequirement, req["id"])
+    _unchanged(ctx, _treatment_record(ctx, t["id"]), lambda: ctx.not_found(
+        "PUT", f"{TREATMENTS}/{t['id']}/requirements", {"version": t["version"], "items": []}
+    ))  # fmt: skip
+    own = _own_treatment(ctx)
+    taken = {"id": req["id"], "label": "Taken Over", "detail_type": "text"}
+    _unchanged(ctx, record, lambda: ctx.not_found(
+        "PUT", f"{TREATMENTS}/{own['id']}/requirements", {"version": own["version"], "items": [taken]}
+    ))  # fmt: skip
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -763,6 +955,20 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("PATCH", "/api/v1/admin/masters/{master}/{record_id}"): _update_master,
     ("POST", "/api/v1/admin/masters/{master}/{record_id}/deactivate"): _status_master("deactivate"),
     ("POST", "/api/v1/admin/masters/{master}/{record_id}/reactivate"): _status_master("reactivate"),
+    ("GET", "/api/v1/admin/masters/doctors/{doctor_id}/branches"): _get_doctor_branches,
+    ("PUT", "/api/v1/admin/masters/doctors/{doctor_id}/branches"): _put_doctor_branches,
+    ("GET", "/api/v1/admin/masters/doctors/{doctor_id}/schedule"): _get_doctor_schedule,
+    ("PUT", "/api/v1/admin/masters/doctors/{doctor_id}/schedule"): _put_doctor_schedule,
+    ("GET", "/api/v1/admin/masters/doctors/{doctor_id}/user"): _get_doctor_user,
+    ("PUT", "/api/v1/admin/masters/doctors/{doctor_id}/user"): _put_doctor_user,
+    ("GET", "/api/v1/admin/masters/treatments/{treatment_id}/rates"): _get_treatment_rates,
+    ("POST", "/api/v1/admin/masters/treatments/{treatment_id}/rates"): _add_treatment_rate,
+    (
+        "POST",
+        "/api/v1/admin/masters/treatments/{treatment_id}/rates/{rate_id}/deactivate",
+    ): _withdraw_treatment_rate,
+    ("GET", "/api/v1/admin/masters/treatments/{treatment_id}/requirements"): _get_treatment_requirements,
+    ("PUT", "/api/v1/admin/masters/treatments/{treatment_id}/requirements"): _put_treatment_requirements,
 }
 
 
