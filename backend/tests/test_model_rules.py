@@ -56,3 +56,23 @@ def test_every_source_field_is_named():
     # F-04-T1: the billing-side masters (Appendix A.1 9.13.7, 9.13.8).
     for prefix in ("Tbl_Tax.", "Tbl_GSTper.", "tbl_Agent.", "tbl_CorporateDiscount.", "tbl_Enqsource."):
         assert any(s.startswith(prefix) for s in sources), prefix
+    # F-04-T2: the clinical and pharmacy masters, suppliers and places (Appendix A.1 9.13.9 to 9.13.11).
+    for prefix in (
+        "Tbl_VitalMaster.",
+        "Tbl_Diagnosis.",
+        "Tbl_DocumentType.",
+        "tbl_LabCategory.",
+        "tbl_Labtest.",
+        "Tbl_Item.",
+        "Tbl_TradingCategory.",
+        "Tbl_Brand.",
+        "Tbl_Uom.",
+        "Tbl_Shelf.",
+        "Tbl_Drug.",
+        "Tbl_TradingSupplier.",
+        "Tbl_Place.",
+        "Tbl_State.",
+        "Tbl_Country.",
+        "Tbl_City.",
+    ):
+        assert any(s.startswith(prefix) for s in sources), prefix

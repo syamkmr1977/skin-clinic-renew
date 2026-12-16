@@ -1,10 +1,11 @@
 """Every master, declared once (F-04-T1; tech spec #25 §Architecture, Open architecture decisions 1
 and 3; Master PRD §3.2 "Masters").
 
-Read rule: one of ``view`` or ``manage``; write rule: one of ``manage``. Pharmacy masters, and the
-lists the pharmacy uses, also accept ``masters.pharmacy.manage``. Locked values are declared in
-``system_values``: F-04 declares only ``payment_mode.cash`` and ``appointment_type.consultation``;
-later features add the codes they need.
+Read rule: one of ``view`` or ``manage``; write rule: one of ``manage``. Pharmacy masters
+(medicines, suppliers and their lists) are also maintained with ``masters.pharmacy.manage``; the
+GST rates and places they use are read with it and written only with ``masters.manage`` (F-04-T2).
+Locked values are declared in ``system_values``: F-04 declares only ``payment_mode.cash`` and
+``appointment_type.consultation``; later features add the codes they need.
 
 ``check_catalogue`` proves the declarations match the models and the permission list (a test runs
 it).
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import PERMISSIONS
 from app.core.request_context import Actor
-from app.modules.masters import billing
+from app.modules.masters import billing, pharmacy
 from app.modules.masters.framework import FIELD_TYPES, KINDS, FieldDef, FieldError, MasterDef
 from app.modules.masters.models.billing import (
     COMMISSION_TYPES,
@@ -27,6 +28,14 @@ from app.modules.masters.models.billing import (
     GstRate,
     ReferralAgent,
     TaxRate,
+)
+from app.modules.masters.models.clinical import (
+    CLINICAL_FIELD_TYPES,
+    ClinicalField,
+    DiagnosisKeyword,
+    DocumentType,
+    Investigation,
+    InvestigationCategory,
 )
 from app.modules.masters.models.lists import (
     BILL_CODE_PATTERN,
@@ -36,6 +45,22 @@ from app.modules.masters.models.lists import (
     Gender,
     PaymentMode,
     PurchaseType,
+)
+from app.modules.masters.models.pharmacy import (
+    GST_STATE_CODE_PATTERN,
+    MEDICINE_KINDS,
+    SCHEDULES,
+    City,
+    Country,
+    GenericName,
+    ItemBrand,
+    ItemCategory,
+    Medicine,
+    Place,
+    Shelf,
+    State,
+    Supplier,
+    Unit,
 )
 
 VIEW = "masters.view"
@@ -49,12 +74,20 @@ _PHARMACY_MASTER = (VIEW, PHARMACY), (MANAGE, PHARMACY)
 BILLING = "Billing"
 FRONT_DESK = "Front desk"
 PHARMACY_GROUP = "Pharmacy"
+CLINICAL_GROUP = "Clinical"
+PLACES_GROUP = "Places"
 
 _PERCENT: dict[str, Any] = {"minimum": Decimal(0), "maximum": Decimal(100)}
+_NOT_NEGATIVE: dict[str, Any] = {"minimum": Decimal(0)}
+_DAYS: dict[str, Any] = {"minimum": 0, "maximum": 3650}
+# GSTIN: state code, PAN, entity number, Z, check character; PAN: five letters, four digits, a
+# letter (statutory formats; letters in either case).
+GSTIN_PATTERN = r"(?i)[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]"
+PAN_PATTERN = r"(?i)[A-Z]{5}[0-9]{4}[A-Z]"
 
 
-def _name(**extra: Any) -> FieldDef:
-    return FieldDef("name", "Name", "text", required=True, unique=True, **extra)
+def _name(*, unique: bool = True, **extra: Any) -> FieldDef:
+    return FieldDef("name", "Name", "text", required=True, unique=unique, **extra)
 
 
 def _code(**extra: Any) -> FieldDef:
@@ -192,6 +225,131 @@ _ENTRIES: tuple[MasterDef, ...] = (
     _simple("genders", "Genders", FRONT_DESK, Gender, _ALL),
     _simple("enquiry-sources", "Enquiry sources", FRONT_DESK, EnquirySource, _ALL),
     _simple("purchase-types", "Purchase types", PHARMACY_GROUP, PurchaseType, _PHARMACY_MASTER),
+    # F-04-T2: clinical masters (A.1 9.13.9).
+    _simple("diagnosis-keywords", "Diagnosis keywords", CLINICAL_GROUP, DiagnosisKeyword, _ALL),
+    _simple(
+        "document-types", "Document types", CLINICAL_GROUP, DocumentType, _ALL,
+        fields=(FieldDef("applies_to", "Applies to", "text", max_length=60),),
+    ),
+    _simple(
+        "investigation-categories", "Investigation categories", CLINICAL_GROUP, InvestigationCategory, _ALL
+    ),
+    MasterDef(
+        key="investigations", title="Investigations", group=CLINICAL_GROUP, model=Investigation,
+        kind="rich",
+        fields=(
+            _name(),
+            FieldDef("investigation_category_id", "Category", "ref", ref="investigation-categories"),
+            FieldDef("cost", "Cost", "money", **_NOT_NEGATIVE),
+            FieldDef("rate", "Rate", "money", **_NOT_NEGATIVE),
+            FieldDef("description", "Description", "long_text", in_list=False),
+            FieldDef("reference_range", "Reference range", "long_text", in_list=False),
+        ),
+        match_key=("name",), search=("name",), view=(VIEW,), manage=(MANAGE,),
+    ),
+    MasterDef(
+        key="clinical-fields", title="Clinical fields", group=CLINICAL_GROUP, model=ClinicalField,
+        kind="rich", display="label",
+        fields=(
+            FieldDef("label", "Label", "text", required=True, unique=True),
+            FieldDef("unit", "Unit", "text", max_length=30),
+            FieldDef(
+                "field_type", "Field type", "choice", required=True, choices=CLINICAL_FIELD_TYPES,
+                default="number",
+            ),
+            FieldDef("normal_range", "Normal range", "text", max_length=60),
+            _ORDER,
+            FieldDef("required", "Required", "bool", default=False),
+        ),
+        match_key=("label",), search=("label", "unit"), view=(VIEW,), manage=(MANAGE,),
+    ),
+    # F-04-T2: pharmacy masters (A.1 9.13.10).
+    _simple("item-categories", "Item categories", PHARMACY_GROUP, ItemCategory, _PHARMACY_MASTER),
+    _simple("item-brands", "Brands", PHARMACY_GROUP, ItemBrand, _PHARMACY_MASTER),
+    _simple("units", "Units", PHARMACY_GROUP, Unit, _PHARMACY_MASTER),
+    _simple("shelves", "Shelves", PHARMACY_GROUP, Shelf, _PHARMACY_MASTER),
+    _simple("generic-names", "Generic names", PHARMACY_GROUP, GenericName, _PHARMACY_MASTER),
+    MasterDef(
+        key="medicines", title="Medicines and items", group=PHARMACY_GROUP, model=Medicine, kind="rich",
+        fields=(
+            FieldDef("item_code", "Item code", "code", required=True, unique=True),
+            _name(unique=False),
+            FieldDef("kind", "Kind", "choice", required=True, choices=MEDICINE_KINDS, default="medicine"),
+            FieldDef("item_category_id", "Category", "ref", ref="item-categories"),
+            FieldDef("item_brand_id", "Brand", "ref", ref="item-brands"),
+            FieldDef("generic_name_id", "Generic name", "ref", ref="generic-names"),
+            FieldDef("generic_name_text", "Generic name (text)", "text", in_list=False),
+            FieldDef("sale_unit_id", "Sale unit", "ref", ref="units"),
+            FieldDef("purchase_unit_id", "Purchase unit", "ref", ref="units", in_list=False),
+            FieldDef(
+                "units_per_pack", "Units per pack", "quantity", minimum=Decimal("0.001"), in_list=False
+            ),
+            FieldDef("reorder_level", "Reorder level", "quantity", in_list=False, **_NOT_NEGATIVE),
+            FieldDef("min_stock", "Minimum stock", "quantity", in_list=False, **_NOT_NEGATIVE),
+            FieldDef("last_purchase_rate", "Last purchase rate", "money", **_NOT_NEGATIVE),
+            FieldDef("sales_margin_pct", "Sales margin %", "rate", in_list=False, **_NOT_NEGATIVE),
+            FieldDef("max_discount_pct", "Maximum discount %", "rate", in_list=False, **_PERCENT),
+            FieldDef("gst_rate_id", "GST rate", "ref", ref="gst-rates"),
+            FieldDef("hsn_code", "HSN code", "text", max_length=20, in_list=False),
+            FieldDef("barcode", "Barcode", "text", max_length=60, in_list=False),
+            FieldDef("schedule", "Schedule", "choice", required=True, choices=SCHEDULES, default="none"),
+            FieldDef("prescription_required", "Prescription required", "bool", default=False),
+            FieldDef("default_dosage", "Default dosage", "text", max_length=100, in_list=False),
+            FieldDef("default_days", "Default days", "int", in_list=False, **_DAYS),
+            FieldDef("shelf_id", "Shelf", "ref", ref="shelves", in_list=False),
+            FieldDef("notes", "Notes", "long_text", in_list=False),
+        ),
+        match_key=("item_code",), search=("item_code", "name", "barcode", "generic_name_text"),
+        view=_PHARMACY_MASTER[0], manage=_PHARMACY_MASTER[1],
+        prepare=pharmacy.prepare_medicine, check=pharmacy.check_medicine,
+    ),
+    # F-04-T2: suppliers and places (A.1 9.13.11).
+    MasterDef(
+        key="suppliers", title="Suppliers", group=PHARMACY_GROUP, model=Supplier, kind="rich",
+        fields=(
+            _code(),
+            _name(unique=False),
+            FieldDef("supplier_type", "Type", "text", max_length=60),
+            FieldDef("ledger_name", "Ledger name", "text", in_list=False),
+            FieldDef("address", "Address", "long_text", in_list=False),
+            FieldDef("place_id", "Place", "ref", ref="places"),
+            FieldDef("state_id", "State", "ref", ref="states"),
+            FieldDef("country_id", "Country", "ref", ref="countries", in_list=False),
+            FieldDef("phone", "Phone", "text", max_length=30),
+            FieldDef("email", "Email", "text", in_list=False),
+            FieldDef("contact_person", "Contact person", "text", in_list=False),
+            FieldDef("contact_mobile", "Contact mobile", "text", max_length=30, in_list=False),
+            FieldDef("credit_days", "Credit days", "int", **_DAYS),
+            FieldDef(
+                "gstin", "GSTIN", "text", max_length=15, pattern=GSTIN_PATTERN,
+                pattern_help="Enter the 15-character GSTIN.",
+            ),
+            FieldDef(
+                "pan", "PAN", "text", max_length=10, in_list=False, pattern=PAN_PATTERN,
+                pattern_help="Enter the 10-character PAN.",
+            ),
+            FieldDef("old_tax_numbers", "Old tax numbers", "long_text", in_list=False),
+            FieldDef("is_also_customer", "Also a customer", "bool", default=False, in_list=False),
+            FieldDef("customer_code", "Customer code", "code", in_list=False),
+            FieldDef("drug_licence_number", "Drug licence number", "text", max_length=100, in_list=False),
+            FieldDef("bank_details", "Bank details", "long_text", in_list=False),
+        ),
+        match_key=("code", "name"), search=("name", "code", "supplier_type", "phone", "gstin"),
+        view=_PHARMACY_MASTER[0], manage=_PHARMACY_MASTER[1],
+    ),
+    _simple("countries", "Countries", PLACES_GROUP, Country, _PHARMACY_READ),
+    _simple(
+        "states", "States", PLACES_GROUP, State, _PHARMACY_READ,
+        fields=(
+            FieldDef(
+                "gst_state_code", "GST state code", "text", max_length=2, unique=True,
+                pattern=GST_STATE_CODE_PATTERN, pattern_help="Use the two-digit GST state code.",
+            ),
+            FieldDef("country_id", "Country", "ref", ref="countries"),
+        ),
+    ),
+    _simple("places", "Places", PLACES_GROUP, Place, _PHARMACY_READ),
+    _simple("cities", "Cities", PLACES_GROUP, City, _PHARMACY_READ),
 )  # fmt: skip
 
 MASTERS: dict[str, MasterDef] = {m.key: m for m in _ENTRIES}

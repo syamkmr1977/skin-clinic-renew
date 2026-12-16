@@ -226,6 +226,9 @@ def _validated(
 
 def create(db: Session, actor: Actor, key: str, data: Mapping[str, Any]) -> dict[str, Any]:
     mdef = _manageable(actor, key)
+    if mdef.prepare is not None:
+        data = dict(data)
+        mdef.prepare(db, actor, data)
     values = _validated(db, actor, mdef, data)
     record = mdef.model(organisation_id=actor.organisation_id, is_active=True, **values)
     db.add(record)

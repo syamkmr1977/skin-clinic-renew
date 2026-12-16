@@ -91,6 +91,9 @@ class MasterDef:
     options: Callable[[Session, Actor], list[ColumnElement[bool]]] | None = None
     # Run after a create and a reactivation (for example the bill series of a bill category).
     on_activate: Callable[[Session, Any], None] | None = None
+    # Run on the sent values of a create before they are validated, to fill a value the master
+    # derives (for example a medicine's item code from the number series when left empty).
+    prepare: Callable[[Session, Actor, dict[str, Any]], None] | None = None
     field_map: dict[str, FieldDef] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
