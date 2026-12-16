@@ -55,10 +55,36 @@ Nothing is in production yet. Everything below runs in development only (API 803
 - **Checks at F-02:** 200 backend tests, 59 screen tests, 3 desktop browser tests (before the
   Verify repairs).
 
+## Built, on the F-21 branch (not yet merged into `develop`; Product Owner–directed path, issue #29)
+
+- **Notifications (F-21-T01):** table `notification` (organisation- and branch-scoped, one row per
+  recipient, not audited); migration `c7e5a1f0b921`. The ten kinds of REQ-NTF-001 and §9 with their
+  target roles and owning features (`notifications/kinds.py`); `notify(...)` to users or to a role
+  within a branch (only active, unblocked users who can see the branch). Bell API
+  `/api/v1/notifications`: my list (unread first, paged), unread count with the refresh interval,
+  mark read, mark all read; both marks are safe to repeat. No feature raises a notification yet:
+  F-06/F-08, F-12, F-13, F-14, F-15, F-16, F-17 and F-20 call `notify` when they are built.
+- **Settings switch `notifications.in_app_enabled`** (organisation, default on; Product Owner
+  decision on #29): off, `notify` stores nothing, the bell API answers empty and the top bar hides
+  the bell; the activity history is not affected.
+- **Activity history (F-21-T02):** read-only `GET /api/v1/admin/activity` and `/options` with
+  `audit.view` (Admin and Manager by default): search of `audit_log` by date range (the branch's
+  calendar days), activity type (audit actions and the §10.2.4 types), user, record and branch,
+  newest first, paged; branch-limited viewers see only their branches' rows. New index
+  `ix_audit_log_org_user_time`. Screen Setup › Activity history with the values before and after.
+- **Shared parts:** `NotificationList`, `CountDot`, `Pager`, `ValueChanges`, and a detail row in
+  `DataTable`, in the gallery. The top bar's Bell (`layout/NotificationBell.tsx`).
+- **Development data:** `Synthetic.notifications` adds invented notifications; `seed-synthetic`
+  gives them to the administrator.
+
 ## Built, not wired
 
 - `core/settings_stub.py`: settings return fixed defaults until the settings registry (F-03).
 - Doctor and state links on users and branches wait for their masters (F-04).
+- `notify` has no caller yet; the §10.2.4 types for bills, stock, items and purchase returns name
+  the table and action their features will write (`audit/activity.py`) and show no rows until then.
+- The F-21 settings (`notifications.*`, `activity.page_size`, `organisation.time_zone`) live in
+  `settings_stub.py` until F-03's registry takes them over.
 - Licence and branding are set through the API only; their Settings tabs come with F-03.
 - The branch screen has no State field until the states list of F-04 (Product Owner waiver).
 - Open rules from F-02 Verify (issue #26): links to deactivated branches, lock-out after a reset,
