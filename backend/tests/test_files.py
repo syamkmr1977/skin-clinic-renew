@@ -65,12 +65,10 @@ def test_type_is_checked_from_content_not_name(client, world, storage):
     assert r.status_code == 201 and not r.json()["has_viewing_copy"]
 
 
-def test_empty_and_oversized_files_are_refused(client, world, storage, monkeypatch):
-    from app.core import settings_stub
-
+def test_empty_and_oversized_files_are_refused(client, world, storage, set_setting):
     headers = sign_in(client, world.users["admin"].username)
     assert _upload(client, headers, b"").json()["error"]["code"] == "empty_file"
-    monkeypatch.setitem(settings_stub.DEFAULTS, "files.max_upload_mb", 0)
+    set_setting("files.max_upload_mb", 0, organisation_id=world.organisation.id)
     assert _upload(client, headers, _jpeg_with_location()).json()["error"]["code"] == "file_too_large"
 
 
@@ -133,12 +131,10 @@ def test_original_needs_its_own_permission(client, world, storage, db):
     assert r.status_code == 403
 
 
-def test_links_expire_and_cannot_be_forged(client, world, storage, monkeypatch):
-    from app.core import settings_stub
-
+def test_links_expire_and_cannot_be_forged(client, world, storage, set_setting):
     headers = sign_in(client, world.users["admin"].username)
     file_id = _upload(client, headers, _jpeg_with_location()).json()["id"]
-    monkeypatch.setitem(settings_stub.DEFAULTS, "files.link_minutes", -1)
+    set_setting("files.link_minutes", -1, organisation_id=world.organisation.id)
     url = client.get(f"/api/v1/files/{file_id}/link", headers=headers).json()["url"]
     time.sleep(0.01)
     assert client.get(url).status_code == 404

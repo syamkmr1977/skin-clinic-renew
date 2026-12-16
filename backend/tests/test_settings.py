@@ -785,6 +785,29 @@ def test_migration_creates_the_f03_schema(engine):
     assert any("scope" in name for name in checks), checks
 
 
+def test_f03_migration_round_trips(engine):
+    """AC1: downgrade one revision removes exactly the F-03 tables; upgrade restores them."""
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
+    from alembic import command
+    from app.core.db import _normalise
+    from tests.conftest import BACKEND, TEST_URI
+
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
+    cfg.attributes["database_uri"] = _normalise(TEST_URI)
+    f03 = {"setting_value", "number_series", "number_series_counter"}
+    try:
+        command.downgrade(cfg, "-1")
+        down = set(inspect(engine).get_table_names())
+    finally:
+        command.upgrade(cfg, "head")
+    assert not down & f03
+    assert "department" in down  # F-02 is untouched
+    assert f03 <= set(inspect(engine).get_table_names())
+
+
 def test_setting_value_target_must_match_the_scope(db, world):
     from sqlalchemy.exc import IntegrityError
 
