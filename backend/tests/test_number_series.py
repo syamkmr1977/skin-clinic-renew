@@ -593,6 +593,76 @@ def test_ac3_a_raise_waiting_on_a_reset_rule_change_is_refused_as_stale(engine):
         assert _counter(setup, series, "").last_number == 3  # type: ignore[union-attr]
 
 
+def test_ac2_a_number_waiting_on_a_reset_rule_change_uses_the_new_period(engine):
+    """Verify O3 (invariant 17): a number asked for while a change of the reset rule holds the
+    counter is issued from the counter of the rule committed by that change, never from the old
+    one: every number stays distinct."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        series.pattern = "{fy}/{number}"
+        setup.flush()
+        issued = [
+            numbering.next_number(
+                setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+            for _ in range(3)
+        ]
+        setup.commit()
+        label = issued[0].split("/")[0]
+
+        # Session 1 switches the series to restart every financial year and keeps it open.
+        numbering.update_series(
+            first, _actor(org_id), branch_id=branch_id, key="patient", pattern="{fy}/{number}",
+            padding=0, reset_rule="financial_year", next_number=None, version=series.version,
+            at=MID_YEAR,
+        )  # fmt: skip
+
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+
+        def take() -> None:
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                outcome["second"] = numbering.next_number(
+                    second, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+                )
+                second.commit()
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=take, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the number did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the waiting number was never issued"
+        assert "error" not in outcome, outcome
+        issued.append(outcome["second"])
+        with _own_session(engine) as later:  # the next save, on its own connection
+            issued.append(
+                numbering.next_number(
+                    later, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+                )
+            )
+            later.commit()
+        assert issued == [f"{label}/1", f"{label}/2", f"{label}/3", f"{label}/4", f"{label}/5"], issued
+        assert len(set(issued)) == len(issued)
+        assert _counter(setup, series, "").last_number == 3  # type: ignore[union-attr]
+        assert _counter(setup, series, label).last_number == 5  # type: ignore[union-attr]
+
+
 # --- AC3: administration (raise only, audited, format for the next number) -----------------------
 
 
