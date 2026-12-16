@@ -1,6 +1,6 @@
 """Admin › Activity history (F-21-T02; REQ-AUD-002, BR-NTF-060). Read-only: every route here is
 a GET with ``audit.view`` (Master PRD §3.2: Admin full, Manager view). No route anywhere changes
-or deletes an audit row; the database refuses it as well."""
+or deletes an audit row; the database refuses it as well (inv#18)."""
 
 from datetime import date
 

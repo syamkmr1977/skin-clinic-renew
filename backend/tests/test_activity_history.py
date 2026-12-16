@@ -259,7 +259,7 @@ def test_bad_filters_answer_422(client, world):
 
 
 def test_no_route_changes_or_deletes_an_audit_row():
-    """BR-NTF-060: the activity routes only read, and no route anywhere writes to them."""
+    """BR-NTF-060, inv#18: the activity routes only read, and no route anywhere writes to them."""
     writing = []
     activity = []
     for ctx in iter_route_contexts(create_app().routes):
