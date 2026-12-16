@@ -107,8 +107,8 @@ def notify(
 
     Recipients: ``user_ids`` and the users holding ``role`` in the branch. With neither, the kind's
     own role. Raises ValueError for an unknown kind or role, an empty title, a link outside the
-    application or a branch of another organisation. With the organisation's switch off, it checks
-    the same and stores nothing.
+    application, a branch of another organisation or an inactive branch. With the organisation's
+    switch off, it checks the same and stores nothing.
     """
     spec = KINDS.get(kind)
     if spec is None:
