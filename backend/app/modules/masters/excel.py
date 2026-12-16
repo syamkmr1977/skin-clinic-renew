@@ -19,10 +19,12 @@
   (code before name); a later key (name) matches only a row whose earlier key is empty, so a code is
   never taken over by another code. A matched row is updated (an inactive one stays inactive); a
   blank cell leaves its stored value unchanged. Otherwise the row is added. A key repeated in the
-  file is an error on the later row.
+  file is an error on the later row. A row that fills no match key is matched on the master's
+  ``fallback_match`` (a medicine without an item code, by name): one match updates it, none adds it
+  (with the next item code), several are refused (``ambiguous_match``).
 - **Unsafe files are refused** (422): not a zip, no workbook part, a macro part or macro workbook
   (``.xlsm``), larger than the setting ``files.max_upload_mb``, too large when unpacked, too many
-  parts or rows (technical guards against zip bombs, not business values), or a workbook the parser
+  parts, rows or columns (technical guards against zip bombs, not business values), or a workbook the parser
   refuses (defusedxml forbids entity declarations). A cell holding a formula is a row error. The
   file is never stored; only its name, SHA-256 and counts reach the audit event.
 """
@@ -38,7 +40,7 @@ from typing import IO, Any
 
 from openpyxl import Workbook, load_workbook
 from sqlalchemy import ColumnElement, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, Conflict, Forbidden
@@ -74,6 +76,9 @@ MAX_SHEET_ROWS = 50000  # rows read, empty ones included
 MAX_PARTS = 1000
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_ALLOWED_VALUES = 5000
+# Columns read from the sheet: far more than any master has (review F4: a header at column XFD would
+# make every row 16384 cells wide).
+MAX_COLUMNS = 100
 _WORKBOOK_PART = b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
 _MACRO_MARKERS = (b"macroenabled", b"vbaproject", b"vnd.ms-office.vba")
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -85,6 +90,13 @@ ACTIONS = ("add", "update", "unchanged")
 
 def _file_error(message: str, code: str) -> AppError:
     return AppError(message, code=code, status_code=422, field="file")
+
+
+class _AmbiguousMatch(Exception):
+    def __init__(self, field: str, text: str) -> None:
+        super().__init__(text)
+        self.field = field
+        self.text = text
 
 
 class _CellError(Exception):
@@ -318,6 +330,21 @@ class MasterImporter(Importer):
                 # any record when the row leaves them empty: a code is never taken over by another.
                 if all(getattr(record, earlier) is None or earlier not in data for earlier in keys[:index]):
                     return record, name, first
+        if first is None:
+            # No match key filled (a medicine without an item code): match on the fallback fields,
+            # so a repeated import updates rather than duplicates; several matches are refused.
+            for name in self.mdef.fallback_match:
+                value = data.get(name)
+                if _blank(value):
+                    continue
+                text = _text(value).strip()
+                query = scoped(select(model), model, actor).where(
+                    func.lower(getattr(model, name)) == text.lower()
+                )
+                records = list(db.scalars(query.limit(2)))
+                if len(records) > 1:
+                    raise _AmbiguousMatch(name, text)
+                return (records[0] if records else None), (name if records else None), (name, text)
         return None, None, first
 
     def process(
@@ -329,7 +356,12 @@ class MasterImporter(Importer):
         rate = rate_from = None
         if mdef.key in _EXTRA_COLUMNS:  # another master may have a field named "rate" (investigations)
             rate, rate_from = data.pop("rate", None), data.pop("rate_from", None)
-        current, matched_on, key = self._match(db, actor, data)
+        try:
+            current, matched_on, key = self._match(db, actor, data)
+        except _AmbiguousMatch as exc:
+            message = "More than one record has this name: enter its code to choose one."
+            errors.append(FieldError(exc.field, "ambiguous_match", message))
+            return RowResult("update", exc.text, errors)
         if matched_on is not None:
             # The value the row was matched on (equal without regard to case) keeps its stored
             # spelling: a code typed in another case is the same code, not a change.
@@ -543,10 +575,12 @@ def check_container(data: bytes) -> None:
     """An ``.xlsx`` workbook: a zip within the unpacking guards, with a workbook part and no macro."""
     if not data:
         raise _file_error("The file is empty.", "invalid_file")
+    # Any failure reading the container (not a zip, a missing part, an encrypted entry, an unknown
+    # compression method, a damaged stream) is an unreadable file, never a server error (review F1).
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         parts = archive.infolist()
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, OSError):
+    except Exception:  # every zipfile failure: the file is not a workbook
         raise _file_error("Upload an Excel workbook (.xlsx).", "invalid_file") from None
     if len(parts) > MAX_PARTS or sum(p.file_size for p in parts) > MAX_UNPACKED_BYTES:
         raise _file_error("The workbook is too large when unpacked.", "file_too_large")
@@ -554,7 +588,7 @@ def check_container(data: bytes) -> None:
         raise _file_error("A workbook with macros cannot be imported: save it as .xlsx.", "macro_not_allowed")
     try:
         types = archive.read("[Content_Types].xml")
-    except (KeyError, zipfile.BadZipFile, OSError, ValueError):
+    except Exception:  # missing, encrypted, unknown method or damaged: unreadable
         raise _file_error("Upload an Excel workbook (.xlsx).", "invalid_file") from None
     if any(m in types.lower() for m in _MACRO_MARKERS):
         raise _file_error("A workbook with macros cannot be imported: save it as .xlsx.", "macro_not_allowed")
@@ -602,8 +636,17 @@ def _read_rows(importer: Importer, data: bytes) -> list[_Row]:
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
         try:
             sheet = workbook[DATA_SHEET] if DATA_SHEET in workbook.sheetnames else workbook.worksheets[0]
-            header = next(sheet.iter_rows(max_row=1, values_only=True), None)
-            mapping = _header_map(importer, header or ())
+            declared = getattr(sheet, "max_column", None)
+            header = next(sheet.iter_rows(max_row=1, max_col=MAX_COLUMNS + 1, values_only=True), None)
+            header = tuple(header or ())
+            if (isinstance(declared, int) and declared > MAX_COLUMNS) or any(
+                not _blank(v) for v in header[MAX_COLUMNS:]
+            ):
+                raise _file_error(
+                    f"The sheet is wider than {MAX_COLUMNS} columns: use the template's columns.",
+                    "too_many_columns",
+                )
+            mapping = _header_map(importer, header)
             width = max(mapping) + 1
             rows: list[_Row] = []
             for number, cells in enumerate(sheet.iter_rows(min_row=2, max_col=width), start=2):
@@ -671,6 +714,14 @@ def _run(db: Session, actor: Actor, importer: Importer, upload: Upload) -> dict[
             savepoint.rollback()
             result = RowResult(
                 "add", None, [FieldError(None, "duplicate_value", "This value is already in use.")]
+            )
+        except SQLAlchemyError:
+            # Any other database failure on this row (review F2): the row is skipped, the others stay.
+            savepoint.rollback()
+            result = RowResult(
+                "add",
+                None,
+                [FieldError(None, "row_not_saved", "This row could not be saved: check its values.")],
             )
         else:
             if result.errors:

@@ -313,7 +313,8 @@ _ENTRIES: tuple[MasterDef, ...] = (
             FieldDef("shelf_id", "Shelf", "ref", ref="shelves", in_list=False),
             FieldDef("notes", "Notes", "long_text", in_list=False),
         ),
-        match_key=("item_code",), search=("item_code", "name", "barcode", "generic_name_text"),
+        match_key=("item_code",), fallback_match=("name",),
+        search=("item_code", "name", "barcode", "generic_name_text"),
         view=_PHARMACY_MASTER[0], manage=_PHARMACY_MASTER[1],
         prepare=pharmacy.prepare_medicine, check=pharmacy.check_medicine,
     ),
@@ -473,7 +474,7 @@ def check_catalogue(entries: Iterable[MasterDef]) -> list[str]:
                 problems.append(f"{where}: choice field {f.name} has no choices")
         if len(set(names)) != len(names):
             problems.append(f"{where}: a field is declared twice")
-        for attr in ("match_key", "search"):
+        for attr in ("match_key", "search", "fallback_match"):
             if unknown := [n for n in getattr(m, attr) if n not in names]:
                 problems.append(f"{where}: {attr} names unknown fields {unknown}")
         if m.display not in columns:

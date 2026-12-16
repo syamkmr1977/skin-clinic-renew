@@ -39,6 +39,9 @@ KINDS = ("simple", "rich")
 # Decimal places and the digits before the point of Money, Rate and Quantity (app.models.base).
 _DECIMALS = {"money": (2, 10), "rate": (3, 4), "quantity": (3, 9)}
 _DEFAULT_LENGTH = {"text": NAME_LEN, "code": CODE_LEN}
+# The range of an integer column (PostgreSQL ``integer``): a whole number outside it is refused as
+# out of range rather than failing in the database (review F2 of F-04-T4).
+INT_MIN, INT_MAX = -(2**31), 2**31 - 1
 # Changing these on a locked value (system_code set) is refused (PRD #25 req. 1).
 LOCKED_FIELDS = ("name", "code")
 
@@ -85,6 +88,9 @@ class MasterDef:
     view: tuple[str, ...]
     manage: tuple[str, ...]
     system_values: tuple[tuple[str, str], ...] = ()  # (system_code, default name)
+    # Import (F-04-T4): fields a row is matched on when it leaves every ``match_key`` field empty
+    # (for example a medicine without an item code, by name); several matches are refused.
+    fallback_match: tuple[str, ...] = ()
     display: str = "name"
     # A rule across fields, given the row's values after the change.
     check: Callable[[Mapping[str, Any]], FieldError | None] | None = None
@@ -201,6 +207,8 @@ def coerce(fdef: FieldDef, value: Any) -> Any:
         result = _decimal(value, fdef)
     elif kind in ("int", "ref", "file"):
         result = _int(value)
+        if kind == "int" and not INT_MIN <= result <= INT_MAX:
+            raise _Invalid("out_of_range", "The number is too large.")
         if kind != "int" and result < 1:
             raise _Invalid("invalid_value", "Choose a value from the list.")
     elif kind == "bool":
