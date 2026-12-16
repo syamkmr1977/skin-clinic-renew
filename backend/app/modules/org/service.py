@@ -120,8 +120,12 @@ def update_branch(db: Session, actor: Actor, branch_id: int, data: BranchUpdate)
         _check_kind(db, actor, changes["kind"], current=branch.kind)
     if "code" in changes and _branch_code_taken(db, actor, changes["code"], exclude_id=branch.id):
         raise _duplicate_code()
+    reactivated = changes.get("is_active") is True and not branch.is_active
     _apply(branch, changes)
     db.flush()
+    if reactivated:
+        # Bill categories added while it was inactive get their series too (F-04, decision 5).
+        ensure_bill_series_for_branch(db, branch.organisation_id, branch.id)
     return branch
 
 
