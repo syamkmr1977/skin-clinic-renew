@@ -911,6 +911,94 @@ def _put_treatment_requirements(ctx: Ctx) -> None:
     ))  # fmt: skip
 
 
+# Excel import (masters/routes.py, F-04-T4): ORGB's sample rows and doctor with timings exist; ORGA's
+# template lists none of them, and ORGA's file naming them matches nothing of ORGB, refers to nothing
+# of ORGB and changes nothing of ORGB.
+
+IMPORT_MASTERS = ("medicines", "suppliers", "investigations", "states", "doctors", "treatments")
+
+
+def _workbook(headers: list[str], rows: list[list[Any]]) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _cells(content: bytes) -> list[str]:
+    import io
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(content))
+    return [str(c) for ws in wb.worksheets for row in ws.iter_rows(values_only=True) for c in row if c]
+
+
+def _sample_file(master: str) -> bytes:
+    """ORGA's file with ORGB's sample row of ``master`` (the same names and codes)."""
+    from app.modules.masters.catalogue import MASTERS as CATALOGUE
+
+    fields = CATALOGUE[master].field_map
+    body = MASTER_SAMPLES[master]
+    return _workbook([fields[name].label for name in body], [list(body.values())])
+
+
+def _reference_file() -> bytes:
+    """ORGA's medicine that names ORGB's item category and brand."""
+    return _workbook(["Item code", "Name", "Category", "Brand"],
+                     [["OWN-IMP-1", "Invented Own Import", "Zeta Item Category", "Zeta Brand"]])  # fmt: skip
+
+
+def _import(ctx: Ctx, master: str, step: str, data: bytes) -> Any:
+    headers = {**ctx.headers, **_key()}
+    files = {"file": ("invented.xlsx", data, "application/octet-stream")}
+    r = ctx.client.post(f"{MASTERS}/{master}/import/{step}", headers=headers, files=files)
+    _assert_no_foreign_text(r, ctx.foreign)
+    assert r.status_code == 200, (master, step, r.status_code, r.text)
+    return r.json()
+
+
+def _import_template(ctx: Ctx) -> None:
+    _foreign_masters(ctx)
+    _foreign_children(ctx)
+    for master in (*IMPORT_MASTERS, "doctor-timings"):
+        r = ctx.client.get(f"{MASTERS}/{master}/import/template", headers=ctx.headers)
+        assert r.status_code == 200, r.text
+        cells = " | ".join(_cells(r.content))
+        leaked = [m for m in ctx.foreign.markers if m and m in cells]
+        assert not leaked, f"{master} template lists the other organisation's values: {leaked}"
+        assert ctx.foreign.branch.code not in cells.split(" | ")
+
+
+def _import_step(step: str) -> Callable[[Ctx], None]:
+    def run(ctx: Ctx) -> None:
+        foreign = _foreign_masters(ctx)
+        # ORGA's own file echoes the shared names: they stop being markers; ORGB's other text stays.
+        names = {_marker(body) for body in MASTER_SAMPLES.values()}
+        ctx.foreign.markers[:] = [m for m in ctx.foreign.markers if m not in names]
+        for master in MASTER_SAMPLES:
+            record = _foreign_row(ctx, master, foreign[master]["id"])
+            report = _unchanged_result(ctx, record, lambda master=master: _import(
+                ctx, master, step, _sample_file(master)
+            ))  # fmt: skip
+            assert [r["action"] for r in report["rows"]] == ["add"], (master, report)
+            assert report["rows"][0]["errors"] == [], (master, report)
+        report = _import(ctx, "medicines", step, _reference_file())
+        codes = {e["field"]: e["code"] for e in report["rows"][0]["errors"]}
+        assert codes == {"item_category_id": "unknown_reference", "item_brand_id": "unknown_reference"}
+
+    return run
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -969,6 +1057,9 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ): _withdraw_treatment_rate,
     ("GET", "/api/v1/admin/masters/treatments/{treatment_id}/requirements"): _get_treatment_requirements,
     ("PUT", "/api/v1/admin/masters/treatments/{treatment_id}/requirements"): _put_treatment_requirements,
+    ("GET", "/api/v1/admin/masters/{master}/import/template"): _import_template,
+    ("POST", "/api/v1/admin/masters/{master}/import/preview"): _import_step("preview"),
+    ("POST", "/api/v1/admin/masters/{master}/import/save"): _import_step("save"),
 }
 
 

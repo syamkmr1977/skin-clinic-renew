@@ -240,6 +240,8 @@ EARLIER_KEYS: dict[str, Any] = {
     "notifications.page_size": 20,
     "notifications.poll_seconds": 60,
     "activity.page_size": 50,
+    # F-04 (PRD #25 req. 9): the Excel import of the masters, new to the clinic, so it has a switch.
+    "masters.excel_import": True,
 }
 
 
