@@ -157,6 +157,13 @@ class BrandingIn(_Put):
     accent_colour: str | None = Field(default=None, pattern=ACCENT_PATTERN)
     bill_header_lines: str | None = None
 
+    @field_validator("display_name", "bill_header_lines")
+    @classmethod
+    def _blank_means_not_set(cls, value: str | None) -> str | None:
+        # Already stripped (str_strip_whitespace): "" means "not set", so a branch then shows the
+        # organisation's value and the organisation its name (PRD req. 13).
+        return value or None
+
 
 class BrandingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)

@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
-import { Card, CardBody, CardFoot, CardHead } from '../../components/ui/Card'
+import { Banner, Card, CardBody, CardFoot, CardHead, Panel } from '../../components/ui/Card'
 import { Checkbox } from '../../components/ui/Checkbox'
 import { ChoiceGroup } from '../../components/ui/ChoiceGroup'
-import { DataTable, GrantMark, GroupRow, NameCell, RowActions, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
-import { Dialog } from '../../components/ui/Dialog'
+import { DataTable, GrantMark, GroupRow, HoverRow, NameCell, RowActions, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
+import { Dialog, ScreenCover } from '../../components/ui/Dialog'
 import { FilterBar } from '../../components/ui/FilterBar'
-import { Badge, Hint, Note, PageHeader } from '../../components/ui/Misc'
+import { Badge, BrandLockup, Emphasis, Footnote, FormTitle, Hint, Lead, Note, PageHeader } from '../../components/ui/Misc'
 import { Select } from '../../components/ui/Select'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
-import { TextField } from '../../components/ui/TextField'
+import { controlClass, FieldLabel, TextField } from '../../components/ui/TextField'
 import { matchesSearch } from '../../lib/search'
 
 type Sample = { id: number; name: string; code: string; active: boolean }
@@ -26,6 +26,7 @@ export function GalleryPage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [dialog, setDialog] = useState(false)
+  const [cover, setCover] = useState(false)
   const rows = SAMPLES.filter(
     (r) => matchesSearch(search, r.name, r.code) && (filter === 'all' || (filter === 'off' ? !r.active : r.active)),
   )
@@ -191,15 +192,50 @@ export function GalleryPage() {
             </thead>
             <tbody>
               <GroupRow title="Sample group" span={3} />
-              <tr>
+              <HoverRow>
                 <td className={tdClass}><SubText text="Sample item" sub="sample.code" /></td>
                 <td className={`${tdClass} text-center`}><GrantMark on /></td>
                 <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
-              </tr>
+              </HoverRow>
             </tbody>
           </table>
         </TableScroll>
       </Card>
+      <Card>
+        <CardHead title="Panel, banner and form text" />
+        <CardBody className="flex flex-col gap-4">
+          <Banner title="Welcome, Sample" description="Sample Branch · SB1" />
+          <Panel>
+            <EmptyState title="Inside a panel">A bordered area without fill or shadow.</EmptyState>
+          </Panel>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="flex flex-col gap-2">
+              <BrandLockup name="Sample Product" tagline="A sample line" />
+              <FormTitle id="gallery-form-title">Form title</FormTitle>
+              <Lead className="m-0">
+                A muted lead line with an <Emphasis>emphasised word</Emphasis>.
+              </Lead>
+              <Footnote className="m-0">A footnote under a form.</Footnote>
+            </div>
+            <div className="flex flex-col gap-3">
+              <FormTitle icon="lock">Title with an icon</FormTitle>
+              <FieldLabel htmlFor="gallery-plain-input">A field label</FieldLabel>
+              <input id="gallery-plain-input" className={controlClass} />
+              <Button onClick={() => setCover(true)}>Open a screen cover</Button>
+            </div>
+          </div>
+        </CardBody>
+      </Card>
+      {cover ? (
+        <ScreenCover labelledBy="gallery-cover-title">
+          <Card className="w-full max-w-[380px] p-6">
+            <FormTitle id="gallery-cover-title" icon="lock" className="mb-3">
+              Sample cover
+            </FormTitle>
+            <Button onClick={() => setCover(false)}>Close the cover</Button>
+          </Card>
+        </ScreenCover>
+      ) : null}
       {dialog ? (
         <Dialog
           title="Sample dialog"

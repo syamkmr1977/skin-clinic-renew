@@ -445,6 +445,31 @@ def test_blocked_or_system_users_do_not_count_as_administrators(client, admin, w
     )
 
 
+def test_a_system_user_holding_the_admin_permissions_does_not_count_as_an_administrator(
+    client, admin, world, db
+):
+    # Verify repair R3 (PRD req. 9): only the blocked case was covered; a system user is left out too.
+    gen = Synthetic(db, seed=27)
+    own = gen.role(world.organisation, "invented_system_admin", ["admin.users.manage", "admin.roles.manage"])
+    system = gen.user(
+        world.organisation, "orga.systemadmin", PASSWORD, roles=[own], branches=[], all_branches=True,
+    )  # fmt: skip
+    system.is_system = True
+    db.flush()
+    role = world.roles["admin"]
+    _refused_as_last_admin(
+        _matrix(client, admin, [_entry(role, _grants(db, role.id) - {"admin.roles.manage"})])
+    )
+    db.expire_all()
+    assert "admin.roles.manage" in _grants(db, role.id)
+    # The same user, not a system user, does count: the change then goes through.
+    db.get(AppUser, system.id).is_system = False
+    db.flush()
+    role = db.get(Role, role.id)
+    r = _matrix(client, admin, [_entry(role, _grants(db, role.id) - {"admin.roles.manage"})])
+    assert r.status_code == 200, r.text
+
+
 # --- AC5: adversarial ------------------------------------------------------------------------
 
 

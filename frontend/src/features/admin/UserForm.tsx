@@ -8,6 +8,7 @@ import { Hint, Note } from '../../components/ui/Misc'
 import { Select } from '../../components/ui/Select'
 import { TextField } from '../../components/ui/TextField'
 import { api, ApiError, newRequestId } from '../../lib/api'
+import { useAuth } from '../../lib/authContext'
 import { useBranchChoices, useDepartmentsOf, type AdminUser, type Role } from './adminApi'
 
 // Add and edit a user (F-02-T05; PRD req. 4; REQ-ACC-002, REQ-ACC-004). Roles, branches (or all
@@ -30,6 +31,7 @@ export function UserForm({
   onSaved: (user: AdminUser) => void
 }) {
   const { branches, canSeeDepartments } = useBranchChoices()
+  const { user: me, reloadUser } = useAuth()
   const [requestId] = useState(newRequestId)
   const [fullName, setFullName] = useState(user?.full_name ?? '')
   const [username, setUsername] = useState(user?.username ?? '')
@@ -70,7 +72,12 @@ export function UserForm({
       user
         ? api<AdminUser>(`/admin/users/${user.id}`, { method: 'PATCH', json: { ...body, version: user.version } })
         : api<AdminUser>('/admin/users', { json: body, idempotencyKey: requestId }),
-    onSuccess: onSaved,
+    onSuccess: (saved) => {
+      // Your own roles and branches take effect at the next request: read /auth/me again so the
+      // menu and can() follow at once (PRD req. 8), as the permission matrix does after its save.
+      if (user && me && user.id === me.id) void reloadUser()
+      onSaved(saved)
+    },
     onError: (err) => {
       if (err instanceof ApiError && err.field && FIELDS.has(err.field)) setErrors({ [err.field]: err.message })
       else if (err instanceof ApiError && err.field === 'role_ids') setErrors({ roles: err.message })

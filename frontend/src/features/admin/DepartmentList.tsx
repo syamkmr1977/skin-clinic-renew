@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
+import { Panel } from '../../components/ui/Card'
 import { Checkbox } from '../../components/ui/Checkbox'
 import { DataTable, NameCell, RowActions } from '../../components/ui/DataTable'
 import { Dialog } from '../../components/ui/Dialog'
@@ -34,7 +35,7 @@ export function DepartmentList({ branch, canManage, onClose }: { branch: AdminBr
       footer={<Button onClick={onClose}>Done</Button>}
     >
       <div className="flex flex-col gap-4">
-        <div className="rounded-card border border-line">
+        <Panel>
           {departments.isPending ? (
             <LoadingState label="Loading departments…" />
           ) : departments.isError ? (
@@ -75,7 +76,7 @@ export function DepartmentList({ branch, canManage, onClose }: { branch: AdminBr
               ]}
             />
           )}
-        </div>
+        </Panel>
         {canManage ? (
           <DepartmentForm
             key={editing ? `edit-${editing.id}` : `new-${formKey}`}
