@@ -193,6 +193,107 @@ describe('tabs and rows (AC1)', () => {
     expect(await screen.findByText('The highest allowed value is 20.')).toBeInTheDocument()
   })
 
+  it('lets the same value be saved again after the server refused it (Verify R6)', async () => {
+    let puts = 0
+    const fetch = settingsApi(undefined,
+      on('PUT', '/admin/settings/security.lockout_attempts', () => {
+        puts += 1
+        return puts === 1
+          ? json(422, { error: { code: 'setting_invalid', message: 'Try again later.', field: 'value' } })
+          : json(200, { ...LOCKOUT, value: 7, version: 3 })
+      }),
+    )
+    renderApp('/admin/settings?tab=security')
+    const input = await screen.findByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    expect(await screen.findByText('Try again later.')).toBeInTheDocument()
+    await userEvent.type(input, '{Enter}')
+    await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')).toHaveLength(2))
+    expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')[1]!.body).toEqual({ value: 7, version: 2 })
+  })
+
+  it('reloads the row after a version conflict, so the next save uses the current version (Verify R6)', async () => {
+    let gets = 0
+    let puts = 0
+    const fetch = settingsApi(undefined,
+      on('GET', '/admin/settings?area=security', () => {
+        gets += 1
+        return json(200, gets === 1 ? SECURITY : [{ ...LOCKOUT, version: 3, updated_by_name: 'Other Admin' }, PASSWORD_LENGTH, CANCEL_WINDOW])
+      }),
+      on('PUT', '/admin/settings/security.lockout_attempts', () => {
+        puts += 1
+        return puts === 1
+          ? json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else.' } })
+          : json(200, { ...LOCKOUT, value: 7, version: 4 })
+      }),
+    )
+    renderApp('/admin/settings?tab=security')
+    let input = await screen.findByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    expect(await within(rowOf('Failed sign-ins before lock-out')).findByText(/Changed by Other Admin/)).toBeInTheDocument()
+    input = screen.getByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')).toHaveLength(2))
+    expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')[1]!.body).toEqual({ value: 7, version: 3 })
+  })
+
+  it('after a conflict shows the value another admin saved and says the typed value was not saved (Verify D1)', async () => {
+    let gets = 0
+    let puts = 0
+    const fetch = settingsApi(undefined,
+      on('GET', '/admin/settings?area=security', () => {
+        gets += 1
+        return json(200, gets === 1 ? SECURITY : [{ ...LOCKOUT, value: 9, version: 3, updated_by_name: 'Other Admin' }, PASSWORD_LENGTH, CANCEL_WINDOW])
+      }),
+      on('PUT', '/admin/settings/security.lockout_attempts', () => {
+        puts += 1
+        return puts === 1
+          ? json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else.' } })
+          : json(200, { ...LOCKOUT, value: 7, version: 4 })
+      }),
+    )
+    renderApp('/admin/settings?tab=security')
+    const input = await screen.findByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    await waitFor(() =>
+      expect(screen.getByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })).toHaveValue(9),
+    )
+    const row = rowOf('Failed sign-ins before lock-out')
+    expect(within(row).getByText(/Another change was saved: the value is now 9\./)).toBeInTheDocument()
+    expect(within(row).getByText(/Your value 7 was not saved/)).toBeInTheDocument()
+
+    const again = screen.getByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(again)
+    await userEvent.type(again, '7{Enter}')
+    await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')).toHaveLength(2))
+    expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')[1]!.body).toEqual({ value: 7, version: 3 })
+    await waitFor(() => expect(screen.queryByText(/was not saved/)).not.toBeInTheDocument())
+  })
+
+  it('keeps the conflict notice of a switch after the reload (Verify D1)', async () => {
+    let gets = 0
+    settingsApi(undefined,
+      on('GET', '/admin/settings?area=organisation', () => {
+        gets += 1
+        return json(200, gets === 1 ? ORGANISATION : ORGANISATION.map((e, i) => (i === 3 ? { ...e, value: true, version: 1, source: 'own' } : e)))
+      }),
+      on('PUT', '/admin/settings/locations.outside_enabled', () =>
+        json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else.' } }),
+      ),
+    )
+    renderApp('/admin/settings?tab=organisation')
+    await userEvent.click(await screen.findByRole('switch', { name: 'Outside locations' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Outside locations' })).toBeChecked())
+    const row = rowOf('Outside locations')
+    // The other admin saved the very value this one chose (Verify O1).
+    expect(within(row).getByText('Another change already saved this value.')).toBeInTheDocument()
+    expect(within(row).queryByText(/was not saved/)).not.toBeInTheDocument()
+  })
+
   it('puts an own value back to the default', async () => {
     const fetch = settingsApi(undefined,
       on('POST', '/admin/settings/security.lockout_attempts/reset', () =>
@@ -313,6 +414,32 @@ describe('target picker', () => {
     await userEvent.clear(input)
     await userEvent.type(input, '30{Enter}')
     await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/test.branch_count')[0]?.body).toEqual({ value: 30, version: null, branch_id: 11 }))
+  })
+})
+
+describe('reset label of a branch-scoped setting (Verify R7)', () => {
+  const own = { ...PROCEDURES[0], value: 30, source: 'own', version: 1 }
+
+  it('reads "Use the default" when the whole organisation is chosen', async () => {
+    settingsApi(undefined, on('GET', '/admin/settings?area=procedures', () => json(200, [own])))
+    renderApp('/admin/settings?tab=procedures')
+    expect(await screen.findByRole('combobox', { name: 'Values for branch' })).toHaveValue('')
+    const row = await waitFor(() => rowOf('Branch count'))
+    expect(within(row).getByRole('button', { name: 'Use the default' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Use the organisation-wide value' })).not.toBeInTheDocument()
+  })
+
+  it('reads "Use the organisation-wide value" when a branch is chosen', async () => {
+    settingsApi(undefined, on('GET', '/admin/settings?area=procedures&branch_id=11', () => json(200, [own])))
+    renderApp('/admin/settings?tab=procedures')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Values for branch' }), '11')
+    const row = await waitFor(() => {
+      const r = rowOf('Branch count')
+      expect(within(r).getByRole('spinbutton', { name: 'Branch count' })).toHaveValue(30)
+      return r
+    })
+    expect(within(row).getByRole('button', { name: 'Use the organisation-wide value' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Use the default' })).not.toBeInTheDocument()
   })
 })
 

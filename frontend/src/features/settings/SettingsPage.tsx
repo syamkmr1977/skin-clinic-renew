@@ -13,7 +13,7 @@ import { BrandingForm } from './BrandingForm'
 import { LicenceForm } from './LicenceForm'
 import { NumberSeriesTable } from './NumberSeriesTable'
 import { PrintHeaderPreview } from './PrintHeaderPreview'
-import { SettingItem } from './SettingItem'
+import { SettingItem, type Conflict } from './SettingItem'
 import { settingKeys, targetQuery, useAreas, type SettingArea, type SettingEntry, type Target } from './settingsApi'
 
 // Admin › Settings (F-03-T04, Master PRD F-03-T05; PRD req. 11; REQ-SET-002). One tab per Master PRD
@@ -88,6 +88,9 @@ function AreaTab({ area }: { area: SettingArea }) {
 
 function AreaSettings({ area }: { area: SettingArea }) {
   const [target, setTarget] = useState<Target>({})
+  // Conflict notices by setting and target: kept here, because the reload after a 409 remounts
+  // the row (its key holds the version and value) and would drop row state (Verify D1).
+  const [conflicts, setConflicts] = useState<Record<string, Conflict>>({})
   const queryKey = settingKeys.list(area.code, target)
   const settings = useQuery({
     queryKey,
@@ -113,14 +116,25 @@ function AreaSettings({ area }: { area: SettingArea }) {
           </EmptyState>
         ) : (
           <div>
-            {settings.data.map((entry) => (
-              <SettingItem
-                key={`${entry.key}:${entry.version ?? ''}:${JSON.stringify(entry.value)}:${targetQuery(target)}`}
-                entry={entry}
-                target={target}
-                queryKey={queryKey}
-              />
-            ))}
+            {settings.data.map((entry) => {
+              const id = `${entry.key}${targetQuery(target)}`
+              return (
+                <SettingItem
+                  key={`${entry.key}:${entry.version ?? ''}:${JSON.stringify(entry.value)}:${targetQuery(target)}`}
+                  entry={entry}
+                  target={target}
+                  queryKey={queryKey}
+                  conflict={conflicts[id]}
+                  onConflict={(next) =>
+                    setConflicts((all) => {
+                      const rest = { ...all }
+                      delete rest[id]
+                      return next ? { ...rest, [id]: next } : rest
+                    })
+                  }
+                />
+              )
+            })}
           </div>
         )}
       </CardBody>

@@ -39,6 +39,10 @@ from app.modules.settings.models import RESET_RULES, NumberSeries, NumberSeriesC
 from app.modules.settings.service import get_setting
 
 MAX_PADDING = 12
+ISSUE_ATTEMPTS = 3  # next_number: tries when the reset rule changes while it waits (Verify O3)
+# The highest next number an administrator may set: it keeps every formatted number within
+# MAX_PADDING digits and the counter far inside the bigint range (Verify R3).
+MAX_NEXT_NUMBER = 10**MAX_PADDING - 1
 PATTERN_LENGTH = 60
 TOKENS = ("{branch}", "{fy}", "{number}")
 BILL_PREFIX = "bill."
@@ -238,16 +242,36 @@ def next_number(
     series = _existing_series(db, organisation_id, branch_id, key)
     place = _place(db, organisation_id, series.branch_id)
     fy = financial_year_label(at or datetime.now(UTC), place.time_zone, place.start_month)
-    period = _period(series.reset_rule, fy)
-    _ensure_counter(db, series, period)
-    number = db.execute(
-        update(NumberSeriesCounter)
-        .where(NumberSeriesCounter.series_id == series.id, NumberSeriesCounter.period == period)
-        .values(last_number=NumberSeriesCounter.last_number + 1, updated_at=func.now())
-        .returning(NumberSeriesCounter.last_number)
-    ).scalar_one()
-    return format_number(
-        series.pattern, number=number, padding=series.padding, branch_code=place.branch_code, fy=fy
+    # The series was read before waiting for the counter: a change of its reset rule may have
+    # committed meanwhile (Verify O3, inv#17). After the counter lock the series row is re-read
+    # under FOR SHARE (counter first, then series, the order update_series also keeps: FOR SHARE
+    # waits for its FOR NO KEY UPDATE). If the counter is no longer the series' own, the attempt
+    # is undone and repeated on the right counter, so no number comes from a stale period.
+    for _ in range(ISSUE_ATTEMPTS):
+        period = _period(series.reset_rule, fy)
+        attempt = db.begin_nested()
+        _ensure_counter(db, series, period)
+        number = db.execute(
+            update(NumberSeriesCounter)
+            .where(NumberSeriesCounter.series_id == series.id, NumberSeriesCounter.period == period)
+            .values(last_number=NumberSeriesCounter.last_number + 1, updated_at=func.now())
+            .returning(NumberSeriesCounter.last_number)
+        ).scalar_one()
+        db.execute(
+            select(NumberSeries)
+            .where(NumberSeries.id == series.id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        ).scalar_one()
+        if _period(series.reset_rule, fy) == period:
+            attempt.commit()
+            return format_number(
+                series.pattern, number=number, padding=series.padding, branch_code=place.branch_code, fy=fy
+            )
+        attempt.rollback()  # the number taken from the old period's counter is given back
+        db.refresh(series)
+    raise Conflict(
+        "The number series is being changed. Save again in a moment.", code="number_series_changed"
     )
 
 
@@ -380,12 +404,53 @@ def _lock_counter(db: Session, series: NumberSeries, period: str) -> int:
     )
 
 
+def _lock_series(db: Session, series: NumberSeries) -> None:
+    """Lock the series row until the transaction ends and load its committed state."""
+    db.execute(
+        select(NumberSeries)
+        .where(NumberSeries.id == series.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
 def _set_last(db: Session, series: NumberSeries, period: str, last_number: int) -> None:
     db.execute(
         update(NumberSeriesCounter)
         .where(NumberSeriesCounter.series_id == series.id, NumberSeriesCounter.period == period)
         .values(last_number=last_number, updated_at=func.now())
     )
+
+
+def _create_series(
+    db: Session,
+    organisation_id: int,
+    branch_id: int | None,
+    key: str,
+    pattern: str,
+    padding: int,
+    reset_rule: str,
+) -> tuple[NumberSeries, bool]:
+    """Create the series with the format of a first save; ``(series, True)`` when created here. When
+    a parallel first save created it first, ``(its row, False)``: the caller then checks the save
+    against that row like any other first save over an existing series (Verify R2)."""
+    series = NumberSeries(
+        organisation_id=organisation_id,
+        branch_id=branch_id,
+        key=key,
+        pattern=pattern,
+        padding=padding,
+        reset_rule=reset_rule,
+    )
+    try:
+        with db.begin_nested():
+            db.add(series)
+    except IntegrityError:  # a parallel transaction created it first
+        found = _find(db, organisation_id, branch_id, key)
+        if found is None:
+            raise
+        return found, False
+    return series, True
 
 
 def update_series(
@@ -421,26 +486,36 @@ def update_series(
     if series is None and key.startswith(BILL_PREFIX):
         raise _unknown()  # created with its bill category (F-04)
     check_format(defn, pattern, padding, reset_rule)
+    if next_number is not None and not 1 <= next_number <= MAX_NEXT_NUMBER:
+        raise _invalid(f"The next number must be between 1 and {MAX_NEXT_NUMBER}.", "next_number")
 
     now = at or datetime.now(UTC)
     place = _place(db, org, branch_id)
     fy = financial_year_label(now, place.time_zone, place.start_month)
     period = _period(reset_rule, fy)
-    same_format = series is not None and (series.pattern, series.padding, series.reset_rule) == (
-        pattern,
-        padding,
-        reset_rule,
-    )
 
+    created = False
     if series is None:
         if version is not None:
             raise _stale()
+        series, created = _create_series(db, org, branch_id, key, pattern, padding, reset_rule)
+
+    if created:
         last = 0
     else:
-        last = _lock_counter(db, series, period)
-        old_period = _period(series.reset_rule, fy)
-        if old_period != period:  # a new reset rule continues after the numbers already issued
-            last = max(last, _lock_counter(db, series, old_period))
+        # A new reset rule continues after the numbers already issued under the old one. Both
+        # counters are locked in one order (by period key), so two changes switching the rule in
+        # opposite directions wait for each other instead of deadlocking (Verify R4).
+        locked = sorted({period, _period(series.reset_rule, fy)})
+        last = max(_lock_counter(db, series, p) for p in locked)
+        # Then the series row, re-read: a change committed while this one waited for the counters
+        # is seen, so the checks below use the series as it is now (Verify N1). FOR NO KEY UPDATE
+        # does not block the key-share lock a new counter row takes on its series.
+        _lock_series(db, series)
+        if _period(series.reset_rule, fy) not in locked:
+            raise _stale()  # its reset rule changed meanwhile: the counters locked are not its own
+    same_format = (series.pattern, series.padding, series.reset_rule) == (pattern, padding, reset_rule)
+    if not created:
         if version is None:
             if not same_format or (next_number is not None and next_number != last + 1):
                 raise _stale()  # a "first save" over a series someone else created
@@ -455,18 +530,7 @@ def update_series(
             field="next_number",
         )
 
-    if series is None:
-        series = NumberSeries(
-            organisation_id=org,
-            branch_id=branch_id,
-            key=key,
-            pattern=pattern,
-            padding=padding,
-            reset_rule=reset_rule,
-        )
-        db.add(series)
-        db.flush()
-    elif not same_format:
+    if not same_format:
         series.pattern, series.padding, series.reset_rule = pattern, padding, reset_rule
         db.flush()
 

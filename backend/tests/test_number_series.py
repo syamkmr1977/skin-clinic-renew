@@ -18,7 +18,10 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, delete, func, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
+from app.core.errors import Conflict
+from app.core.request_context import Actor
 from app.devdata.synthetic import Synthetic
 from app.modules.audit.models import AuditLog
 from app.modules.org.models import Branch, Organisation
@@ -295,9 +298,13 @@ def _waits_on_a_lock(engine, pid_ready: threading.Event, pid: list[int]) -> bool
     return False
 
 
-def _race(engine, *, first_commits: bool) -> tuple[str, str]:
+def _race(engine, *, first_commits: bool, existing_counter: bool = False) -> tuple[str, str]:
     """Session 1 takes a number and keeps its transaction open; session 2 asks for the same series
-    on its own connection and must wait. Then session 1 commits (or rolls back)."""
+    on its own connection and must wait. Then session 1 commits (or rolls back).
+
+    With ``existing_counter`` a first number is taken and committed beforehand, so session 2 waits
+    on the row lock of ``UPDATE … RETURNING`` on a committed counter row (the steady state), not on
+    the speculative insert of a new counter (Verify R5)."""
     with (
         _committed_branch(engine) as (org_id, branch_id),
         _own_session(engine) as first,
@@ -307,6 +314,11 @@ def _race(engine, *, first_commits: bool) -> tuple[str, str]:
         outcome: dict[str, str] = {}
         pid: list[int] = []
         pid_ready = threading.Event()
+        if existing_counter:
+            numbering.next_number(
+                first, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+            first.commit()
         taken = numbering.next_number(
             first, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
         )
@@ -350,6 +362,307 @@ def test_ac2_a_rolled_back_save_on_another_connection_leaves_no_gap(engine):
     assert (first, second) == ("1", "1")
 
 
+def test_ac2_on_an_existing_counter_two_connections_never_get_the_same_number(engine):
+    first, second = _race(engine, first_commits=True, existing_counter=True)
+    assert (first, second) == ("2", "3")
+
+
+def test_ac2_on_an_existing_counter_a_rolled_back_save_leaves_no_gap(engine):
+    first, second = _race(engine, first_commits=False, existing_counter=True)
+    assert (first, second) == ("2", "2")
+
+
+def _actor(org_id: int) -> Actor:
+    return Actor(None, org_id, frozenset(), True, None)
+
+
+def _series_count(engine, org_id: int, key: str) -> int:
+    with _own_session(engine) as check:
+        return int(
+            check.scalar(
+                select(func.count())
+                .select_from(NumberSeries)
+                .where(NumberSeries.organisation_id == org_id, NumberSeries.key == key)
+            )
+            or 0
+        )
+
+
+def _first_save_race(engine, *, same_values: bool) -> dict[str, str]:
+    """Verify R2: two first saves (version null) of a series not created yet, on two connections.
+    Session 1 creates it and keeps its transaction open; session 2 must wait on the new row, then
+    treat it as a repeat (same values) or as someone else's change (409), never answer 500."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+        body: dict[str, Any] = {
+            "branch_id": branch_id,
+            "key": "receipt",
+            "pattern": "{branch}/RC/{fy}/{number}",
+            "padding": 6,
+            "reset_rule": "financial_year",
+            "next_number": None,
+            "version": None,
+        }
+        numbering.update_series(first, _actor(org_id), **body, at=MID_YEAR)
+        other = body if same_values else {**body, "padding": 7}
+
+        def save() -> None:
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                numbering.update_series(second, _actor(org_id), **other, at=MID_YEAR)
+                second.commit()
+                outcome["second"] = "saved"
+            except Conflict as exc:
+                second.rollback()
+                outcome["second"] = exc.code
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=save, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the second save did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the second save never finished"
+        assert _series_count(engine, org_id, "receipt") == 1
+        saved = first.scalar(
+            select(NumberSeries.padding).where(
+                NumberSeries.organisation_id == org_id, NumberSeries.key == "receipt"
+            )
+        )
+        assert saved == 6  # the first save stands; nothing changed twice
+        return outcome
+
+
+def test_ac3_a_simultaneous_identical_first_save_is_a_repeat(engine):
+    assert _first_save_race(engine, same_values=True) == {"second": "saved"}
+
+
+def test_ac3_a_simultaneous_different_first_save_is_refused_as_stale(engine):
+    assert _first_save_race(engine, same_values=False) == {"second": "stale_record"}
+
+
+def test_ac3_simultaneous_opposite_reset_rule_switches_both_finish(engine):
+    """Verify R4: two changes of one series that switch the reset rule in opposite directions (one
+    read the series before a third change committed, one after) lock the same two counters. They
+    must lock them in one order: both finish, one may be refused as stale, neither deadlocks."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+        _own_session(engine) as holder,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        numbering.next_number(setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR)
+        series.pattern, series.reset_rule = "{fy}/{number}", "financial_year"
+        setup.flush()
+        numbering.next_number(setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR)
+        setup.commit()  # both counters exist: "" and the financial year
+        stale_copy = second.get_one(NumberSeries, series.id)  # the second change read it now ...
+        assert stale_copy.reset_rule == "financial_year"
+        series.reset_rule = "never"  # ... before this change committed
+        setup.commit()
+        current_version = series.version
+
+        holder.execute(  # hold both counters, so both changes queue on their first lock
+            select(NumberSeriesCounter.id).where(NumberSeriesCounter.series_id == series.id).with_for_update()
+        ).all()
+
+        outcome: dict[str, str] = {}
+
+        def change(name: str, session: Session, reset_rule: str, version: int, pids: list[int],
+                   ready: threading.Event) -> None:  # fmt: skip
+            try:
+                pids.append(_pid(session))
+                ready.set()
+                numbering.update_series(
+                    session, _actor(org_id), branch_id=branch_id, key="patient",
+                    pattern="{fy}/{number}", padding=0, reset_rule=reset_rule, next_number=None,
+                    version=version, at=MID_YEAR,
+                )  # fmt: skip
+                session.commit()
+                outcome[name] = "committed"
+            except Conflict as exc:
+                session.rollback()
+                outcome[name] = exc.code
+            except StaleDataError:
+                session.rollback()
+                outcome[name] = "stale_record"
+            except Exception as exc:
+                session.rollback()
+                outcome[name] = repr(exc)
+
+        workers = []
+        for name, session, rule, version in (
+            ("first", first, "financial_year", current_version),
+            ("second", second, "never", stale_copy.version),
+        ):
+            pids: list[int] = []
+            ready = threading.Event()
+            worker = threading.Thread(
+                target=change, args=(name, session, rule, version, pids, ready), daemon=True
+            )
+            worker.start()
+            workers.append(worker)
+            assert _waits_on_a_lock(engine, ready, pids), f"the {name} change did not wait: {outcome}"
+        holder.rollback()
+        for worker in workers:
+            worker.join(JOIN_SECONDS)
+        assert not any(w.is_alive() for w in workers), "a change never finished"
+        assert set(outcome.values()) <= {"committed", "stale_record"}, outcome
+        assert "committed" in outcome.values(), outcome
+
+
+def test_ac3_a_raise_waiting_on_a_reset_rule_change_is_refused_as_stale(engine):
+    """Verify N1: a raise that read the series, then waited for the counter lock while another
+    change of the reset rule committed, must be checked against the series as it is now: 409,
+    never a 200 written to the counter of the old reset rule."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        series.pattern = "{fy}/{number}"
+        setup.flush()
+        for _ in range(3):
+            numbering.next_number(
+                setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+        setup.commit()
+        loaded = series.version
+        common: dict[str, Any] = {"branch_id": branch_id, "key": "patient", "pattern": "{fy}/{number}"}
+
+        # Session 1 switches the series to restart every financial year and keeps it open.
+        numbering.update_series(
+            first, _actor(org_id), **common, padding=0, reset_rule="financial_year",
+            next_number=None, version=loaded, at=MID_YEAR,
+        )  # fmt: skip
+
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+
+        def raise_next() -> None:  # the copy loaded before session 1's change
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                numbering.update_series(
+                    second, _actor(org_id), **common, padding=0, reset_rule="never",
+                    next_number=100, version=loaded, at=MID_YEAR,
+                )  # fmt: skip
+                second.commit()
+                outcome["second"] = "committed"
+            except Conflict as exc:
+                second.rollback()
+                outcome["second"] = exc.code
+            except StaleDataError:
+                second.rollback()
+                outcome["second"] = "stale_record"
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=raise_next, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the raise did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the raise never finished"
+        assert outcome == {"second": "stale_record"}, outcome
+        setup.rollback()
+        assert _counter(setup, series, "").last_number == 3  # type: ignore[union-attr]
+
+
+def test_ac2_a_number_waiting_on_a_reset_rule_change_uses_the_new_period(engine):
+    """Verify O3 (invariant 17): a number asked for while a change of the reset rule holds the
+    counter is issued from the counter of the rule committed by that change, never from the old
+    one: every number stays distinct."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        series.pattern = "{fy}/{number}"
+        setup.flush()
+        issued = [
+            numbering.next_number(
+                setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+            for _ in range(3)
+        ]
+        setup.commit()
+        label = issued[0].split("/")[0]
+
+        # Session 1 switches the series to restart every financial year and keeps it open.
+        numbering.update_series(
+            first, _actor(org_id), branch_id=branch_id, key="patient", pattern="{fy}/{number}",
+            padding=0, reset_rule="financial_year", next_number=None, version=series.version,
+            at=MID_YEAR,
+        )  # fmt: skip
+
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+
+        def take() -> None:
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                outcome["second"] = numbering.next_number(
+                    second, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+                )
+                second.commit()
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=take, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the number did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the waiting number was never issued"
+        assert "error" not in outcome, outcome
+        issued.append(outcome["second"])
+        with _own_session(engine) as later:  # the next save, on its own connection
+            issued.append(
+                numbering.next_number(
+                    later, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+                )
+            )
+            later.commit()
+        assert issued == [f"{label}/1", f"{label}/2", f"{label}/3", f"{label}/4", f"{label}/5"], issued
+        assert len(set(issued)) == len(issued)
+        assert _counter(setup, series, "").last_number == 3  # type: ignore[union-attr]
+        assert _counter(setup, series, label).last_number == 5  # type: ignore[union-attr]
+
+
 # --- AC3: administration (raise only, audited, format for the next number) -----------------------
 
 
@@ -390,6 +703,21 @@ def test_ac3_raising_the_next_number_is_accepted_and_audited(client, admin, db, 
     assert events[0].after["key"] == "patient" and events[0].after["branch_id"] == branch.id
     assert events[0].after["old_next_number"] == 1 and events[0].after["new_next_number"] == 500
     assert events[0].user_id == world.users["admin"].id
+
+
+def test_ac3_a_next_number_beyond_the_allowed_range_is_refused(client, admin, db, world):
+    """Verify R3: an out-of-range next number answers 422 and changes nothing (never a 500 from a
+    bigint overflow); the highest allowed number keeps every formatted number within 12 digits."""
+    branch = world.branches[0]
+    row = _entry(_rows(client, admin), "patient", branch.id)
+    for too_big in (10**12, 10**19):
+        r = _put(client, admin, _body(row, next_number=too_big))
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["field"] == "next_number", r.text
+    assert _entry(_rows(client, admin), "patient", branch.id)["next_number"] == 1
+    r = _put(client, admin, _body(row, next_number=10**12 - 1))
+    assert r.status_code == 200, r.text
+    assert r.json()["next_number"] == 10**12 - 1
 
 
 def test_ac3_a_format_change_applies_to_the_next_number_only(client, admin, db, world):
