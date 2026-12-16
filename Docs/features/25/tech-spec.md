@@ -432,7 +432,7 @@ Not applicable yet: no task is past Ready.
 
 | Id | Obligation | Owner | Evidence / status | Blocks |
 |---|---|---|---|---|
-| `EXT-25-1` | F-03 (#19) merged into `develop`, and `develop` merged into `feature/F-04-master-data`: F-04's first migration revises F-03's `471d29e1a728`, and T1, T2 and T4 use F-03's settings registry, `ensure_series` and `next_number` | Product Owner (merge), coordinator (branch update) | open | implementation |
+| `EXT-25-1` | F-03 (#19) merged into `develop`, and `develop` merged into `feature/F-04-master-data`: F-04's first migration revises F-03's `471d29e1a728`, and T1, T2 and T4 use F-03's settings registry, `ensure_series` and `next_number` | Product Owner (merge), coordinator (branch update) | met: F-03 squash-merged into develop as b8086fd (PR #27, 2026-12-16); develop merged into feature/F-04-master-data as 99771ef; Alembic head on develop is F-03's 471d29e1a728 | implementation |
 
 ## Execution recommendation
 
