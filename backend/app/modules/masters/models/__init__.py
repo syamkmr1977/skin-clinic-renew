@@ -8,6 +8,7 @@ from app.modules.masters.models.clinical import (
     Investigation,
     InvestigationCategory,
 )
+from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import (
     AppointmentType,
     BillCategory,
@@ -29,8 +30,21 @@ from app.modules.masters.models.pharmacy import (
     Supplier,
     Unit,
 )
+from app.modules.masters.models.treatments import (
+    ProcedureMaster,
+    ProcedureRate,
+    ProcedureRequirement,
+    TreatmentCategory,
+)
 
 __all__ = [
+    "TreatmentCategory",
+    "ProcedureRequirement",
+    "ProcedureRate",
+    "ProcedureMaster",
+    "DoctorSchedule",
+    "DoctorBranch",
+    "Doctor",
     "AppointmentType",
     "BillCategory",
     "City",
