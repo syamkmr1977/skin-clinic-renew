@@ -36,6 +36,28 @@ application that fills the column during migration.
 | legacy_table | VARCHAR(60) | yes |  |  |  |
 | legacy_id | VARCHAR(64) | yes |  |  |  |
 
+## appointment_type
+
+A kind of appointment. Locked value: consultation.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
 ## audit_log
 
 | Column | Type | Null | Links to | Meaning | Source |
@@ -79,6 +101,28 @@ One row per signed-in device. Revoking it (sign-out, block) ends access at once.
 | ip_address | VARCHAR(45) | yes |  |  |  |
 | user_agent | VARCHAR(300) | yes |  |  |  |
 
+## bill_category
+
+A bill category; each has the number series ``bill.<code>`` on every active branch.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | no |  | Bill series key bill.<code>; cannot change |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
 ## branch
 
 | Column | Type | Null | Links to | Meaning | Source |
@@ -109,6 +153,26 @@ One row per signed-in device. Revoking it (sign-out, block) ends access at once.
 | legacy_table | VARCHAR(60) | yes |  |  |  |
 | legacy_id | VARCHAR(64) | yes |  |  |  |
 
+## corporate_discount
+
+A corporate discount scheme chosen on procedure lines.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| name | VARCHAR(150) | no |  |  | tbl_CorporateDiscount.corporatename |
+| percent | NUMERIC(7, 3) | no |  |  | tbl_CorporateDiscount.discountpercent |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
 ## department
 
 A department or section of a branch (REQ-ACC-001). Source: Tbl_Department (9.13.4).
@@ -125,6 +189,73 @@ A department or section of a branch (REQ-ACC-001). Source: Tbl_Department (9.13.
 | created_by | BIGINT | yes | app_user.id |  |  |
 | updated_by | BIGINT | yes | app_user.id |  |  |
 | branch_id | BIGINT | no | branch.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## enquiry_source
+
+How a patient heard of the clinic.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  | tbl_Enqsource.enqsourcename |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## gender
+
+A gender offered at registration.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## gst_rate
+
+A GST rate offered on items; ``name`` is its display text (for example 18%).
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| percent | NUMERIC(7, 3) | no |  |  | Tbl_GSTper.gstpercent |
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
 | organisation_id | BIGINT | no | organisation.id |  |  |
 | legacy_source | VARCHAR(30) | yes |  |  |  |
 | legacy_table | VARCHAR(60) | yes |  |  |  |
@@ -214,6 +345,28 @@ The last number issued in a series for one period (one financial year, or for ev
 | legacy_table | VARCHAR(60) | yes |  |  |  |
 | legacy_id | VARCHAR(64) | yes |  |  |  |
 
+## payment_mode
+
+A way of paying (cash, card, UPI, ...). Locked value: cash.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  | Tbl_PaymentDetails.mode (distinct values) |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
 ## permission
 
 The list of actions comes from code (app.core.permissions); synced into this table.
@@ -225,6 +378,56 @@ The list of actions comes from code (app.core.permissions); synced into this tab
 | module | VARCHAR(40) | no |  |  |  |
 | description | VARCHAR(300) | no |  |  |  |
 | is_active | BOOLEAN | no |  |  |  |
+
+## purchase_type
+
+A kind of pharmacy purchase.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| code | VARCHAR(30) | yes |  | Optional short code |  |
+| name | VARCHAR(150) | no |  |  |  |
+| sort_order | INTEGER | yes |  | Order in pickers; empty sorts last |  |
+| system_code | VARCHAR(30) | yes |  | Set on a value the system needs: locked |  |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## referral_agent
+
+A referral agent and their commission (a percentage or a fixed amount).
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| name | VARCHAR(150) | no |  |  | tbl_Agent.name |
+| agent_type | VARCHAR(60) | yes |  |  | tbl_Agent.agenttype |
+| address | TEXT | yes |  |  | tbl_Agent.address |
+| phone | VARCHAR(30) | yes |  |  | tbl_Agent.contactno |
+| contact_person | VARCHAR(150) | yes |  |  | tbl_Agent.contactperson |
+| email | VARCHAR(150) | yes |  |  | tbl_Agent.email |
+| website | VARCHAR(150) | yes |  |  | tbl_Agent.website |
+| commission_type | VARCHAR(10) | yes |  | percent or amount; empty: no commission | tbl_Agent.amtper |
+| commission_pct | NUMERIC(7, 3) | yes |  |  | tbl_Agent.compercent (when a percentage) |
+| commission_amount | NUMERIC(12, 2) | yes |  |  | tbl_Agent.compercent (when an amount) |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
 
 ## role
 
@@ -301,6 +504,31 @@ A setting value set by the clinic (the default comes from the settings registry)
 | linked_table | VARCHAR(60) | yes |  |  |  |
 | linked_id | BIGINT | yes |  |  |  |
 | original_path | TEXT | yes |  | Path in the current application, kept for tracing migrated files | Tbl_PatientDocument.filepath / imagepath |
+| id | BIGINT | no |  |  |  |
+| created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
+| is_active | BOOLEAN | no |  |  |  |
+| version | INTEGER | no |  |  |  |
+| created_by | BIGINT | yes | app_user.id |  |  |
+| updated_by | BIGINT | yes | app_user.id |  |  |
+| organisation_id | BIGINT | no | organisation.id |  |  |
+| legacy_source | VARCHAR(30) | yes |  |  |  |
+| legacy_table | VARCHAR(60) | yes |  |  |  |
+| legacy_id | VARCHAR(64) | yes |  |  |  |
+
+## tax_rate
+
+A tax type (Medical, Cosmetic, cess) with its GST split and validity.
+
+| Column | Type | Null | Links to | Meaning | Source |
+|---|---|---|---|---|---|
+| name | VARCHAR(150) | no |  |  | Tbl_Tax.taxtype |
+| cgst_pct | NUMERIC(7, 3) | no |  |  | Tbl_Tax.cgstper |
+| sgst_pct | NUMERIC(7, 3) | no |  |  | Tbl_Tax.sgstper |
+| igst_pct | NUMERIC(7, 3) | no |  | Purchases from other states (added) |  |
+| is_cess | BOOLEAN | no |  | Cess type: kept on old records, offered only while billing.cess_on_new_bills is on |  |
+| valid_from | DATE | yes |  | Empty: from the start (added) |  |
+| valid_to | DATE | yes |  | Empty: no end (added) |  |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |

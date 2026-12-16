@@ -15,6 +15,7 @@ from app.core.permissions import PERMISSIONS
 from app.core.security import hash_password
 from app.modules.access.defaults import seed_roles, sync_permissions
 from app.modules.access.models import AppUser, Permission, Role, RolePermission, UserBranch, UserRole
+from app.modules.masters.system_values import ensure_system_values
 from app.modules.org.models import Branch, Organisation
 
 __all__ = ["Synthetic", "SyntheticWorld", "sync_permissions"]
@@ -120,13 +121,14 @@ class Synthetic:
         return user
 
     def world(self, org_code: str, *, password: str, branch_count: int = 2) -> SyntheticWorld:
-        """An organisation with branches, the six seeded roles, an admin (every permission, all
-        branches) and a front-desk user per branch."""
+        """An organisation with branches, the six seeded roles, the locked master values, an admin
+        (every permission, all branches) and a front-desk user per branch."""
         sync_permissions(self.db)
         org = self.organisation(org_code)
         branches = [self.branch(org, f"{org_code}{i + 1}") for i in range(branch_count)]
         # The six seeded roles with their defaults, as a new organisation gets them (F-02-T03).
         roles: dict[str, Role] = dict(seed_roles(self.db, org.id))
+        ensure_system_values(self.db, org.id)  # the locked master values (F-04)
         admin_role = roles["admin"]
         # Tests of any feature act as an administrator who holds every permission.
         self.grant(admin_role, list(PERMISSIONS))

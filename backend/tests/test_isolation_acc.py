@@ -620,8 +620,11 @@ def _list_master(ctx: Ctx) -> None:
 
 
 def _create_master(ctx: Ctx) -> None:
-    # The other organisation's names are free in this one: the new rows are ours alone.
+    # The other organisation's names are free in this one: the new rows are ours alone. Our own
+    # row echoes the shared name, so the names stop being markers; ORGB's other text still is.
     foreign = _foreign_masters(ctx)
+    names = {body["name"] for body in MASTER_SAMPLES.values()}
+    ctx.foreign.markers[:] = [m for m in ctx.foreign.markers if m not in names]
     for master, body in MASTER_SAMPLES.items():
         record = _foreign_row(ctx, master, foreign[master]["id"])
         made = _unchanged_result(ctx, record, lambda master=master, body=body: ctx.ok(

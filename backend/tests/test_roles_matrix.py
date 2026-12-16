@@ -37,6 +37,10 @@ SPEC_DEFAULTS = {
     "files.upload": {"admin"},
     "files.view": {"admin"},
     "files.original": {"admin"},
+    # F-04 (Master PRD §3.2 "Masters": Admin full, Manager view, Pharmacist pharmacy masters).
+    "masters.view": {"admin", "manager"},
+    "masters.manage": {"admin"},
+    "masters.pharmacy.manage": {"admin", "pharmacist"},
 }
 SEEDED = {
     "admin": "Organisation admin",
