@@ -363,6 +363,32 @@ describe('target picker', () => {
   })
 })
 
+describe('reset label of a branch-scoped setting (Verify R7)', () => {
+  const own = { ...PROCEDURES[0], value: 30, source: 'own', version: 1 }
+
+  it('reads "Use the default" when the whole organisation is chosen', async () => {
+    settingsApi(undefined, on('GET', '/admin/settings?area=procedures', () => json(200, [own])))
+    renderApp('/admin/settings?tab=procedures')
+    expect(await screen.findByRole('combobox', { name: 'Values for branch' })).toHaveValue('')
+    const row = await waitFor(() => rowOf('Branch count'))
+    expect(within(row).getByRole('button', { name: 'Use the default' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Use the organisation-wide value' })).not.toBeInTheDocument()
+  })
+
+  it('reads "Use the organisation-wide value" when a branch is chosen', async () => {
+    settingsApi(undefined, on('GET', '/admin/settings?area=procedures&branch_id=11', () => json(200, [own])))
+    renderApp('/admin/settings?tab=procedures')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Values for branch' }), '11')
+    const row = await waitFor(() => {
+      const r = rowOf('Branch count')
+      expect(within(r).getByRole('spinbutton', { name: 'Branch count' })).toHaveValue(30)
+      return r
+    })
+    expect(within(row).getByRole('button', { name: 'Use the organisation-wide value' })).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Use the default' })).not.toBeInTheDocument()
+  })
+})
+
 describe('Organisation and print (AC3)', () => {
   it('saves the organisation branding and a branch branding', async () => {
     const fetch = settingsApi(undefined,
