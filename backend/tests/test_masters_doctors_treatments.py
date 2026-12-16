@@ -898,3 +898,51 @@ def test_doctor_writes_are_audited(client, admin, db, world):
         row.table_name for row in db.query(AuditLog).filter(AuditLog.organisation_id == world.organisation.id)
     }
     assert {"doctor", "doctor_branch", "doctor_schedule"} <= tables
+
+
+# --- Review corrections (attempt 1): F1 today's rate is in force; F2 hidden user link -----------
+
+
+def test_a_rate_dated_today_is_in_force_and_cannot_be_withdrawn(client, admin, db, world):
+    treatment = _made(
+        client, admin, "treatments", {"name": "Invented Today Rate", "clinical_type": "cosmetic"}
+    )
+    today = _today(db, world)
+    current = _add_rate(client, admin, treatment["id"], "400.00", today).json()
+    future = _add_rate(client, admin, treatment["id"], "450.00", today + timedelta(days=1)).json()
+    url = f"{API}/treatments/{treatment['id']}/rates"
+    r = client.post(f"{url}/{current['id']}/deactivate", headers=admin, json={"version": current["version"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "rate_in_use", r.text
+    history = {i["id"]: i for i in _rates(client, admin, treatment["id"]).json()["items"]}
+    assert history[current["id"]]["is_active"] is True
+    assert history[current["id"]]["may_withdraw"] is False
+    assert history[future["id"]]["may_withdraw"] is True
+    r = client.post(f"{url}/{future['id']}/deactivate", headers=admin, json={"version": future["version"]})
+    assert r.status_code == 200 and r.json()["is_active"] is False
+
+
+def test_a_link_held_by_a_user_the_actor_cannot_see_is_not_changed(client, admin, branch_admin, db, world):
+    b1, b2 = world.branches
+    hidden = _role_user(db, world, "doctor", "orga.hiddendoc", 88, branches=[b2])
+    visible = _role_user(db, world, "doctor", "orga.visibledoc", 89, branches=[b1])
+    doctor = _doctor(client, admin, "Dr Invented Hidden Link")
+    assert _link(client, admin, doctor, hidden.id).status_code == 200
+
+    shown = client.get(f"{API}/doctors/{doctor['id']}/user", headers=branch_admin).json()
+    assert shown["user"] is None and shown["has_hidden_user"] is True
+    for user_id in (visible.id, None):
+        r = _link(client, branch_admin, doctor, user_id)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "user_link_hidden", r.text
+        assert hidden.username not in r.text
+        db.refresh(hidden)
+        db.refresh(visible)
+        assert hidden.doctor_id == doctor["id"] and visible.doctor_id is None
+
+    # An administrator of every branch may still relink and clear.
+    assert _link(client, admin, doctor, visible.id).status_code == 200
+    db.refresh(hidden)
+    db.refresh(visible)
+    assert hidden.doctor_id is None and visible.doctor_id == doctor["id"]
+    assert _link(client, admin, doctor, None).status_code == 200
+    db.refresh(visible)
+    assert visible.doctor_id is None
