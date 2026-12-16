@@ -3,7 +3,7 @@ import { Fragment, useId, useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Card, CardBody, CardFoot, CardHead } from '../../components/ui/Card'
 import { Checkbox } from '../../components/ui/Checkbox'
-import { GrantMark, GroupRow, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
+import { GrantMark, GroupRow, HoverRow, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
 import { Hint, Note } from '../../components/ui/Misc'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
 import { api, ApiError } from '../../lib/api'
@@ -115,7 +115,7 @@ export function PermissionMatrix() {
                   <Fragment key={group.module}>
                     <GroupRow title={group.title} span={columns.length + 1} />
                     {group.permissions.map((p) => (
-                      <tr key={p.code} className="hover:bg-row-hover">
+                      <HoverRow key={p.code}>
                         <td className={tdClass}>
                           <SubText text={p.description} sub={p.code} />
                         </td>
@@ -136,7 +136,7 @@ export function PermissionMatrix() {
                             </td>
                           )
                         })}
-                      </tr>
+                      </HoverRow>
                     ))}
                   </Fragment>
                 ))}

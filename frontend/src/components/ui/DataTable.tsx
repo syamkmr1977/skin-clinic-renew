@@ -16,6 +16,8 @@ export const tableClass = 'w-full border-collapse text-[13.5px]'
 export const thClass =
   'border-b border-line bg-table-head px-3.5 py-2.5 text-[12px] font-semibold whitespace-nowrap text-muted'
 export const tdClass = 'border-b border-line-soft px-3.5 py-[11px] align-middle'
+/** The prototype's row highlight under the pointer. */
+const rowHoverClass = 'hover:bg-row-hover'
 
 /**
  * The prototype's list table. It scrolls sideways inside its card on narrow screens, so the page
@@ -54,7 +56,7 @@ export function DataTable<T>({
           {rows.map((row) => (
             <tr
               key={rowKey(row)}
-              className={`hover:bg-row-hover [&:last-child>td]:border-b-0 ${muted?.(row) ? 'text-faint' : ''}`}
+              className={`${rowHoverClass} [&:last-child>td]:border-b-0 ${muted?.(row) ? 'text-faint' : ''}`}
             >
               {columns.map((c) => (
                 <td key={c.key} className={`${tdClass} ${ALIGN[c.align ?? 'left']}`}>
@@ -101,6 +103,12 @@ export function SubText({ text, sub }: { text: ReactNode; sub?: ReactNode }) {
       {sub ? <div className="text-[12px] text-faint">{sub}</div> : null}
     </div>
   )
+}
+
+/** A body row of a table with its own layout (the matrix), highlighted under the pointer as in
+ *  the list table. */
+export function HoverRow({ children }: { children: ReactNode }) {
+  return <tr className={rowHoverClass}>{children}</tr>
 }
 
 /** A row that heads a group of rows (a module in a permission grid). */

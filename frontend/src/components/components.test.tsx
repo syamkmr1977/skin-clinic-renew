@@ -105,3 +105,26 @@ describe('gallery: components added in F-02', () => {
     expect(open).toHaveFocus()
   })
 })
+
+describe('gallery: components added in Verify repair R5', () => {
+  it('shows the panel, banner, form text and hover row', () => {
+    render(<GalleryPage />)
+    expect(screen.getByRole('heading', { name: 'Panel, banner and form text' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Welcome, Sample' })).toBeInTheDocument()
+    expect(screen.getByText('Inside a panel')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Form title' })).toBeInTheDocument()
+    expect(screen.getByLabelText('A field label')).toBeInTheDocument()
+    const grid = screen.getByRole('table', { name: 'Sample grid' })
+    expect(within(grid).getByText('Sample item').closest('tr')).toHaveClass('hover:bg-row-hover')
+  })
+
+  it('opens and closes the screen cover', async () => {
+    render(<GalleryPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open a screen cover' }))
+    // jsdom has no showModal, so the cover is not "open" there: find it through its heading.
+    const title = screen.getByRole('heading', { name: 'Sample cover', hidden: true })
+    expect(title.closest('dialog')).toHaveAttribute('aria-labelledby', title.id)
+    await userEvent.click(screen.getByRole('button', { name: 'Close the cover', hidden: true }))
+    expect(screen.queryByRole('heading', { name: 'Sample cover', hidden: true })).not.toBeInTheDocument()
+  })
+})

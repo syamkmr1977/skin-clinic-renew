@@ -93,3 +93,26 @@ export function Dialog({
     document.body,
   )
 }
+
+/**
+ * A modal that covers the whole screen on the page ground (the lock screen). It keeps keyboard
+ * focus inside and blocks the page behind it; Escape does not close it. The page underneath
+ * stays mounted, so typed work is kept.
+ */
+export function ScreenCover({ labelledBy, children }: { labelledBy: string; children: ReactNode }) {
+  const cover = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = cover.current
+    if (d && !d.open && typeof d.showModal === 'function') d.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={cover}
+      aria-labelledby={labelledBy}
+      onCancel={(e) => e.preventDefault()}
+      className="m-0 grid h-full max-h-none w-full max-w-none place-items-center bg-bg p-4 backdrop:bg-bg"
+    >
+      {children}
+    </dialog>
+  )
+}
