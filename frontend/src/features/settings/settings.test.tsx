@@ -193,6 +193,53 @@ describe('tabs and rows (AC1)', () => {
     expect(await screen.findByText('The highest allowed value is 20.')).toBeInTheDocument()
   })
 
+  it('lets the same value be saved again after the server refused it (Verify R6)', async () => {
+    let puts = 0
+    const fetch = settingsApi(undefined,
+      on('PUT', '/admin/settings/security.lockout_attempts', () => {
+        puts += 1
+        return puts === 1
+          ? json(422, { error: { code: 'setting_invalid', message: 'Try again later.', field: 'value' } })
+          : json(200, { ...LOCKOUT, value: 7, version: 3 })
+      }),
+    )
+    renderApp('/admin/settings?tab=security')
+    const input = await screen.findByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    expect(await screen.findByText('Try again later.')).toBeInTheDocument()
+    await userEvent.type(input, '{Enter}')
+    await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')).toHaveLength(2))
+    expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')[1]!.body).toEqual({ value: 7, version: 2 })
+  })
+
+  it('reloads the row after a version conflict, so the next save uses the current version (Verify R6)', async () => {
+    let gets = 0
+    let puts = 0
+    const fetch = settingsApi(undefined,
+      on('GET', '/admin/settings?area=security', () => {
+        gets += 1
+        return json(200, gets === 1 ? SECURITY : [{ ...LOCKOUT, version: 3, updated_by_name: 'Other Admin' }, PASSWORD_LENGTH, CANCEL_WINDOW])
+      }),
+      on('PUT', '/admin/settings/security.lockout_attempts', () => {
+        puts += 1
+        return puts === 1
+          ? json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else.' } })
+          : json(200, { ...LOCKOUT, value: 7, version: 4 })
+      }),
+    )
+    renderApp('/admin/settings?tab=security')
+    let input = await screen.findByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    expect(await within(rowOf('Failed sign-ins before lock-out')).findByText(/Changed by Other Admin/)).toBeInTheDocument()
+    input = screen.getByRole('spinbutton', { name: 'Failed sign-ins before lock-out' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '7{Enter}')
+    await waitFor(() => expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')).toHaveLength(2))
+    expect(callsTo(fetch, 'PUT', '/admin/settings/security.lockout_attempts')[1]!.body).toEqual({ value: 7, version: 3 })
+  })
+
   it('puts an own value back to the default', async () => {
     const fetch = settingsApi(undefined,
       on('POST', '/admin/settings/security.lockout_attempts/reset', () =>
