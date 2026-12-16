@@ -44,3 +44,4 @@
 | 2026-12-16 09:01 | review agent | reviewer | 3.0 min | Verify repairs delta, f03-verify-rev-3, tokens=62220, verdict PASS |
 | 2026-12-16 09:01 | documents agent | implementation | 3.9 min | canonical documents and Master PRD 0.1.5, tokens=101493 |
 | 2026-12-16 09:05 | verify push | coordinator | — | 3d3c6ed71bb2538590a18ba673212d9e134ec697 Master PRD REQ-PRT-003 aligned with decision 7761814044 |
+| 2026-12-16 09:48 | verify push | coordinator | — | ac6ec9b3d5241f26160a0601bd0f4ffc4ad976a6 Master PRD §11 paper-size row name restored; CI Backend at c5f41a2 had failed tests/test_settings.py::test_ac2_every_section_11_row_is_mapped (the Verify document edit had renamed the row); full backend suite 364 passed on this tree |
