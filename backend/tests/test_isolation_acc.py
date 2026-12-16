@@ -572,6 +572,103 @@ def _print_header(ctx: Ctx) -> None:
     assert body["branch_id"] == own.id
 
 
+# Masters (masters/routes.py, F-04-T1). Each case runs against a simple list, a rich master and a
+# pharmacy master; the other organisation's rows are made through its own administrator.
+
+MASTERS = f"{API}/masters"
+MASTER_SAMPLES = {
+    "payment-modes": {"name": "Zeta Pay Mode", "code": "ZPM"},
+    "tax-rates": {"name": "Zeta Tax Rate", "cgst_pct": "9", "sgst_pct": "9"},
+    "purchase-types": {"name": "Zeta Purchase Type"},
+}
+
+
+def _foreign_masters(ctx: Ctx) -> dict[str, Any]:
+    """One row of each sample master in ORGB, made by ORGB's administrator; their names become
+    markers that may never appear in an ORGA response."""
+    headers = sign_in(ctx.client, ctx.foreign.user.username)
+    made = {}
+    for master, body in MASTER_SAMPLES.items():
+        r = ctx.client.post(f"{MASTERS}/{master}", headers={**headers, **_key()}, json=body)
+        assert r.status_code == 201, r.text
+        made[master] = r.json()
+        ctx.foreign.markers.append(body["name"])
+    return made
+
+
+def _foreign_row(ctx: Ctx, master: str, row_id: int) -> Any:
+    from app.modules.masters.catalogue import MASTERS as CATALOGUE
+
+    return ctx.db.get(CATALOGUE[master].model, row_id)
+
+
+def _masters_catalogue(ctx: Ctx) -> None:
+    _foreign_masters(ctx)
+    entries = {m["key"]: m for m in ctx.ok("GET", MASTERS).json()}
+    # Counts are the own organisation's: one locked Cash, nothing of ORGB.
+    assert entries["payment-modes"]["counts"] == {"active": 1, "inactive": 0}
+    assert entries["tax-rates"]["counts"] == {"active": 0, "inactive": 0}
+
+
+def _list_master(ctx: Ctx) -> None:
+    foreign = _foreign_masters(ctx)
+    for master, row in foreign.items():
+        listed = ctx.ok("GET", f"{MASTERS}/{master}?status=all").json()
+        assert row["id"] not in {r["id"] for r in listed["items"]}
+        found = ctx.ok("GET", f"{MASTERS}/{master}?q={quote(MASTER_SAMPLES[master]['name'])}").json()
+        assert found == {"items": [], "total": 0}
+
+
+def _create_master(ctx: Ctx) -> None:
+    # The other organisation's names are free in this one: the new rows are ours alone.
+    foreign = _foreign_masters(ctx)
+    for master, body in MASTER_SAMPLES.items():
+        record = _foreign_row(ctx, master, foreign[master]["id"])
+        made = _unchanged_result(ctx, record, lambda master=master, body=body: ctx.ok(
+            "POST", f"{MASTERS}/{master}", body, 201
+        ))  # fmt: skip
+        assert _foreign_row(ctx, master, made.json()["id"]).organisation_id == ctx.world.organisation.id
+
+
+def _unchanged_result(ctx: Ctx, record: Any, action: Callable[[], Any]) -> Any:
+    before = _snapshot(ctx.db, record)
+    result = action()
+    assert _snapshot(ctx.db, record) == before
+    return result
+
+
+def _get_master(ctx: Ctx) -> None:
+    for master, row in _foreign_masters(ctx).items():
+        ctx.not_found("GET", f"{MASTERS}/{master}/{row['id']}")
+
+
+def _update_master(ctx: Ctx) -> None:
+    for master, row in _foreign_masters(ctx).items():
+        _unchanged(
+            ctx, _foreign_row(ctx, master, row["id"]),
+            lambda master=master, row=row: ctx.not_found(
+                "PATCH", f"{MASTERS}/{master}/{row['id']}", {"version": row["version"], "name": "Taken Over"}
+            ),
+        )  # fmt: skip
+
+
+def _status_master(action: str) -> Callable[[Ctx], None]:
+    def run(ctx: Ctx) -> None:
+        for master, row in _foreign_masters(ctx).items():
+            record = _foreign_row(ctx, master, row["id"])
+            if action == "reactivate":
+                record.is_active = False
+                ctx.db.flush()
+            _unchanged(
+                ctx, record,
+                lambda master=master, row=row, record=record: ctx.not_found(
+                    "POST", f"{MASTERS}/{master}/{row['id']}/{action}", {"version": record.version}
+                ),
+            )  # fmt: skip
+
+    return run
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -607,6 +704,13 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/number-series"): _list_series,
     ("PUT", "/api/v1/admin/number-series"): _put_series,
     ("GET", "/api/v1/admin/print/header"): _print_header,
+    ("GET", "/api/v1/admin/masters"): _masters_catalogue,
+    ("GET", "/api/v1/admin/masters/{master}"): _list_master,
+    ("POST", "/api/v1/admin/masters/{master}"): _create_master,
+    ("GET", "/api/v1/admin/masters/{master}/{record_id}"): _get_master,
+    ("PATCH", "/api/v1/admin/masters/{master}/{record_id}"): _update_master,
+    ("POST", "/api/v1/admin/masters/{master}/{record_id}/deactivate"): _status_master("deactivate"),
+    ("POST", "/api/v1/admin/masters/{master}/{record_id}/reactivate"): _status_master("reactivate"),
 }
 
 
