@@ -473,10 +473,11 @@ def update_series(
     if created:
         last = 0
     else:
-        last = _lock_counter(db, series, period)
+        # A new reset rule continues after the numbers already issued under the old one. Both
+        # counters are locked in one order (by period key), so two changes switching the rule in
+        # opposite directions wait for each other instead of deadlocking (Verify R4).
         old_period = _period(series.reset_rule, fy)
-        if old_period != period:  # a new reset rule continues after the numbers already issued
-            last = max(last, _lock_counter(db, series, old_period))
+        last = max(_lock_counter(db, series, p) for p in sorted({period, old_period}))
         if version is None:
             if not same_format or (next_number is not None and next_number != last + 1):
                 raise _stale()  # a "first save" over a series someone else created
