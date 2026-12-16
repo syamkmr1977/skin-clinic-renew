@@ -623,15 +623,15 @@ MASTER_SAMPLES = {
     "medicines": {"name": "Zeta Medicine", "item_code": "ZMED-1"},
     "suppliers": {"name": "Zeta Supplier", "code": "ZSUP"},
     # F-04-T3: doctors, treatment categories and treatments.
-    "doctors": {"display_name": "Zeta Doctor", "consultation_fee": "500.00"},
+    "doctors": {"name": "Zeta Doctor", "consultation_fee": "500.00"},
     "treatment-categories": {"name": "Zeta Treatment Category", "default_sessions": 3},
     "treatments": {"name": "Zeta Treatment", "clinical_type": "cosmetic", "code": "ZTRT"},
 }
 
 
 def _marker(body: dict[str, Any]) -> str:
-    """The display text of a sample (a clinical field has a label, a doctor a display name)."""
-    return str(body.get("name") or body.get("display_name") or body["label"])
+    """The display text of a sample (a clinical field has a label instead of a name)."""
+    return str(body.get("name") or body["label"])
 
 
 def _foreign_masters(ctx: Ctx) -> dict[str, Any]:
@@ -749,7 +749,7 @@ def _foreign_children(ctx: Ctx) -> ForeignChildren:
         assert r.status_code == status, r.text
         return r.json()
 
-    doctor = ok("POST", DOCTORS, {"display_name": "Zeta Child Doctor"}, 201)
+    doctor = ok("POST", DOCTORS, {"name": "Zeta Child Doctor"}, 201)
     ok("PUT", f"{DOCTORS}/{doctor['id']}/branches", {"version": doctor["version"], "branch_ids": [branch_id]})
     version = ok("GET", f"{DOCTORS}/{doctor['id']}/branches", None)["version"]
     version = ok(
@@ -775,7 +775,7 @@ def _foreign_children(ctx: Ctx) -> ForeignChildren:
 
 
 def _own_doctor(ctx: Ctx) -> dict[str, Any]:
-    doctor = ctx.ok("POST", DOCTORS, {"display_name": "Invented Own Doctor"}, 201).json()
+    doctor = ctx.ok("POST", DOCTORS, {"name": "Invented Own Doctor"}, 201).json()
     branch_id = ctx.world.branches[0].id
     ctx.ok(
         "PUT", f"{DOCTORS}/{doctor['id']}/branches", {"version": doctor["version"], "branch_ids": [branch_id]}

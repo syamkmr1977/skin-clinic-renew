@@ -38,7 +38,7 @@ class Doctor(CoreColumns, OrgScoped, LegacyTrace, Base):
 
     __tablename__ = "doctor"
 
-    display_name: Mapped[str] = mapped_column(String(NAME_LEN), nullable=False)
+    name: Mapped[str] = mapped_column(String(NAME_LEN), nullable=False)
     designation: Mapped[str | None] = mapped_column(String(NAME_LEN))
     department_id: Mapped[int | None] = mapped_column(BigInteger, _fk("department"))
     consultation_fee: Mapped[Decimal | None] = mapped_column(Money)
@@ -122,11 +122,11 @@ class DoctorSchedule(CoreColumns, BranchScoped, LegacyTrace, Base):
     )
 
 
-Index("uq_doctor_display_name", Doctor.organisation_id, func.lower(Doctor.display_name), unique=True)
+Index("uq_doctor_name", Doctor.organisation_id, func.lower(Doctor.name), unique=True)
 
 sources(
     Doctor,
-    display_name="Tbl_Doctor.docname",
+    name="Tbl_Doctor.docname",
     designation="Tbl_Doctor.designation",
     department_id="Tbl_Doctor.department",
     consultation_fee="Tbl_Doctor.consultationcharge",

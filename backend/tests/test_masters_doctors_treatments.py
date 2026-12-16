@@ -105,7 +105,7 @@ def branch_admin(client, db, world):
 
 
 def _doctor(client, headers, name="Dr Invented One", **extra) -> dict:
-    return _made(client, headers, "doctors", {"display_name": name, **extra})
+    return _made(client, headers, "doctors", {"name": name, **extra})
 
 
 def _today(db, world) -> date:
@@ -201,7 +201,7 @@ def test_the_two_doctor_file_categories_are_private_images():
 def _full_doctor(db, client, admin, world) -> dict:
     dept = _department(db, world.branches[0])
     return {
-        "display_name": "Dr Invented Full",
+        "name": "Dr Invented Full",
         "designation": "Consultant (invented)",
         "department_id": dept.id,
         "consultation_fee": "750.50",
@@ -235,7 +235,7 @@ def test_doctor_files_must_be_of_their_own_category(client, admin, storage):
     clinical = _upload(client, admin, "clinical_photo")
     photo = _upload(client, admin, "doctor_photo")
     for field, file_id in (("photo_file_id", clinical), ("signature_file_id", photo)):
-        r = _create(client, admin, "doctors", {"display_name": f"Dr Invented {field}", field: file_id})
+        r = _create(client, admin, "doctors", {"name": f"Dr Invented {field}", field: file_id})
         assert r.status_code == 422, r.text
         assert r.json()["error"] == {**r.json()["error"], "field": field, "code": "invalid_file"}
 
@@ -248,12 +248,12 @@ def test_doctor_values_are_checked(client, admin):
         ("free_consultation_days", -1),
         ("slot_minutes", 0),
     ):
-        r = _create(client, admin, "doctors", {"display_name": f"Dr Invented {field}", field: value})
+        r = _create(client, admin, "doctors", {"name": f"Dr Invented {field}", field: value})
         assert r.status_code == 422, (field, value, r.text)
         assert r.json()["error"]["field"] == field
     _doctor(client, admin, "Dr Invented Same")
-    r = _create(client, admin, "doctors", {"display_name": "dr invented same"})
-    assert r.status_code == 409 and r.json()["error"]["field"] == "display_name"
+    r = _create(client, admin, "doctors", {"name": "dr invented same"})
+    assert r.status_code == 409 and r.json()["error"]["field"] == "name"
 
 
 def _link(client, headers, doctor, user_id):
@@ -771,7 +771,7 @@ def test_writes_without_the_masters_permission_are_refused(client, admin, db, wo
         r = client.request(method, url, headers={**manager, **_key()}, json=body)
         assert r.status_code == 403, (method, url, r.status_code)
     for master, body in (
-        ("doctors", {"display_name": "Dr Invented Manager"}),
+        ("doctors", {"name": "Dr Invented Manager"}),
         ("treatments", {"name": "Invented Manager", "clinical_type": "cosmetic"}),
         ("treatment-categories", {"name": "Invented Manager"}),
     ):
@@ -829,8 +829,8 @@ def test_references_to_another_organisation_are_refused(client, admin, db, world
             {"name": "Invented T2", "clinical_type": "cosmetic", "tax_rate_id": their_tax["id"]},
             "tax_rate_id",
         ),
-        ("doctors", {"display_name": "Dr Invented D1", "department_id": their_dept.id}, "department_id"),
-        ("doctors", {"display_name": "Dr Invented D2", "photo_file_id": their_photo}, "photo_file_id"),
+        ("doctors", {"name": "Dr Invented D1", "department_id": their_dept.id}, "department_id"),
+        ("doctors", {"name": "Dr Invented D2", "photo_file_id": their_photo}, "photo_file_id"),
     ):
         r = _create(client, admin, master, body)
         assert r.status_code == 404, (master, field, r.text)
@@ -847,15 +847,11 @@ def test_a_department_of_another_branch_is_refused_for_a_branch_limited_admin(
 ):
     own = _department(db, world.branches[0], "IOWN", "Invented Own Suite")
     other = _department(db, world.branches[1], "IOTH", "Invented Other Suite")
-    assert _made(
-        client, branch_admin, "doctors", {"display_name": "Dr Invented Own", "department_id": own.id}
-    )
-    r = _create(
-        client, branch_admin, "doctors", {"display_name": "Dr Invented Other", "department_id": other.id}
-    )
+    assert _made(client, branch_admin, "doctors", {"name": "Dr Invented Own", "department_id": own.id})
+    r = _create(client, branch_admin, "doctors", {"name": "Dr Invented Other", "department_id": other.id})
     assert r.status_code == 404 and r.json()["error"]["field"] == "department_id"
     # An administrator of every branch may choose it.
-    assert _made(client, admin, "doctors", {"display_name": "Dr Invented Other", "department_id": other.id})
+    assert _made(client, admin, "doctors", {"name": "Dr Invented Other", "department_id": other.id})
 
 
 def test_stale_versions_are_refused_on_every_doctor_write(client, admin, world):
@@ -878,7 +874,7 @@ def test_stale_versions_are_refused_on_every_doctor_write(client, admin, world):
 
 def test_a_deactivated_department_stays_on_its_doctor_and_is_refused_for_a_new_one(client, admin, db, world):
     dept = _department(db, world.branches[0], "IFAD", "Invented Fading Suite")
-    doctor = _made(client, admin, "doctors", {"display_name": "Dr Invented Keeper", "department_id": dept.id})
+    doctor = _made(client, admin, "doctors", {"name": "Dr Invented Keeper", "department_id": dept.id})
     dept.is_active = False
     db.flush()
     r = client.patch(
@@ -887,7 +883,7 @@ def test_a_deactivated_department_stays_on_its_doctor_and_is_refused_for_a_new_o
         json={"version": doctor["version"], "designation": "Senior (invented)", "department_id": dept.id},
     )
     assert r.status_code == 200, r.text
-    r = _create(client, admin, "doctors", {"display_name": "Dr Invented New", "department_id": dept.id})
+    r = _create(client, admin, "doctors", {"name": "Dr Invented New", "department_id": dept.id})
     assert r.status_code == 422 and r.json()["error"]["code"] == "inactive_reference"
 
 

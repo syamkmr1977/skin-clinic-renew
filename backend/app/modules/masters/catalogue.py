@@ -368,9 +368,8 @@ _ENTRIES: tuple[MasterDef, ...] = (
     # routes (masters/doctors.py).
     MasterDef(
         key="doctors", title="Doctors", group=DOCTORS_GROUP, model=Doctor, kind="rich",
-        display="display_name",
         fields=(
-            FieldDef("display_name", "Name", "text", required=True, unique=True),
+            _name(),
             FieldDef("designation", "Designation", "text"),
             FieldDef("department_id", "Department", "ref", ref="departments"),
             FieldDef("consultation_fee", "Consultation fee", "money", **_NOT_NEGATIVE),
@@ -395,7 +394,7 @@ _ENTRIES: tuple[MasterDef, ...] = (
             ),
             FieldDef("slot_minutes", "Slot (minutes)", "int", **_MINUTES),
         ),
-        match_key=("display_name",), search=("display_name", "designation", "registration_number"),
+        match_key=("name",), search=("name", "designation", "registration_number"),
         view=(VIEW,), manage=(MANAGE,),
     ),
     # F-04-T3: treatment categories and treatments (A.1 9.13.6); a treatment's dated rates and

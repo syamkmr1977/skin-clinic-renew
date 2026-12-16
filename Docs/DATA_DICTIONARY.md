@@ -290,7 +290,7 @@ A doctor's profile: fees, free revisit days, commissions, registration, photo an
 
 | Column | Type | Null | Links to | Meaning | Source |
 |---|---|---|---|---|---|
-| display_name | VARCHAR(150) | no |  |  | Tbl_Doctor.docname |
+| name | VARCHAR(150) | no |  |  | Tbl_Doctor.docname |
 | designation | VARCHAR(150) | yes |  |  | Tbl_Doctor.designation |
 | department_id | BIGINT | yes | department.id |  | Tbl_Doctor.department |
 | consultation_fee | NUMERIC(12, 2) | yes |  |  | Tbl_Doctor.consultationcharge |

@@ -377,7 +377,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "doctor",
-        sa.Column("display_name", sa.String(length=150), nullable=False),
+        sa.Column("name", sa.String(length=150), nullable=False),
         sa.Column("designation", sa.String(length=150), nullable=True),
         sa.Column("department_id", sa.BigInteger(), nullable=True),
         sa.Column("consultation_fee", sa.Numeric(precision=12, scale=2), nullable=True),
@@ -468,9 +468,9 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_doctor_organisation_id"), "doctor", ["organisation_id"], unique=False)
     op.create_index(
-        "uq_doctor_display_name",
+        "uq_doctor_name",
         "doctor",
-        ["organisation_id", sa.literal_column("lower(display_name)")],
+        ["organisation_id", sa.literal_column("lower(name)")],
         unique=True,
     )
     op.create_index("uq_doctor_legacy", "doctor", ["legacy_source", "legacy_table", "legacy_id"], unique=True)
