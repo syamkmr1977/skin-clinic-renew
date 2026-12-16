@@ -1,13 +1,13 @@
 """F-04 masters core: the simple lists and the billing-side masters
 
-Migration 1 of F-04 (tech spec #25 §Contracts, tables 1 to 10; task #30): payment_mode,
-bill_category, appointment_type, gender, purchase_type, enquiry_source and gst_rate (the shared
+Migration 1 of F-04, on F-21's c7e5a1f0b921 (tech spec #25 §Contracts, tables 1 to 10; task #30):
+payment_mode, bill_category, appointment_type, gender, purchase_type, enquiry_source and gst_rate (the shared
 simple-list columns), tax_rate, referral_agent and corporate_discount. Each has the shared columns
 and the legacy trace (REQ-DM-002, REQ-DM-005). No data: the locked values are created by
 ``ensure_system_values`` and the current application's masters arrive with F-05 (inv#8).
 
 Revision ID: a4c7e2f91b35
-Revises: 471d29e1a728
+Revises: c7e5a1f0b921
 Create Date: 2026-12-16 16:47:04.074317
 """
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a4c7e2f91b35"
-down_revision: str | None = "471d29e1a728"
+down_revision: str | None = "c7e5a1f0b921"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

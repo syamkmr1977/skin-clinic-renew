@@ -124,6 +124,28 @@ def test_migration_creates_the_t1_master_tables(engine):
     assert str(cols["commission_amount"]["type"]) == "NUMERIC(12, 2)"
 
 
+def test_t1_migration_round_trips(engine):
+    """AC7: downgrade to F-04's parent (F-21's revision) removes exactly the T1 tables; F-21's and
+    F-03's tables stay; upgrade restores them."""
+    from alembic.config import Config
+
+    from alembic import command
+    from app.core.db import _normalise
+    from tests.conftest import BACKEND, TEST_URI
+
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
+    cfg.attributes["database_uri"] = _normalise(TEST_URI)
+    try:
+        command.downgrade(cfg, "c7e5a1f0b921")
+        down = set(inspect(engine).get_table_names())
+    finally:
+        command.upgrade(cfg, "head")
+    assert not down & set(T1_TABLES)
+    assert {"notification", "setting_value", "number_series"} <= down
+    assert set(T1_TABLES) <= set(inspect(engine).get_table_names())
+
+
 # --- AC1: the catalogue check -------------------------------------------------------------------
 
 
