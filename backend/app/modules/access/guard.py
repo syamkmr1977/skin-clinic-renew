@@ -4,7 +4,7 @@ No change to roles, grants, a user's roles or blocking may leave an organisation
 active, unblocked, non-system user who holds, through active roles and active grants, every code
 in ``ADMIN_CODES``. Changes run inside ``admin_must_remain``: a savepoint that is flushed, checked
 and undone with 409 ``last_administrator`` when the check fails, so the database is unchanged.
-The organisation row is locked first (``SELECT ... FOR UPDATE``), so concurrent guarded changes in
+The organisation row is locked first (``SELECT ... FOR NO KEY UPDATE``), so concurrent guarded changes in
 one organisation are serialised and each check sees the changes committed before it.
 """
 
@@ -50,8 +50,14 @@ def administrator_ids(db: Session, organisation_id: int) -> set[int]:
 def lock_organisation(db: Session, organisation_id: int) -> None:
     """Hold the organisation row's lock for the rest of the transaction. Guarded changes in one
     organisation then run one after another, so two of them cannot each count the other's
-    administrator and both commit (write-skew under READ COMMITTED; Verify repair R2)."""
-    db.execute(select(Organisation.id).where(Organisation.id == organisation_id).with_for_update())
+    administrator and both commit (write-skew under READ COMMITTED; Verify repair R2).
+
+    FOR NO KEY UPDATE conflicts with itself but not with the FOR KEY SHARE lock that every insert
+    of a row referring to the organisation takes (sessions, audit rows), so ordinary requests
+    never deadlock with a guarded change."""
+    db.execute(
+        select(Organisation.id).where(Organisation.id == organisation_id).with_for_update(key_share=True)
+    )
 
 
 def assert_admin_remains(db: Session, organisation_id: int) -> None:
