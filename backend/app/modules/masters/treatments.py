@@ -28,7 +28,7 @@ from app.core.request_context import Actor
 from app.core.scoping import scoped
 from app.core.versioning import check_version
 from app.modules.masters.billing import local_today
-from app.modules.masters.framework import FieldDef, _Invalid, coerce, output
+from app.modules.masters.framework import ID_MAX, ID_MIN, FieldDef, _Invalid, coerce, output, whole_number
 from app.modules.masters.models.treatments import (
     DETAIL_TYPES,
     ProcedureRate,
@@ -64,10 +64,11 @@ def _moved(record: Any) -> None:
 def prepare_treatment(db: Session, actor: Actor, data: dict[str, Any]) -> None:
     """Fill a new treatment's missing defaults from its category (the reference itself is checked
     afterwards like any other)."""
-    raw = data.get("treatment_category_id")
-    if isinstance(raw, str) and raw.strip().isdigit():
-        raw = int(raw)
-    if isinstance(raw, bool) or not isinstance(raw, int):
+    try:  # the one bounded id parse; an invalid id is refused afterwards by validate_row
+        raw = whole_number(data.get("treatment_category_id"))
+    except _Invalid:
+        return
+    if not ID_MIN <= raw <= ID_MAX:
         return
     query = select(TreatmentCategory).where(TreatmentCategory.id == raw)
     category = db.scalar(scoped(query, TreatmentCategory, actor))

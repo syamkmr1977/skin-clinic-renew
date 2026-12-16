@@ -31,6 +31,7 @@
 
 import hashlib
 import io
+import logging
 import zipfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ from typing import IO, Any
 
 from openpyxl import Workbook, load_workbook
 from sqlalchemy import ColumnElement, func, or_, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, Conflict, Forbidden
@@ -56,6 +57,7 @@ from app.modules.masters.framework import (
     Lookup,
     MasterDef,
     _Invalid,
+    bounded_whole,
     coerce,
     option_clauses,
     reference_target,
@@ -64,6 +66,8 @@ from app.modules.masters.framework import (
 from app.modules.masters.models.doctors import Doctor
 from app.modules.org.models import Branch
 from app.modules.settings.service import get_setting
+
+log = logging.getLogger("app.masters.import")
 
 MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DATA_SHEET = "Data"
@@ -178,7 +182,7 @@ def cell_input(db: Session, actor: Actor, fdef: FieldDef, value: Any) -> Any:
     if kind in ("money", "rate", "quantity"):
         return str(value) if isinstance(value, float) else value
     if kind == "int":
-        return int(value) if isinstance(value, float) and value.is_integer() else value
+        return value  # parsed and bounded by coerce (framework.whole_number)
     if kind == "bool":
         word = _text(value).strip().lower() if isinstance(value, (str, int)) else None
         if isinstance(value, bool):
@@ -307,6 +311,21 @@ class MasterImporter(Importer):
                 lists.append((column.label, values))
         return lists
 
+    def _lookup(
+        self, db: Session, actor: Actor, name: str, text: str, conditions: list[ColumnElement[bool]]
+    ) -> Any:
+        """The one eligible record whose ``name`` equals ``text`` without regard to case, or None.
+        Eligibility is part of the query; more than one eligible record refuses the row
+        (``ambiguous_match``) for every key, unique or not (the one matching rule, TL record O3)."""
+        model = self.mdef.model
+        query = scoped(select(model), model, actor).where(
+            func.lower(getattr(model, name)) == text.lower(), *conditions
+        )
+        records = list(db.scalars(query.order_by(model.id).limit(2)))
+        if len(records) > 1:
+            raise _AmbiguousMatch(name, text)
+        return records[0] if records else None
+
     def _match(
         self, db: Session, actor: Actor, data: Mapping[str, Any]
     ) -> tuple[Any, str | None, tuple[str, str] | None]:
@@ -322,29 +341,22 @@ class MasterImporter(Importer):
             text = _text(value).strip()
             if first is None:
                 first = (name, text)
-            query = scoped(select(model), model, actor).where(
-                func.lower(getattr(model, name)) == text.lower()
-            )
-            for record in db.scalars(query.limit(2)):
-                # A later key (the name) matches a record whose earlier keys (the code) are empty, or
-                # any record when the row leaves them empty: a code is never taken over by another.
-                if all(getattr(record, earlier) is None or earlier not in data for earlier in keys[:index]):
-                    return record, name, first
+            # A later key (the name) is eligible only on records whose earlier keys (the code) are
+            # empty when the row fills them: a code is never taken over by another.
+            eligible = [getattr(model, earlier).is_(None) for earlier in keys[:index] if earlier in data]
+            record = self._lookup(db, actor, name, text, eligible)
+            if record is not None:
+                return record, name, first
         if first is None:
             # No match key filled (a medicine without an item code): match on the fallback fields,
-            # so a repeated import updates rather than duplicates; several matches are refused.
+            # so a repeated import updates rather than duplicates.
             for name in self.mdef.fallback_match:
                 value = data.get(name)
                 if _blank(value):
                     continue
                 text = _text(value).strip()
-                query = scoped(select(model), model, actor).where(
-                    func.lower(getattr(model, name)) == text.lower()
-                )
-                records = list(db.scalars(query.limit(2)))
-                if len(records) > 1:
-                    raise _AmbiguousMatch(name, text)
-                return (records[0] if records else None), (name if records else None), (name, text)
+                record = self._lookup(db, actor, name, text, [])
+                return record, (name if record is not None else None), (name, text)
         return None, None, first
 
     def process(
@@ -443,13 +455,17 @@ _TIMING_COLUMNS = (
 
 
 def _weekday(value: Any) -> int:
-    text = _text(value).strip().lower()
-    for index, name in enumerate(WEEKDAY_NAMES):
-        if text in (name.lower(), name[:3].lower()):
-            return index
-    if text.isdigit() and int(text) in doctors.WEEKDAYS:
-        return int(text)
-    raise _Invalid("invalid_value", "Choose a weekday from Monday (0) to Sunday (6).")
+    """A weekday by English name or by number 0 (Monday) to 6 (Sunday), through the one bounded
+    whole-number parse (``framework.bounded_whole``)."""
+    if isinstance(value, str):
+        text = value.strip().lower()
+        for index, name in enumerate(WEEKDAY_NAMES):
+            if text in (name.lower(), name[:3].lower()):
+                return index
+    try:
+        return bounded_whole(value, min(doctors.WEEKDAYS), max(doctors.WEEKDAYS))
+    except _Invalid:
+        raise _Invalid("invalid_value", "Choose a weekday from Monday (0) to Sunday (6).") from None
 
 
 class TimingsImporter(Importer):
@@ -715,9 +731,11 @@ def _run(db: Session, actor: Actor, importer: Importer, upload: Upload) -> dict[
             result = RowResult(
                 "add", None, [FieldError(None, "duplicate_value", "This value is already in use.")]
             )
-        except SQLAlchemyError:
-            # Any other database failure on this row (review F2): the row is skipped, the others stay.
+        except Exception as exc:  # the row backstop (TL record O2): never fail the whole file
+            # Any other failure on this row (a database error included): the row is skipped and the
+            # others stay. Only the exception type is logged, never a cell's content.
             savepoint.rollback()
+            log.warning("Import row %s of %s not saved: %s", row.number, importer.key, type(exc).__name__)
             result = RowResult(
                 "add",
                 None,
