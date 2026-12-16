@@ -527,6 +527,72 @@ def test_ac3_simultaneous_opposite_reset_rule_switches_both_finish(engine):
         assert "committed" in outcome.values(), outcome
 
 
+def test_ac3_a_raise_waiting_on_a_reset_rule_change_is_refused_as_stale(engine):
+    """Verify N1: a raise that read the series, then waited for the counter lock while another
+    change of the reset rule committed, must be checked against the series as it is now: 409,
+    never a 200 written to the counter of the old reset rule."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        series.pattern = "{fy}/{number}"
+        setup.flush()
+        for _ in range(3):
+            numbering.next_number(
+                setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+        setup.commit()
+        loaded = series.version
+        common: dict[str, Any] = {"branch_id": branch_id, "key": "patient", "pattern": "{fy}/{number}"}
+
+        # Session 1 switches the series to restart every financial year and keeps it open.
+        numbering.update_series(
+            first, _actor(org_id), **common, padding=0, reset_rule="financial_year",
+            next_number=None, version=loaded, at=MID_YEAR,
+        )  # fmt: skip
+
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+
+        def raise_next() -> None:  # the copy loaded before session 1's change
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                numbering.update_series(
+                    second, _actor(org_id), **common, padding=0, reset_rule="never",
+                    next_number=100, version=loaded, at=MID_YEAR,
+                )  # fmt: skip
+                second.commit()
+                outcome["second"] = "committed"
+            except Conflict as exc:
+                second.rollback()
+                outcome["second"] = exc.code
+            except StaleDataError:
+                second.rollback()
+                outcome["second"] = "stale_record"
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=raise_next, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the raise did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the raise never finished"
+        assert outcome == {"second": "stale_record"}, outcome
+        setup.rollback()
+        assert _counter(setup, series, "").last_number == 3  # type: ignore[union-attr]
+
+
 # --- AC3: administration (raise only, audited, format for the next number) -----------------------
 
 
