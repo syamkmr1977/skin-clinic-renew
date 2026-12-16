@@ -1,0 +1,206 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type ReactNode } from 'react'
+import { Button } from '../../components/ui/Button'
+import { Checkbox } from '../../components/ui/Checkbox'
+import { ChoiceGroup } from '../../components/ui/ChoiceGroup'
+import { Badge, Note } from '../../components/ui/Misc'
+import { Select } from '../../components/ui/Select'
+import { SettingRow, SettingText } from '../../components/ui/SettingRow'
+import { Switch } from '../../components/ui/Switch'
+import { TextArea, TextField } from '../../components/ui/TextField'
+import { api, ApiError } from '../../lib/api'
+import { formatValue, formatWhen, humanise, targetFor, type SettingEntry, type Target } from './settingsApi'
+
+// One setting on Admin › Settings (F-03-T04; PRD req. 11; prototype switch-row). A change is saved
+// at once (switch, choice, list) or when the field is left or Enter is pressed (number, time, text),
+// with the version the screen loaded (inv#11); the answer replaces the row, so the new value and
+// last change show at once. The server checks the permission, range and stage of every change.
+
+const SCOPE_NOUN = { organisation: '', branch: 'branch', role: 'role', user: 'user' }
+
+export function SettingItem({
+  entry,
+  target,
+  queryKey,
+}: {
+  entry: SettingEntry
+  target: Target
+  queryKey: readonly unknown[]
+}) {
+  const client = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const body = targetFor(entry.scope, target)
+  // A role- or user-scoped value is set for one role or user: until one is chosen, only shown.
+  const needsTarget = (entry.scope === 'role' || entry.scope === 'user') && Object.keys(body).length === 0
+  const editable = entry.can_change && !needsTarget
+
+  const replace = (next: SettingEntry) => {
+    setError(null)
+    client.setQueryData<SettingEntry[]>(queryKey, (old) => old?.map((e) => (e.key === next.key ? next : e)))
+  }
+  const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : String(err))
+  const save = useMutation({
+    mutationFn: (value: unknown) =>
+      api<SettingEntry>(`/admin/settings/${entry.key}`, { method: 'PUT', json: { value, version: entry.version, ...body } }),
+    onSuccess: replace,
+    onError: fail,
+  })
+  const reset = useMutation({
+    mutationFn: () => api<SettingEntry>(`/admin/settings/${entry.key}/reset`, { json: { version: entry.version, ...body } }),
+    onSuccess: replace,
+    onError: fail,
+  })
+
+  const badge = entry.installation_only ? (
+    <Badge tone="blue">Set by the server installation</Badge>
+  ) : entry.stage === 'later' ? (
+    <Badge>Later stage</Badge>
+  ) : null
+
+  const meta = [
+    `Default: ${formatValue(entry, entry.default)}`,
+    entry.updated_at
+      ? `Changed${entry.updated_by_name ? ` by ${entry.updated_by_name}` : ''} on ${formatWhen(entry.updated_at)}`
+      : entry.source === 'organisation'
+        ? 'Using the organisation-wide value'
+        : 'Not changed',
+    entry.stage === 'later' && entry.feature ? `Can be changed once ${entry.feature} is built` : null,
+    needsTarget && entry.can_change ? `Choose a ${SCOPE_NOUN[entry.scope]} above to set its value` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const stacked = entry.type === 'text' || (entry.type === 'list' && !!entry.choices)
+  const size = entry.type === 'bool' ? 'switch' : entry.type === 'int' || entry.type === 'decimal' || entry.type === 'time' ? 'sm' : 'md'
+
+  let control: ReactNode
+  if (entry.installation_only || entry.secret || (entry.stage === 'built' && !editable)) {
+    // No control: the value as text (rows the user may not change, server-installation settings).
+    control = <SettingText>{formatValue(entry, entry.value)}</SettingText>
+  } else {
+    control = (
+      <Control entry={entry} disabled={!editable || save.isPending} error={error ?? undefined} onSave={(v) => save.mutate(v)} />
+    )
+  }
+
+  return (
+    <SettingRow label={entry.label} help={entry.help} badge={badge} meta={meta} stacked={stacked} size={stacked ? 'md' : size}>
+      {control}
+      {editable && entry.source === 'own' ? (
+        <Button size="sm" variant="ghost" busy={reset.isPending} onClick={() => reset.mutate()}>
+          {entry.scope === 'branch' ? 'Use the organisation-wide value' : 'Use the default'}
+        </Button>
+      ) : null}
+      {error && (entry.type === 'bool' || entry.type === 'list' || entry.type === 'choice') ? <Note tone="error">{error}</Note> : null}
+    </SettingRow>
+  )
+}
+
+function Control({
+  entry,
+  disabled,
+  error,
+  onSave,
+}: {
+  entry: SettingEntry
+  disabled: boolean
+  error?: string
+  onSave: (value: unknown) => void
+}) {
+  const { type, label } = entry
+  if (type === 'bool') {
+    return <Switch label={label} checked={entry.value === true} disabled={disabled} onChange={(e) => onSave(e.target.checked)} />
+  }
+  if (type === 'choice') {
+    const options = (entry.choices ?? []).map((c) => ({ value: c, label: humanise(c) }))
+    return (
+      <Select
+        label={label}
+        hideLabel
+        disabled={disabled}
+        value={entry.value === null ? '' : String(entry.value)}
+        onChange={(e) => onSave(e.target.value === '' ? null : e.target.value)}
+        options={entry.nullable || entry.value === null ? [{ value: '', label: 'Not set' }, ...options] : options}
+      />
+    )
+  }
+  if (type === 'list' && entry.choices) {
+    const chosen = Array.isArray(entry.value) ? (entry.value as string[]) : []
+    return (
+      <ChoiceGroup legend={label}>
+        {entry.choices.map((c) => (
+          <Checkbox
+            key={c}
+            variant="chip"
+            label={humanise(c)}
+            checked={chosen.includes(c)}
+            disabled={disabled}
+            onChange={(e) => onSave(entry.choices!.filter((x) => (x === c ? e.target.checked : chosen.includes(x))))}
+          />
+        ))}
+      </ChoiceGroup>
+    )
+  }
+  if (type === 'list') return <SettingText>{formatValue(entry, entry.value)}</SettingText>
+  return <Draft entry={entry} disabled={disabled} error={error} onSave={onSave} />
+}
+
+/** Number, time and text: typed, then saved when the field is left or Enter is pressed. */
+function Draft({
+  entry,
+  disabled,
+  error,
+  onSave,
+}: {
+  entry: SettingEntry
+  disabled: boolean
+  error?: string
+  onSave: (value: unknown) => void
+}) {
+  const shown = entry.value === null || entry.value === undefined ? '' : String(entry.value)
+  const [draft, setDraft] = useState(shown)
+  const [local, setLocal] = useState<string | null>(null)
+  const sent = useRef<string | null>(null) // Enter, then leaving the field, saves once
+
+  const commit = () => {
+    if (draft === shown || draft === sent.current) return
+    sent.current = draft
+    const text = entry.type === 'text' ? draft : draft.trim()
+    if (text === '') {
+      if (entry.nullable) onSave(null)
+      else setLocal('A value is required.')
+      return
+    }
+    setLocal(null)
+    if (entry.type === 'int') onSave(Number(text))
+    else onSave(text) // decimals as text (no rounding on the way), times as HH:MM, texts as typed
+  }
+  const common = {
+    label: entry.label,
+    hideLabel: true,
+    disabled,
+    value: draft,
+    error: local ?? error,
+    onBlur: commit,
+  }
+  if (entry.type === 'text') {
+    return <TextArea {...common} rows={2} onChange={(e) => setDraft(e.target.value)} />
+  }
+  return (
+    <TextField
+      {...common}
+      type={entry.type === 'time' ? 'time' : 'number'}
+      inputMode={entry.type === 'int' ? 'numeric' : entry.type === 'decimal' ? 'decimal' : undefined}
+      step={entry.type === 'decimal' ? 'any' : undefined}
+      min={typeof entry.minimum === 'number' || typeof entry.minimum === 'string' ? entry.minimum : undefined}
+      max={typeof entry.maximum === 'number' || typeof entry.maximum === 'string' ? entry.maximum : undefined}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commit()
+        }
+      }}
+    />
+  )
+}

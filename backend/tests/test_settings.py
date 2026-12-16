@@ -481,8 +481,8 @@ def test_values_of_the_wrong_type_outside_the_range_or_not_a_choice_answer_422(
         ("security.lockout_attempts", True),
         ("security.lockout_attempts", 2.5),
         ("security.lockout_attempts", 1),  # below the minimum: protection cannot be switched off
-        ("security.password_min_length", 7),
-        ("security.password_min_length", 65),
+        ("security.lockout_minutes", 0),
+        ("security.idle_lock_minutes", 481),
         ("print.paper.pharmacy_bill", "A3"),
         ("licence.warn_over_limit", "yes"),
         ("test.colour", "red"),
@@ -821,3 +821,71 @@ def test_setting_value_target_must_match_the_scope(db, world):
     with pytest.raises(IntegrityError):
         db.flush()
     db.rollback()
+
+
+# --- Product Owner decision 7760574233: settings read without an organisation -------------------
+
+# Read by the server for every organisation at once (the per-address sign-in limit, the backup job,
+# the bootstrap command's password rule): an organisation value would be silently ignored, so they
+# are shown read-only with "Set by the server installation" and cannot be changed per organisation.
+INSTALLATION_KEYS = (
+    "security.sign_in_attempts_per_minute",
+    "backup.keep_sets",
+    "security.password_min_length",
+)
+
+
+def _has_installation_flag() -> bool:
+    registry = _mod("app.modules.settings.registry")
+    return "installation_only" in {f.name for f in dataclasses.fields(registry.SettingDef)}
+
+
+def test_decision_a_the_catalogue_marks_installation_settings():
+    assert _has_installation_flag(), "SettingDef has no installation_only flag"
+    catalogue = _catalogue()
+    for key in INSTALLATION_KEYS:
+        assert catalogue[key].installation_only is True, key
+        assert catalogue[key].stage == "built" and catalogue[key].scope == "organisation", key
+    for key in ("security.lockout_attempts", "security.idle_lock_minutes", "files.max_upload_mb"):
+        assert catalogue[key].installation_only is False, key
+
+
+def test_decision_a_listing_shows_installation_settings_read_only_with_their_effective_value(
+    client, admin, world
+):
+    rows = {e["key"]: e for e in client.get(API, headers=admin).json()}
+    for key in INSTALLATION_KEYS:
+        entry = rows[key]
+        assert entry.get("installation_only") is True, (key, entry)
+        assert entry["can_change"] is False, key
+        assert entry["value"] == entry["default"] == _get(key), key
+        assert entry["source"] == "default" and entry["version"] is None, key
+    lockout = rows["security.lockout_attempts"]
+    assert lockout.get("installation_only") is False and lockout["can_change"] is True
+    areas = {a["code"]: a for a in client.get(f"{API}/areas", headers=admin).json()}
+    assert areas["security"]["can_change"] is True  # the other Security settings stay changeable
+
+
+def test_decision_b_put_and_reset_on_installation_settings_answer_409_and_store_nothing(
+    client, admin, db, world
+):
+    models = _mod("app.modules.settings.models")
+    for key in INSTALLATION_KEYS:
+        default = _catalogue()[key].default
+        r = client.put(f"{API}/{key}", headers=admin, json={"value": default + 1, "version": None})
+        assert r.status_code == 409 and _err(r) == "setting_installation_only", (key, r.text)
+        r = client.put(f"{API}/{key}", headers=admin, json={"value": "not a number", "version": None})
+        assert r.status_code == 409 and _err(r) == "setting_installation_only", (key, r.text)
+        r = client.post(f"{API}/{key}/reset", headers=admin, json={"version": None})
+        assert r.status_code == 409 and _err(r) == "setting_installation_only", (key, r.text)
+        assert _get(key, organisation_id=world.organisation.id, db=db) == default, key
+    stored = db.scalar(
+        select(func.count())
+        .select_from(models.SettingValue)
+        .where(models.SettingValue.key.in_(INSTALLATION_KEYS))
+    )
+    assert stored == 0
+    audited = db.scalar(
+        select(func.count()).select_from(AuditLog).where(AuditLog.table_name == "setting_value")
+    )
+    assert audited == 0

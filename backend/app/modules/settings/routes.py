@@ -3,7 +3,9 @@
 Reads need ``admin.settings.view``. A change also needs the setting's own permission (or
 ``admin.settings.manage``), checked in the service, so a user with only ``admin.settings.billing``
 cannot change a Security setting by calling the API directly (inv#3). Changes send the ``version``
-they loaded (inv#11); a repeated first value changes nothing.
+they loaded (inv#11); a repeated first value changes nothing. A setting set by the server
+installation (read without an organisation) is listed read-only and a change or reset of it answers
+409 ``setting_installation_only`` (Product Owner decision 7760574233).
 
 Number series (F-03-T03): listed with ``admin.settings.view``, changed with
 ``admin.settings.manage``; a series of another organisation or a branch the user cannot see answers

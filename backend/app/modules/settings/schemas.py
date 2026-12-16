@@ -45,6 +45,7 @@ class SettingOut(BaseModel):
     stage: str
     feature: str | None
     secret: bool
+    installation_only: bool  # read server-wide: shown read-only, "Set by the server installation"
     can_change: bool
     value: Any
     source: str

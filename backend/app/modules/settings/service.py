@@ -11,7 +11,8 @@ Scope resolution (one scope per setting, PRD req. 3):
   generous), else the default;
 - user: the user's value, else the default.
 
-Changes (``set_setting``, ``reset_setting``) check, in order: the key exists; the setting is built
+Changes (``set_setting``, ``reset_setting``) check, in order: the key exists; the setting is not set
+by the server installation (409 ``setting_installation_only``); the setting is built
 (409 ``setting_later_stage``); the actor holds its permission or ``admin.settings.manage`` (403); the
 target matches the scope (422 ``setting_invalid``) and is visible (404, inv#2); the value is valid
 (422 ``setting_invalid``); the version (inv#11). Every change is audited by the session hook with
@@ -178,7 +179,12 @@ def _invalid(message: str, field: str | None = None) -> AppError:
 
 
 def may_change(actor: Actor, defn: SettingDef) -> bool:
-    return defn.stage == "built" and not defn.secret and (actor.can(defn.permission) or actor.can(MANAGE))
+    return (
+        defn.stage == "built"
+        and not defn.secret
+        and not defn.installation_only
+        and (actor.can(defn.permission) or actor.can(MANAGE))
+    )
 
 
 def _check_target_shape(defn: SettingDef, target: Target) -> None:
@@ -209,6 +215,11 @@ def _changeable(db: Session, actor: Actor, key: str, target: Target) -> SettingD
     defn = CATALOGUE.get(key)
     if defn is None:
         raise NotFound("This setting does not exist.", code="setting_unknown")
+    if defn.installation_only:
+        raise Conflict(
+            "This setting is set by the server installation and cannot be changed here.",
+            code="setting_installation_only",
+        )
     if defn.stage != "built" or defn.secret:
         feature = f" ({defn.feature})" if defn.feature else ""
         raise Conflict(
@@ -366,6 +377,7 @@ def _entry(defn: SettingDef, actor: Actor, resolved: Resolved, names: dict[int, 
         "stage": defn.stage,
         "feature": defn.feature,
         "secret": defn.secret,
+        "installation_only": defn.installation_only,
         "can_change": may_change(actor, defn),
         "value": to_json(defn, value),
         "source": resolved.source,
@@ -394,7 +406,7 @@ def list_settings(db: Session, actor: Actor, *, area: str | None, target: Target
     by_key: dict[str, list[SettingValue]] = {}
     for row in rows:
         by_key.setdefault(row.key, []).append(row)
-    resolved = [(d, _resolve_target(by_key.get(d.key, []), d, _target_for(d, target))) for d in entries]
+    resolved = [(d, _resolve_for_screen(by_key.get(d.key, []), d, target)) for d in entries]
     names = _user_names(db, {r.row.updated_by for _, r in resolved if r.row is not None and r.row.updated_by})
     return [_entry(d, actor, r, names) for d, r in resolved]
 
@@ -410,9 +422,17 @@ def _target_for(defn: SettingDef, target: Target) -> Target:
     return Target()
 
 
+def _resolve_for_screen(rows: Sequence[SettingValue], defn: SettingDef, target: Target) -> Resolved:
+    """The value the screen shows. An installation setting shows its effective value: the registry
+    default its server-wide readers use (decision 7760574233), never an organisation row."""
+    if defn.installation_only:
+        return Resolved(_default(defn), "default", None, None)
+    return _resolve_target(rows, defn, _target_for(defn, target))
+
+
 def setting_entry(db: Session, actor: Actor, key: str, target: Target) -> dict[str, Any]:
     """One setting as the listing shows it, for the answer to a change."""
     defn = definition(key)
-    resolved = _resolve_target(_active_rows(db, actor.organisation_id, key), defn, _target_for(defn, target))
+    resolved = _resolve_for_screen(_active_rows(db, actor.organisation_id, key), defn, target)
     updated_by = resolved.row.updated_by if resolved.row is not None else None
     return _entry(defn, actor, resolved, _user_names(db, {updated_by} if updated_by else set()))
