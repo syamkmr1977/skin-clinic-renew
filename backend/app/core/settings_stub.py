@@ -23,6 +23,13 @@ DEFAULTS: dict[str, Any] = {
     "locations.outside_enabled": False,
     # REQ-ACC-009, D-01: warn the administrator when users or branches exceed the licence (never block).
     "licence.warn_over_limit": True,
+    # Master PRD §11: the clinic's time zone, where a branch does not set its own.
+    "organisation.time_zone": "Asia/Kolkata",
+    # F-21: the bell's list size and how often the top bar asks for the unread count.
+    "notifications.page_size": 20,
+    "notifications.poll_seconds": 60,
+    # F-21: rows per page of Admin › Activity history.
+    "activity.page_size": 50,
 }
 
 

@@ -270,3 +270,12 @@ def test_unread_count_carries_the_refresh_interval_setting(client, db, world, pe
     r = client.get(f"{API}/unread-count", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["poll_seconds"] == get_setting("notifications.poll_seconds")
+
+
+def test_synthetic_notifications_are_invented_and_reach_only_the_user(db, world, people):
+    made = Synthetic(db, seed=62).notifications(world, people.desk1)
+    assert made == 3 and _count(db, people.desk1) == 3 and _count(db, people.admin) == 0
+    model = _model()
+    rows = db.scalars(select(model).where(model.recipient_user_id == people.desk1.id)).all()
+    assert all("invented" in r.title.lower() for r in rows)
+    assert sum(r.read_at is not None for r in rows) == 1

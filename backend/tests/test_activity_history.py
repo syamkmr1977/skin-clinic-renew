@@ -67,6 +67,11 @@ def manager(db: Session, world: SyntheticWorld) -> AppUser:
     )
 
 
+def _working_in(headers, branch):  # type: ignore[no-untyped-def]
+    """The audit row of a change carries the branch the user is working in (the active branch)."""
+    return {**headers, "X-Branch-Id": str(branch.id)}
+
+
 def _rename_branch(client, headers, branch, name):  # type: ignore[no-untyped-def]
     current = client.get(f"{API}/branches/{branch.id}", headers=headers).json()
     r = client.patch(
@@ -85,7 +90,8 @@ def _search(client, headers, **params):  # type: ignore[no-untyped-def]
 def _local_day(db: Session, world: SyntheticWorld, row_id: int):  # type: ignore[no-untyped-def]
     row = db.get(AuditLog, row_id)
     assert row is not None
-    return row.occurred_at.astimezone(ZoneInfo(world.organisation.time_zone)).date()
+    branch = world.branches[0]  # the administrator's active branch; dates are its calendar days
+    return row.occurred_at.astimezone(ZoneInfo(branch.time_zone)).date()
 
 
 # --- AC3 (AC-NTF-02 with today's records) -------------------------------------------------------
@@ -115,9 +121,10 @@ def test_search_by_user_date_type_and_record_finds_it_and_the_filters_combine(cl
     desk = world.users[f"desk_{world.branches[0].code}"]
     branch = world.branches[1]
     headers = sign_in(client, admin.username)
-    _rename_branch(client, headers, branch, "Invented Combined Clinic")
+    _rename_branch(client, _working_in(headers, branch), branch, "Invented Combined Clinic")
     found = _search(client, headers, table="branch", record_id=str(branch.id))
     row_id = found["items"][0]["id"]
+    assert found["items"][0]["branch_id"] == branch.id
     day = _local_day(db, world, row_id)
     before, after = (day - timedelta(days=1)).isoformat(), (day + timedelta(days=1)).isoformat()
 
@@ -148,7 +155,12 @@ def test_search_by_user_date_type_and_record_finds_it_and_the_filters_combine(cl
         "branch_id": branch.id,
     }
     assert ids(**combined) == {row_id}
-    for change in ({"user_id": desk.id}, {"type": "insert"}, {"date_to": before}, {"record_id": "0"}):
+    for change in (
+        {"user_id": desk.id},
+        {"type": "insert"},
+        {"date_from": after, "date_to": after},
+        {"record_id": "0"},
+    ):
         assert ids(**{**combined, **change}) == set(), change
 
 
@@ -305,7 +317,7 @@ def test_another_organisations_audit_rows_are_never_returned(client, db, world, 
 def test_a_branch_limited_viewer_sees_only_their_branches_rows(client, db, world):
     admin_headers = sign_in(client, world.users["admin"].username)
     held, other = world.branches
-    _rename_branch(client, admin_headers, other, "Invented Other Branch Clinic")
+    _rename_branch(client, _working_in(admin_headers, other), other, "Invented Other Branch Clinic")
     gen = Synthetic(db, seed=72)
     role = gen.role(world.organisation, "activity_viewer", ["audit.view"])
     viewer = gen.user(world.organisation, "orga.viewer", PASSWORD, roles=[role], branches=[held])
