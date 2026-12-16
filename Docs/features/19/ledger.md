@@ -23,3 +23,4 @@
 | 2026-12-16 07:25 | review agent | reviewer | 0.4 min | task=24 tokens=64065 verdict=PASS scope=reanchor-delta comment=7762712751 |
 | 2026-12-16 07:26 | integrate | coordinator | 59 min | task=24 feature head 3a0449376782307c8f2360d9e493fb3a7a18ed28; elapsed lane start to integration 59 min (approved P50 3.5 h / P90 6 h); agent compute 41.7 min (approved P50 3 h / P90 5 h); below the forecast threshold |
 | 2026-12-16 07:39 | verify push | coordinator | — | 6d0544da12a019b9d71659bc9fccee2b2579dc51 canonical documents (codebase state, architecture summary, glossary, invariants 16-17), Master PRD 0.1.5 |
+| 2026-12-16 09:01 | verify push | coordinator | — | 645f1167ed101366e4fff1b3227e82f80277376c merge of the Verify repairs (head 8335162: R1-R8, D1, N1, O1, O3; reviews f03-verify-rev-1 CHANGES_REQUIRED, -rev-2 and -rev-3 PASS) |
