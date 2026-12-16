@@ -250,6 +250,28 @@ def test_me_prefers_the_active_branch_value_field_by_field(client, admin, world,
     assert branding["display_name"] == "Lotus Grove Riverside"
 
 
+def test_an_empty_branch_override_means_the_organisations_value(client, admin, world):
+    # Verify repair R1 (PRD req. 13): "" or blanks on a branch are "not set", not a value.
+    branch = world.branches[0]
+    assert _put_org_branding(
+        client, admin, display_name="Lotus Grove", bill_header_lines="Organisation header",
+    ).status_code == 200  # fmt: skip
+    r = _put_branch_branding(client, admin, branch.id, display_name="", bill_header_lines="   ")
+    assert r.status_code == 200, r.text
+    assert r.json()["display_name"] is None and r.json()["bill_header_lines"] is None
+    desk = sign_in(client, world.users[f"desk_{branch.code}"].username)
+    branding = client.get(ME, headers=desk).json()["branding"]
+    assert branding["display_name"] == "Lotus Grove"
+    assert branding["bill_header_lines"] == "Organisation header"
+
+
+def test_an_empty_organisation_display_name_falls_back_to_its_name(client, admin, world):
+    assert _put_org_branding(client, admin, display_name="  ", bill_header_lines="").status_code == 200
+    body = _org_branding(client, admin)
+    assert body["display_name"] is None and body["bill_header_lines"] is None
+    assert client.get(ME, headers=admin).json()["branding"]["display_name"] == world.organisation.name
+
+
 def test_me_falls_back_to_the_organisation_name_without_branding(client, admin, world):
     branding = client.get(ME, headers=admin).json()["branding"]
     assert branding["display_name"] == world.organisation.name

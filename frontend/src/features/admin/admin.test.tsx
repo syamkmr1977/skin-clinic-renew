@@ -260,6 +260,37 @@ describe('Users and roles', () => {
     expect(callsTo(fetch, 'PATCH', '/admin/users/3')[0]?.body).toMatchObject({ full_name: 'Room Person Two', version: 4 })
   })
 
+  it('reads /auth/me again after the signed-in user saves their own record, so the menu refreshes (repair R4)', async () => {
+    const fetch = adminApi(
+      on('GET', '/auth/me', () => json(200, { ...ME, permissions: ALL_ADMIN })),
+      on('PATCH', '/admin/users/1', () => json(200, user({ ...USERS[0], version: 2 }))),
+    )
+    renderApp('/admin/users')
+    await screen.findByText('Room Person')
+    const before = callsTo(fetch, 'GET', '/auth/me').length
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Test Admin' }))
+    const d = within(await screen.findByRole('dialog', { name: 'Edit user · Test Admin' }))
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(callsTo(fetch, 'PATCH', '/admin/users/1')).toHaveLength(1))
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/auth/me')).toHaveLength(before + 1))
+  })
+
+  it('does not read /auth/me again after saving someone else (repair R4)', async () => {
+    const fetch = adminApi(
+      on('GET', '/auth/me', () => json(200, { ...ME, permissions: ALL_ADMIN })),
+      on('PATCH', '/admin/users/3', () => json(200, user({ ...USERS[2], version: 5 }))),
+    )
+    renderApp('/admin/users')
+    await screen.findByText('Room Person')
+    const before = callsTo(fetch, 'GET', '/auth/me').length
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Room Person' }))
+    const d = within(await screen.findByRole('dialog', { name: 'Edit user · Room Person' }))
+    await userEvent.click(d.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(callsTo(fetch, 'PATCH', '/admin/users/3')).toHaveLength(1))
+    expect(await screen.findByText('Room Person saved.')).toBeInTheDocument()
+    expect(callsTo(fetch, 'GET', '/auth/me')).toHaveLength(before)
+  })
+
   it('blocks after confirmation and unblocks', async () => {
     const fetch = adminApi(
       on('POST', '/admin/users/3/block', () => json(200, user({ id: 3, is_blocked: true }))),
