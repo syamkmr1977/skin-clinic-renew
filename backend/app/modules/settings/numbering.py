@@ -383,6 +383,16 @@ def _lock_counter(db: Session, series: NumberSeries, period: str) -> int:
     )
 
 
+def _lock_series(db: Session, series: NumberSeries) -> None:
+    """Lock the series row until the transaction ends and load its committed state."""
+    db.execute(
+        select(NumberSeries)
+        .where(NumberSeries.id == series.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
 def _set_last(db: Session, series: NumberSeries, period: str, last_number: int) -> None:
     db.execute(
         update(NumberSeriesCounter)
@@ -468,7 +478,6 @@ def update_series(
         if version is not None:
             raise _stale()
         series, created = _create_series(db, org, branch_id, key, pattern, padding, reset_rule)
-    same_format = (series.pattern, series.padding, series.reset_rule) == (pattern, padding, reset_rule)
 
     if created:
         last = 0
@@ -476,8 +485,16 @@ def update_series(
         # A new reset rule continues after the numbers already issued under the old one. Both
         # counters are locked in one order (by period key), so two changes switching the rule in
         # opposite directions wait for each other instead of deadlocking (Verify R4).
-        old_period = _period(series.reset_rule, fy)
-        last = max(_lock_counter(db, series, p) for p in sorted({period, old_period}))
+        locked = sorted({period, _period(series.reset_rule, fy)})
+        last = max(_lock_counter(db, series, p) for p in locked)
+        # Then the series row, re-read: a change committed while this one waited for the counters
+        # is seen, so the checks below use the series as it is now (Verify N1). FOR NO KEY UPDATE
+        # does not block the key-share lock a new counter row takes on its series.
+        _lock_series(db, series)
+        if _period(series.reset_rule, fy) not in locked:
+            raise _stale()  # its reset rule changed meanwhile: the counters locked are not its own
+    same_format = (series.pattern, series.padding, series.reset_rule) == (pattern, padding, reset_rule)
+    if not created:
         if version is None:
             if not same_format or (next_number is not None and next_number != last + 1):
                 raise _stale()  # a "first save" over a series someone else created
