@@ -19,6 +19,8 @@ import pytest
 from sqlalchemy import Connection, delete, func, select, text
 from sqlalchemy.orm import Session
 
+from app.core.errors import Conflict
+from app.core.request_context import Actor
 from app.devdata.synthetic import Synthetic
 from app.modules.audit.models import AuditLog
 from app.modules.org.models import Branch, Organisation
@@ -348,6 +350,88 @@ def test_ac2_two_connections_never_get_the_same_number(engine):
 def test_ac2_a_rolled_back_save_on_another_connection_leaves_no_gap(engine):
     first, second = _race(engine, first_commits=False)
     assert (first, second) == ("1", "1")
+
+
+def _actor(org_id: int) -> Actor:
+    return Actor(None, org_id, frozenset(), True, None)
+
+
+def _series_count(engine, org_id: int, key: str) -> int:
+    with _own_session(engine) as check:
+        return int(
+            check.scalar(
+                select(func.count())
+                .select_from(NumberSeries)
+                .where(NumberSeries.organisation_id == org_id, NumberSeries.key == key)
+            )
+            or 0
+        )
+
+
+def _first_save_race(engine, *, same_values: bool) -> dict[str, str]:
+    """Verify R2: two first saves (version null) of a series not created yet, on two connections.
+    Session 1 creates it and keeps its transaction open; session 2 must wait on the new row, then
+    treat it as a repeat (same values) or as someone else's change (409), never answer 500."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+    ):
+        numbering = _numbering()
+        outcome: dict[str, str] = {}
+        pid: list[int] = []
+        pid_ready = threading.Event()
+        body: dict[str, Any] = {
+            "branch_id": branch_id,
+            "key": "receipt",
+            "pattern": "{branch}/RC/{fy}/{number}",
+            "padding": 6,
+            "reset_rule": "financial_year",
+            "next_number": None,
+            "version": None,
+        }
+        numbering.update_series(first, _actor(org_id), **body, at=MID_YEAR)
+        other = body if same_values else {**body, "padding": 7}
+
+        def save() -> None:
+            try:
+                pid.append(_pid(second))
+                pid_ready.set()
+                numbering.update_series(second, _actor(org_id), **other, at=MID_YEAR)
+                second.commit()
+                outcome["second"] = "saved"
+            except Conflict as exc:
+                second.rollback()
+                outcome["second"] = exc.code
+            except Exception as exc:
+                second.rollback()
+                outcome["error"] = repr(exc)
+
+        worker = threading.Thread(target=save, daemon=True)
+        worker.start()
+        try:
+            assert _waits_on_a_lock(engine, pid_ready, pid), f"the second save did not wait: {outcome}"
+            first.commit()
+        finally:
+            first.rollback()
+            worker.join(JOIN_SECONDS)
+        assert not worker.is_alive(), "the second save never finished"
+        assert _series_count(engine, org_id, "receipt") == 1
+        saved = first.scalar(
+            select(NumberSeries.padding).where(
+                NumberSeries.organisation_id == org_id, NumberSeries.key == "receipt"
+            )
+        )
+        assert saved == 6  # the first save stands; nothing changed twice
+        return outcome
+
+
+def test_ac3_a_simultaneous_identical_first_save_is_a_repeat(engine):
+    assert _first_save_race(engine, same_values=True) == {"second": "saved"}
+
+
+def test_ac3_a_simultaneous_different_first_save_is_refused_as_stale(engine):
+    assert _first_save_race(engine, same_values=False) == {"second": "stale_record"}
 
 
 # --- AC3: administration (raise only, audited, format for the next number) -----------------------
