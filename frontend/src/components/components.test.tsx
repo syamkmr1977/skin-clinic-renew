@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { GalleryPage } from '../features/dev/GalleryPage'
@@ -126,5 +127,28 @@ describe('gallery: components added in Verify repair R5', () => {
     expect(title.closest('dialog')).toHaveAttribute('aria-labelledby', title.id)
     await userEvent.click(screen.getByRole('button', { name: 'Close the cover', hidden: true }))
     expect(screen.queryByRole('heading', { name: 'Sample cover', hidden: true })).not.toBeInTheDocument()
+  })
+})
+
+describe('gallery: components added in F-03', () => {
+  it('shows the setting rows, the switch and the tabs', async () => {
+    render(
+      <MemoryRouter>
+        <GalleryPage />
+      </MemoryRouter>,
+    )
+    for (const title of ['Setting rows', 'Switch and tabs']) {
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
+    }
+    const sw = screen.getByRole('switch', { name: 'Sample switch' })
+    expect(sw).not.toBeChecked()
+    await userEvent.click(sw)
+    expect(sw).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Disabled switch' })).toBeDisabled()
+    const tabs = screen.getByRole('navigation', { name: 'Sample tabs' })
+    expect(within(tabs).getByRole('link', { name: 'First tab' })).toHaveAttribute('aria-current', 'page')
+    expect(within(tabs).getByRole('link', { name: 'Second tab' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByText('Later stage')).toBeInTheDocument()
+    expect(screen.getByText('Set by the server installation')).toBeInTheDocument()
   })
 })

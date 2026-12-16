@@ -134,3 +134,66 @@ def test_entries_are_frozen():
     entry = _entry()
     with pytest.raises(dataclasses.FrozenInstanceError):
         entry.default = 6
+
+
+# --- Product Owner decision 7760574233: a setting read without an organisation ------------------
+
+
+def _installation_check(entries: dict[str, Any], unscoped: dict[str, list[str]]) -> list[str]:
+    check = getattr(_registry(), "check_installation_reads", None)
+    assert callable(check), "registry.check_installation_reads is missing"
+    return list(check(entries, unscoped))
+
+
+def _scan_unscoped(root: Path) -> dict[str, list[str]]:
+    scan = getattr(_registry(), "scan_unscoped_reads", None)
+    assert callable(scan), "registry.scan_unscoped_reads is missing"
+    return dict(scan(root))
+
+
+def _has_flag() -> bool:
+    return "installation_only" in {f.name for f in dataclasses.fields(_registry().SettingDef)}
+
+
+def test_the_code_reads_installation_settings_without_an_organisation():
+    unscoped = _scan_unscoped(APP)
+    for key in ("security.sign_in_attempts_per_minute", "backup.keep_sets", "security.password_min_length"):
+        assert key in unscoped, f"{key} is no longer read without an organisation: {sorted(unscoped)}"
+    assert "security.lockout_attempts" not in unscoped
+    assert _installation_check(_catalogue(), unscoped) == []
+
+
+def test_scan_finds_reads_without_an_organisation(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "uses.py").write_text(
+        "from x import get_setting\n"
+        "a = get_setting('security.lockout_attempts', organisation_id=org, db=db)\n"
+        "b = get_setting('backup.keep_sets')\n"
+        "c = get_setting(\n    'files.link_minutes', organisation_id=None\n)\n"
+        "d = service.get_setting('files.max_upload_mb', db=db)\n",
+        encoding="utf-8",
+    )
+    assert set(_scan_unscoped(tmp_path)) == {"backup.keep_sets", "files.link_minutes", "files.max_upload_mb"}
+
+
+def test_check_fails_when_a_setting_read_without_an_organisation_is_changeable():
+    assert _has_flag(), "SettingDef has no installation_only flag"
+    broken = _catalogue()
+    key = "security.password_min_length"
+    broken[key] = dataclasses.replace(broken[key], installation_only=False)
+    problems = _installation_check(broken, {key: ["cli.py:29"]})
+    assert problems and all(key in p for p in problems), problems
+    assert _installation_check(broken, {"never.declared": ["x.py:1"]}), "an undeclared unscoped read passes"
+
+
+def test_check_fails_on_an_installation_entry_outside_organisation_scope_or_not_built():
+    assert _has_flag(), "SettingDef has no installation_only flag"
+    for changes in (
+        {"installation_only": True, "scope": "branch"},
+        {"installation_only": True, "stage": "later", "feature": "F-23"},
+    ):
+        broken = _catalogue()
+        entry = _entry(**changes)
+        broken[entry.key] = entry
+        problems = _problems(broken)
+        assert problems and all("test.sample" in p for p in problems), (changes, problems)
