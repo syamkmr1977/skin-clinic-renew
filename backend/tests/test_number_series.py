@@ -298,9 +298,13 @@ def _waits_on_a_lock(engine, pid_ready: threading.Event, pid: list[int]) -> bool
     return False
 
 
-def _race(engine, *, first_commits: bool) -> tuple[str, str]:
+def _race(engine, *, first_commits: bool, existing_counter: bool = False) -> tuple[str, str]:
     """Session 1 takes a number and keeps its transaction open; session 2 asks for the same series
-    on its own connection and must wait. Then session 1 commits (or rolls back)."""
+    on its own connection and must wait. Then session 1 commits (or rolls back).
+
+    With ``existing_counter`` a first number is taken and committed beforehand, so session 2 waits
+    on the row lock of ``UPDATE … RETURNING`` on a committed counter row (the steady state), not on
+    the speculative insert of a new counter (Verify R5)."""
     with (
         _committed_branch(engine) as (org_id, branch_id),
         _own_session(engine) as first,
@@ -310,6 +314,11 @@ def _race(engine, *, first_commits: bool) -> tuple[str, str]:
         outcome: dict[str, str] = {}
         pid: list[int] = []
         pid_ready = threading.Event()
+        if existing_counter:
+            numbering.next_number(
+                first, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
+            )
+            first.commit()
         taken = numbering.next_number(
             first, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR
         )
@@ -351,6 +360,16 @@ def test_ac2_two_connections_never_get_the_same_number(engine):
 def test_ac2_a_rolled_back_save_on_another_connection_leaves_no_gap(engine):
     first, second = _race(engine, first_commits=False)
     assert (first, second) == ("1", "1")
+
+
+def test_ac2_on_an_existing_counter_two_connections_never_get_the_same_number(engine):
+    first, second = _race(engine, first_commits=True, existing_counter=True)
+    assert (first, second) == ("2", "3")
+
+
+def test_ac2_on_an_existing_counter_a_rolled_back_save_leaves_no_gap(engine):
+    first, second = _race(engine, first_commits=False, existing_counter=True)
+    assert (first, second) == ("2", "2")
 
 
 def _actor(org_id: int) -> Actor:
