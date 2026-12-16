@@ -460,8 +460,9 @@ def _with_entries(action: Callable[[Ctx], None]) -> Callable[[Ctx], None]:
 
 
 def _foreign_setting_rows(ctx: Ctx) -> int:
-    from app.modules.settings.models import SettingValue
     from sqlalchemy import func
+
+    from app.modules.settings.models import SettingValue
 
     return (
         ctx.db.scalar(
@@ -523,6 +524,42 @@ def _reset_setting(ctx: Ctx) -> None:
         )  # fmt: skip
 
 
+# Number series (settings/routes.py, F-03-T03).
+
+SERIES = f"{API}/number-series"
+
+
+def _foreign_series(ctx: Ctx) -> Any:
+    from app.modules.settings.models import NumberSeries
+
+    series = NumberSeries(
+        organisation_id=ctx.foreign.organisation.id, branch_id=ctx.foreign.branch.id, key="patient",
+        pattern="ZETASERIES{number}", padding=0, reset_rule="never",
+    )  # fmt: skip
+    ctx.db.add(series)
+    ctx.db.flush()
+    return series
+
+
+def _list_series(ctx: Ctx) -> None:
+    _foreign_series(ctx)
+    rows = ctx.ok("GET", SERIES).json()
+    assert rows
+    assert ctx.foreign.branch.id not in {r["branch_id"] for r in rows}
+    assert "ZETASERIES" not in json.dumps(rows)
+
+
+def _put_series(ctx: Ctx) -> None:
+    series = _foreign_series(ctx)
+    _unchanged(
+        ctx, series,
+        lambda: ctx.not_found("PUT", SERIES, {
+            "branch_id": ctx.foreign.branch.id, "key": "patient", "pattern": "TAKEN{number}",
+            "padding": 2, "reset_rule": "never", "next_number": 900, "version": series.version,
+        }),
+    )  # fmt: skip
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -555,6 +592,8 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/settings"): _list_settings,
     ("PUT", "/api/v1/admin/settings/{key}"): _put_setting,
     ("POST", "/api/v1/admin/settings/{key}/reset"): _reset_setting,
+    ("GET", "/api/v1/admin/number-series"): _list_series,
+    ("PUT", "/api/v1/admin/number-series"): _put_series,
 }
 
 
