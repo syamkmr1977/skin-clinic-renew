@@ -392,6 +392,21 @@ def test_ac3_raising_the_next_number_is_accepted_and_audited(client, admin, db, 
     assert events[0].user_id == world.users["admin"].id
 
 
+def test_ac3_a_next_number_beyond_the_allowed_range_is_refused(client, admin, db, world):
+    """Verify R3: an out-of-range next number answers 422 and changes nothing (never a 500 from a
+    bigint overflow); the highest allowed number keeps every formatted number within 12 digits."""
+    branch = world.branches[0]
+    row = _entry(_rows(client, admin), "patient", branch.id)
+    for too_big in (10**12, 10**19):
+        r = _put(client, admin, _body(row, next_number=too_big))
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["field"] == "next_number", r.text
+    assert _entry(_rows(client, admin), "patient", branch.id)["next_number"] == 1
+    r = _put(client, admin, _body(row, next_number=10**12 - 1))
+    assert r.status_code == 200, r.text
+    assert r.json()["next_number"] == 10**12 - 1
+
+
 def test_ac3_a_format_change_applies_to_the_next_number_only(client, admin, db, world):
     branch = world.branches[0]
     issued = _next(db, branch, "patient", datetime.now(UTC))
