@@ -150,3 +150,18 @@ def test_storage_keys_cannot_escape_the_folder(storage):
 
 def test_health_reports_storage(client, storage):
     assert client.get("/api/v1/health").json()["checks"]["storage"] == "ok"
+
+
+def test_viewing_copy_size_follows_the_organisation_setting(client, world, storage, db, set_setting):
+    """F-03 correction F1 (REQ-SET-003): a stored files.preview_max_px applies to the next upload."""
+    from app.modules.files.models import StoredFile
+
+    set_setting("files.preview_max_px", 300, organisation_id=world.organisation.id)
+    headers = sign_in(client, world.users["admin"].username)
+    out = io.BytesIO()
+    Image.new("RGB", (600, 400), (90, 140, 200)).save(out, format="JPEG")
+    r = _upload(client, headers, out.getvalue())
+    assert r.status_code == 201, r.text
+    row = db.get(StoredFile, r.json()["id"])
+    preview = Image.open(io.BytesIO(storage.get(row.preview_key)))
+    assert max(preview.size) == 300, preview.size
