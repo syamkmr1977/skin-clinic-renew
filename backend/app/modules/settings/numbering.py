@@ -391,6 +391,37 @@ def _set_last(db: Session, series: NumberSeries, period: str, last_number: int) 
     )
 
 
+def _create_series(
+    db: Session,
+    organisation_id: int,
+    branch_id: int | None,
+    key: str,
+    pattern: str,
+    padding: int,
+    reset_rule: str,
+) -> tuple[NumberSeries, bool]:
+    """Create the series with the format of a first save; ``(series, True)`` when created here. When
+    a parallel first save created it first, ``(its row, False)``: the caller then checks the save
+    against that row like any other first save over an existing series (Verify R2)."""
+    series = NumberSeries(
+        organisation_id=organisation_id,
+        branch_id=branch_id,
+        key=key,
+        pattern=pattern,
+        padding=padding,
+        reset_rule=reset_rule,
+    )
+    try:
+        with db.begin_nested():
+            db.add(series)
+    except IntegrityError:  # a parallel transaction created it first
+        found = _find(db, organisation_id, branch_id, key)
+        if found is None:
+            raise
+        return found, False
+    return series, True
+
+
 def update_series(
     db: Session,
     actor: Actor,
@@ -431,15 +462,15 @@ def update_series(
     place = _place(db, org, branch_id)
     fy = financial_year_label(now, place.time_zone, place.start_month)
     period = _period(reset_rule, fy)
-    same_format = series is not None and (series.pattern, series.padding, series.reset_rule) == (
-        pattern,
-        padding,
-        reset_rule,
-    )
 
+    created = False
     if series is None:
         if version is not None:
             raise _stale()
+        series, created = _create_series(db, org, branch_id, key, pattern, padding, reset_rule)
+    same_format = (series.pattern, series.padding, series.reset_rule) == (pattern, padding, reset_rule)
+
+    if created:
         last = 0
     else:
         last = _lock_counter(db, series, period)
@@ -460,18 +491,7 @@ def update_series(
             field="next_number",
         )
 
-    if series is None:
-        series = NumberSeries(
-            organisation_id=org,
-            branch_id=branch_id,
-            key=key,
-            pattern=pattern,
-            padding=padding,
-            reset_rule=reset_rule,
-        )
-        db.add(series)
-        db.flush()
-    elif not same_format:
+    if not same_format:
         series.pattern, series.padding, series.reset_rule = pattern, padding, reset_rule
         db.flush()
 
