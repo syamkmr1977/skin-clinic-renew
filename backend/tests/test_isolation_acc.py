@@ -560,6 +560,18 @@ def _put_series(ctx: Ctx) -> None:
     )  # fmt: skip
 
 
+# Print header (settings/routes.py, F-03-T04).
+
+HEADER = f"{API}/print/header"
+
+
+def _print_header(ctx: Ctx) -> None:
+    ctx.not_found("GET", f"{HEADER}?branch_id={ctx.foreign.branch.id}")
+    own = ctx.world.branches[0]
+    body = ctx.ok("GET", f"{HEADER}?branch_id={own.id}").json()
+    assert body["branch_id"] == own.id
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -594,6 +606,7 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("POST", "/api/v1/admin/settings/{key}/reset"): _reset_setting,
     ("GET", "/api/v1/admin/number-series"): _list_series,
     ("PUT", "/api/v1/admin/number-series"): _put_series,
+    ("GET", "/api/v1/admin/print/header"): _print_header,
 }
 
 
