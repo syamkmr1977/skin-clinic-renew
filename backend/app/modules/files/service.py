@@ -116,7 +116,8 @@ def save_upload(
     key = new_key(actor.organisation_id, SUFFIX[content_type])
     preview_key = None
     if content_type in IMAGE_TYPES:
-        preview = make_viewing_copy(data, int(get_setting("files.preview_max_px")))
+        max_px = int(get_setting("files.preview_max_px", organisation_id=actor.organisation_id, db=db))
+        preview = make_viewing_copy(data, max_px)
         preview_key = new_key(actor.organisation_id, ".view.jpg")
         storage.put(preview_key, preview)
     storage.put(key, data)
