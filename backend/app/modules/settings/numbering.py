@@ -39,6 +39,9 @@ from app.modules.settings.models import RESET_RULES, NumberSeries, NumberSeriesC
 from app.modules.settings.service import get_setting
 
 MAX_PADDING = 12
+# The highest next number an administrator may set: it keeps every formatted number within
+# MAX_PADDING digits and the counter far inside the bigint range (Verify R3).
+MAX_NEXT_NUMBER = 10**MAX_PADDING - 1
 PATTERN_LENGTH = 60
 TOKENS = ("{branch}", "{fy}", "{number}")
 BILL_PREFIX = "bill."
@@ -421,6 +424,8 @@ def update_series(
     if series is None and key.startswith(BILL_PREFIX):
         raise _unknown()  # created with its bill category (F-04)
     check_format(defn, pattern, padding, reset_rule)
+    if next_number is not None and not 1 <= next_number <= MAX_NEXT_NUMBER:
+        raise _invalid(f"The next number must be between 1 and {MAX_NEXT_NUMBER}.", "next_number")
 
     now = at or datetime.now(UTC)
     place = _place(db, org, branch_id)
