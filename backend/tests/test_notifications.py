@@ -386,8 +386,8 @@ def test_switched_off_activity_history_is_not_affected(client, db, world, switch
 
 
 def test_f21_migration_round_trips(engine):
-    """Downgrade of F-21's revision removes the notification table and the audit search index;
-    upgrade puts them back. Audit rows are untouched (the index only)."""
+    """Downgrade to F-21's parent (F-03's revision) removes the notification table and the audit
+    search index; upgrade puts them back. Audit rows and F-03's tables are untouched."""
     from alembic.config import Config
     from sqlalchemy import inspect
 
@@ -399,12 +399,13 @@ def test_f21_migration_round_trips(engine):
     cfg.set_main_option("script_location", str(BACKEND / "alembic"))
     cfg.attributes["database_uri"] = _normalise(TEST_URI)
     try:
-        command.downgrade(cfg, "b3f1c2a9d0e4")
+        command.downgrade(cfg, "471d29e1a728")
         down_tables = set(inspect(engine).get_table_names())
         down_indexes = {i["name"] for i in inspect(engine).get_indexes("audit_log")}
     finally:
         command.upgrade(cfg, "head")
     assert "notification" not in down_tables and "audit_log" in down_tables
+    assert "setting_value" in down_tables  # F-03 is untouched
     assert "ix_audit_log_org_user_time" not in down_indexes
     assert "notification" in set(inspect(engine).get_table_names())
     assert "ix_audit_log_org_user_time" in {i["name"] for i in inspect(engine).get_indexes("audit_log")}

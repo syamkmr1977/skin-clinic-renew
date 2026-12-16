@@ -4,7 +4,7 @@ The ``notification`` table (organisation- and branch-scoped, one row per recipie
 on ``audit_log`` for the search by user. No change to how audit rows are written.
 
 Revision ID: c7e5a1f0b921
-Revises: b3f1c2a9d0e4
+Revises: 471d29e1a728
 Create Date: 2026-12-16 11:58:41.230554
 """
 
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7e5a1f0b921"
-down_revision: str | None = "b3f1c2a9d0e4"
+down_revision: str | None = "471d29e1a728"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
