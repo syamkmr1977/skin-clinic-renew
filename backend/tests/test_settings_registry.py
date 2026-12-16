@@ -1,0 +1,136 @@
+"""Registry check (Master PRD F-03-T02, carried by F-03-T01; REQ-SET-004; PRD req. 6; AC6).
+
+The automated test fails when the code reads a setting key that is not in the registry, and when a
+registry entry is inconsistent. Each check is shown failing on a deliberately broken in-memory
+catalogue, and passing on the real one.
+"""
+
+import dataclasses
+import importlib
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+APP = Path(__file__).resolve().parents[1] / "app"
+
+
+def _mod(name: str) -> ModuleType:
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as exc:  # reported as a failed assertion, not a collection error
+        pytest.fail(f"{name} is missing ({exc})")
+
+
+def _registry() -> ModuleType:
+    return _mod("app.modules.settings.registry")
+
+
+def _catalogue() -> dict[str, Any]:
+    return dict(_mod("app.modules.settings.catalogue").CATALOGUE)
+
+
+def _entry(**changes: Any) -> Any:
+    base = dict(
+        key="test.sample", area="security", label="Sample", help="Invented", scope="organisation",
+        type="int", default=5, minimum=1, maximum=10,
+    )  # fmt: skip
+    base.update(changes)
+    return _registry().SettingDef(**base)
+
+
+def _problems(entries: dict[str, Any]) -> list[str]:
+    return list(_registry().check_catalogue(entries))
+
+
+# --- The real code and catalogue ----------------------------------------------------------------
+
+
+def test_every_key_the_code_reads_is_in_the_registry():
+    used = _registry().scan_setting_keys(APP)
+    assert len(used) >= 12, f"the scan found too few get_setting calls: {sorted(used)}"
+    assert "security.lockout_attempts" in used and "backup.keep_sets" in used
+    missing = sorted(set(used) - set(_catalogue()))
+    assert missing == [], f"get_setting keys not in the registry: {missing}"
+
+
+def test_the_real_catalogue_is_consistent():
+    assert _problems(_catalogue()) == []
+
+
+def test_the_stub_is_gone():
+    assert not (APP / "core" / "settings_stub.py").exists()
+    hits = [p for p in APP.rglob("*.py") if "settings_stub" in p.read_text(encoding="utf-8")]
+    assert hits == [], f"still importing the stub: {hits}"
+
+
+# --- Each check on a broken catalogue -------------------------------------------------------------
+
+
+def test_scan_fails_on_a_key_not_in_the_registry(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "uses.py").write_text(
+        "from x import get_setting\n"
+        "a = get_setting('security.lockout_attempts')\n"
+        'b = get_setting(\n    "never.declared.anywhere", organisation_id=1\n)\n',
+        encoding="utf-8",
+    )
+    used = _registry().scan_setting_keys(tmp_path)
+    assert set(used) == {"security.lockout_attempts", "never.declared.anywhere"}
+    assert sorted(set(used) - set(_catalogue())) == ["never.declared.anywhere"]
+
+
+@pytest.mark.parametrize(
+    ("name", "changes"),
+    [
+        ("default above its maximum", {"default": 11}),
+        ("default below its minimum", {"default": 0}),
+        ("default of the wrong type", {"default": "five"}),
+        ("choice default not among the choices", {"type": "choice", "default": "c", "choices": ("a", "b"),
+                                                  "minimum": None, "maximum": None}),
+        ("choice without choices", {"type": "choice", "default": "a", "choices": None,
+                                    "minimum": None, "maximum": None}),
+        ("unknown area", {"area": "astrology"}),
+        ("unknown scope", {"scope": "department"}),
+        ("unknown type", {"type": "colour"}),
+        ("unknown permission", {"permission": "admin.settings.everything"}),
+        ("role scope without role_combine", {"scope": "role"}),
+        ("role_combine outside role scope", {"role_combine": "max"}),
+        ("built secret", {"type": "secret", "default": None, "minimum": None, "maximum": None,
+                          "nullable": True, "stage": "built"}),
+        ("later stage without its feature", {"stage": "later", "feature": None}),
+        ("unknown stage", {"stage": "someday"}),
+        ("null default without nullable", {"default": None}),
+    ],
+)  # fmt: skip
+def test_check_fails_on_a_broken_entry(name, changes):
+    broken = _catalogue()
+    entry = _entry(**changes)
+    broken[entry.key] = entry
+    problems = _problems(broken)
+    assert problems, f"{name}: the registry check did not fail"
+    assert all("test.sample" in p for p in problems), problems
+
+
+def test_check_fails_when_the_dict_key_and_the_entry_key_differ():
+    broken = _catalogue()
+    broken["test.other"] = _entry()
+    assert _problems(broken)
+
+
+def test_a_consistent_test_entry_passes():
+    entries = _catalogue()
+    entries["test.sample"] = _entry()
+    entries["test.role"] = _entry(key="test.role", scope="role", role_combine="max")
+    entries["test.secret"] = _entry(
+        key="test.secret", type="secret", default=None, minimum=None, maximum=None,
+        nullable=True, stage="later", feature="F-24",
+    )  # fmt: skip
+    assert _problems(entries) == []
+
+
+def test_entries_are_frozen():
+    entry = _entry()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        entry.default = 6
