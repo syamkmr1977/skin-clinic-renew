@@ -97,7 +97,8 @@ def test_kinds_of_req_ntf_001_and_section_9_are_declared_with_their_role():
     seeded = {r.code for r in SEEDED_ROLES}
     for code, kind in kinds.items():
         assert kind.role in seeded, code
-        assert kind.label and kind.owner, code  # a readable name and the feature that raises it
+        assert kind.label and kind.raised_by, code  # a readable name and the feature that raises it
+        assert not hasattr(kind, "owner"), code
 
 
 # --- AC1: notify ---------------------------------------------------------------------------------
@@ -149,6 +150,21 @@ def test_notify_users_outside_the_branch_or_organisation_get_nothing(db, world, 
         {"role": "no_such_role"},
         {"link": "https://elsewhere.example/x"},
         {"link": "//elsewhere.example/x"},
+        # Browsers drop tab, CR and LF before resolving a URL: "/\t/x.example" opens another site.
+        {"link": "/\t/elsewhere.example"},
+        {"link": "/\n/elsewhere.example"},
+        {"link": "/\r/elsewhere.example"},
+        {"link": "/\r\n/elsewhere.example"},
+        {"link": "/admin\x00users"},
+        {"link": "/admin\x1fusers"},
+        {"link": "/admin\x7fusers"},
+        {"link": "/admin users"},
+        {"link": "/admin\u00a0users"},
+        {"link": "/admin\u2028users"},
+        {"link": "\t/admin/users"},
+        {"link": "/admin/users\n"},
+        {"link": "admin/users"},
+        {"link": ""},
         {"title": ""},
     ],
 )
@@ -160,6 +176,22 @@ def test_notify_refuses_bad_input(db, world, people, change):
 def test_notify_refuses_a_branch_of_another_organisation(db, world, other_world, people):
     with pytest.raises(ValueError):
         _notify(db, world, other_world.branches[0].id, user_ids=[people.desk1.id])
+
+
+def test_notify_refuses_an_inactive_branch(db, world, people):
+    people.b2.is_active = False
+    db.flush()
+    with pytest.raises(ValueError):
+        _notify(db, world, people.b2.id, user_ids=[people.admin.id])
+    assert _count(db, people.admin) == 0
+
+
+@pytest.mark.parametrize(
+    "link", ["/admin/users", "/admin/activity?type=update&page=2", "/patients/E2E-12#visits", "/a_b/c-d/~e.f"]
+)
+def test_notify_accepts_in_app_paths(db, world, people, link):
+    rows = _notify(db, world, people.b1.id, user_ids=[people.desk1.id], link=link)
+    assert [r.link for r in rows] == [link]
 
 
 # --- AC1, AC2: the bell API ----------------------------------------------------------------------
@@ -323,6 +355,16 @@ def test_switched_off_the_api_answers_empty_and_tells_the_screen_to_hide_the_bel
     }
     marked = client.post(f"{API}/read-all", headers=headers)
     assert marked.status_code == 200 and marked.json() == {"marked": 0, "unread": 0}
+    # Marking one read is a no-op success too, consistent with the count of 0.
+    own = db.scalars(select(_model()).where(_model().recipient_user_id == people.desk1.id)).first()
+    one = client.post(f"{API}/{own.id}/read", headers=headers)
+    assert one.status_code == 200, one.text
+    db.refresh(own)
+    assert own.read_at is None
+    assert client.get(f"{API}/unread-count", headers=headers).json()["unread"] == 0
+    # Another user's notification still answers 404.
+    admins = _notify_on(db, world, people)
+    assert client.post(f"{API}/{admins.id}/read", headers=headers).status_code == 404
 
 
 def test_switched_off_activity_history_is_not_affected(client, db, world, switched_off):
@@ -367,3 +409,17 @@ def test_f21_migration_round_trips(engine):
     assert "ix_audit_log_org_user_time" not in down_indexes
     assert "notification" in set(inspect(engine).get_table_names())
     assert "ix_audit_log_org_user_time" in {i["name"] for i in inspect(engine).get_indexes("audit_log")}
+
+
+def _notify_on(db, world, people):  # type: ignore[no-untyped-def]
+    """An admin's notification written directly (the switch may be off for ``notify``)."""
+    row = _model()(
+        organisation_id=world.organisation.id,
+        branch_id=people.b1.id,
+        recipient_user_id=people.admin.id,
+        kind="approval_waiting",
+        title="Invented direct note",
+    )
+    db.add(row)
+    db.flush()
+    return row

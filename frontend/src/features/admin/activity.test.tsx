@@ -100,7 +100,9 @@ describe('Setup › Activity history', () => {
     expect(within(first).getByText('Branch #11')).toBeInTheDocument()
     expect(within(first).getByText('Changed')).toBeInTheDocument()
     const second = within(list).getByText('Invented reason').closest('tr') as HTMLElement
-    expect(within(second).getByText('All branches')).toBeInTheDocument()
+    // A row with no branch (a sign-in) says so; it is not a row of every branch.
+    expect(within(second).getByText('No branch')).toBeInTheDocument()
+    expect(within(second).queryByText('All branches')).not.toBeInTheDocument()
     // Read-only: no edit or delete anywhere on the screen (BR-NTF-060).
     expect(screen.queryByRole('button', { name: /edit|delete|remove/i })).not.toBeInTheDocument()
   })
