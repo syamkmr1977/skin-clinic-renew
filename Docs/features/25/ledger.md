@@ -19,3 +19,14 @@
 | 2026-12-16 14:30 | correction agent | implementation | 16.5 min | task=32 problem=unmet-acceptance-criterion attempt=1 head=b90aa27 (today's rate in force; hidden user's doctor link not changed) |
 | 2026-12-16 14:32 | review agent | reviewer | 0.8 min | task=32 tokens=80695 verdict=PASS scope=correction-delta comment=7774280406 |
 | 2026-12-16 14:33 | integrate | coordinator | 75 min | task=32 feature head f67bbec2706dcf5228bf2e1aaeaeba8c0d1d6e2d; elapsed lane start to integration 75 min (approved P50 1 h / P90 2 h); agent compute 71.7 min (approved P50 0.75 h / P90 1.5 h); below the P90 forecast |
+| 2026-12-16 14:34 | lane start | coordinator | — | task=33 |
+| 2026-12-16 15:15 | implementation agent | implementation | 40.3 min | task=33 tokens=266735 |
+| 2026-12-16 15:20 | review agent | reviewer | 5.3 min | task=33 tokens=129282 f04-T4-rev-1, comment 7775777809 discarded as malformed (finding ids N1–N3; the format needs F<n>): reappoint-reviewer, no budget per the rule. The coordinator had opened a correction before checking the outcome and returned the lane to active with no repair, so attempt 1 of production-correctness was consumed without a change |
+| 2026-12-16 17:30 | review agent | reviewer | 5.6 min | task=33 tokens=125186 f04-T4-rev-2 verdict=CHANGES_REQUIRED comment=7780164054 (F1 security-privacy, F2 production-correctness, F3 unmet-acceptance-criterion, F4 security-privacy); stopped once by an API usage limit and resumed |
+| 2026-12-16 17:55 | correction agent | implementation | 22.8 min | task=33 problem=production-correctness attempt=2 head=27f404d |
+| 2026-12-16 18:00 | review agent | reviewer | 3.3 min | task=33 tokens=123507 f04-T4-rev-3 verdict=CHANGES_REQUIRED comment=7780934360 (three production-correctness findings) |
+| 2026-12-16 18:02 | technical lead | advisor | 1.0 min | task=33 A12 point 3 before attempt 3, record comment 7780976481 (close the class: one bounded parse, a row backstop, one matching rule); adopted |
+| 2026-12-16 18:35 | correction agent | implementation | 31.3 min | task=33 problem=production-correctness attempt=3 head=e03d956 |
+| 2026-12-16 18:48 | review agent | reviewer | 4.1 min | task=33 tokens=116934 f04-T4-rev-4 verdict=PASS scope=correction-delta comment=7781996489 |
+| 2026-12-16 18:51 | integrate | coordinator | 257 min | task=33 feature head c27024c1b760b393c35fb066a8a5297e3f5d827a; elapsed lane start to integration 257 min including API usage-limit waits (approved P50 0.75 h / P90 1.5 h); agent compute 113.7 min (approved P50 0.6 h / P90 1.25 h): above P90 for the task |
+| 2026-12-16 18:52 | forecast stop | coordinator | — | Feature forecast at this integration: agent compute 4.5 h actual + 1 h remaining (T5 P50) = 5.5 h against the approved 3.75 h P50 / 7.25 h P90 (≥ P50 × 1.25); elapsed 7.8 h actual + 1.25 h = 9.0 h against 5.5 h P50 / 10.5 h P90 (≥ P50 × 1.25). Stop report posted on #25; T5 not started |
