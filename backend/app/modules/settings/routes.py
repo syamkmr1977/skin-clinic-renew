@@ -4,6 +4,10 @@ Reads need ``admin.settings.view``. A change also needs the setting's own permis
 ``admin.settings.manage``), checked in the service, so a user with only ``admin.settings.billing``
 cannot change a Security setting by calling the API directly (inv#3). Changes send the ``version``
 they loaded (inv#11); a repeated first value changes nothing.
+
+Number series (F-03-T03): listed with ``admin.settings.view``, changed with
+``admin.settings.manage``; a series of another organisation or a branch the user cannot see answers
+404 (inv#2).
 """
 
 from fastapi import APIRouter, Depends
@@ -12,21 +16,29 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.permissions import require
 from app.core.request_context import Actor
-from app.modules.settings import service
-from app.modules.settings.schemas import AreaOut, SettingChange, SettingOut, SettingReset
+from app.modules.settings import numbering, service
+from app.modules.settings.schemas import (
+    AreaOut,
+    NumberSeriesChange,
+    NumberSeriesOut,
+    SettingChange,
+    SettingOut,
+    SettingReset,
+)
 from app.modules.settings.service import Target
 
-router = APIRouter(prefix="/admin/settings", tags=["admin"])
+router = APIRouter(prefix="/admin", tags=["admin"])
 
 VIEW = "admin.settings.view"
+MANAGE = "admin.settings.manage"
 
 
-@router.get("/areas", response_model=list[AreaOut])
+@router.get("/settings/areas", response_model=list[AreaOut])
 def list_areas(actor: Actor = require(VIEW)) -> list[dict[str, object]]:
     return service.list_areas(actor)
 
 
-@router.get("", response_model=list[SettingOut])
+@router.get("/settings", response_model=list[SettingOut])
 def list_settings(
     area: str | None = None,
     branch_id: int | None = None,
@@ -39,7 +51,7 @@ def list_settings(
     return service.list_settings(db, actor, area=area, target=target)
 
 
-@router.put("/{key}", response_model=SettingOut)
+@router.put("/settings/{key}", response_model=SettingOut)
 def change_setting(
     key: str, body: SettingChange, actor: Actor = require(VIEW), db: Session = Depends(get_db)
 ) -> dict[str, object]:
@@ -49,7 +61,7 @@ def change_setting(
     return service.setting_entry(db, actor, key, target)
 
 
-@router.post("/{key}/reset", response_model=SettingOut)
+@router.post("/settings/{key}/reset", response_model=SettingOut)
 def reset_setting(
     key: str, body: SettingReset, actor: Actor = require(VIEW), db: Session = Depends(get_db)
 ) -> dict[str, object]:
@@ -57,3 +69,29 @@ def reset_setting(
     service.reset_setting(db, actor, key, version=body.version, target=target)
     db.commit()
     return service.setting_entry(db, actor, key, target)
+
+
+@router.get("/number-series", response_model=list[NumberSeriesOut])
+def list_number_series(
+    actor: Actor = require(VIEW), db: Session = Depends(get_db)
+) -> list[dict[str, object]]:
+    return numbering.list_series(db, actor)
+
+
+@router.put("/number-series", response_model=NumberSeriesOut)
+def change_number_series(
+    body: NumberSeriesChange, actor: Actor = require(MANAGE), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    entry = numbering.update_series(
+        db,
+        actor,
+        branch_id=body.branch_id,
+        key=body.key,
+        pattern=body.pattern,
+        padding=body.padding,
+        reset_rule=body.reset_rule,
+        next_number=body.next_number,
+        version=body.version,
+    )
+    db.commit()
+    return entry

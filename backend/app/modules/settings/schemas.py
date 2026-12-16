@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _In(BaseModel):
@@ -52,3 +52,33 @@ class SettingOut(BaseModel):
     updated_by: int | None
     updated_by_name: str | None
     updated_at: datetime | None
+
+
+# --- Number series (F-03-T03) ---------------------------------------------------------------------
+
+
+class NumberSeriesChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    branch_id: int | None = None  # none for an organisation-wide series
+    key: str = Field(max_length=60)
+    pattern: str  # checked by the engine: tokens {branch}, {fy}, {number}
+    padding: int
+    reset_rule: str
+    next_number: int | None = Field(default=None, ge=1)  # null keeps it; it may only be raised
+    version: int | None  # the copy the screen loaded; null when the series was not created yet
+
+
+class NumberSeriesOut(BaseModel):
+    id: int | None
+    key: str
+    label: str
+    branch_id: int | None
+    branch_code: str | None
+    pattern: str
+    padding: int
+    reset_rule: str
+    period: str
+    next_number: int
+    preview: str
+    version: int | None
