@@ -106,11 +106,6 @@ export function targetFor(scope: SettingScope, target: Target): Target {
 
 export const useAreas = () =>
   useQuery({ queryKey: settingKeys.areas, queryFn: () => api<SettingArea[]>('/admin/settings/areas') })
-export const useSettings = (area: string, target: Target) =>
-  useQuery({
-    queryKey: settingKeys.list(area, target),
-    queryFn: () => api<SettingEntry[]>(`/admin/settings?area=${encodeURIComponent(area)}${targetQuery(target)}`),
-  })
 export const useNumberSeries = () =>
   useQuery({ queryKey: settingKeys.series, queryFn: () => api<NumberSeries[]>('/admin/number-series') })
 export const usePrintHeader = (branchId: number | null) =>
