@@ -479,9 +479,7 @@ def test_ac3_simultaneous_opposite_reset_rule_switches_both_finish(engine):
         current_version = series.version
 
         holder.execute(  # hold both counters, so both changes queue on their first lock
-            select(NumberSeriesCounter.id)
-            .where(NumberSeriesCounter.series_id == series.id)
-            .with_for_update()
+            select(NumberSeriesCounter.id).where(NumberSeriesCounter.series_id == series.id).with_for_update()
         ).all()
 
         outcome: dict[str, str] = {}
