@@ -18,14 +18,27 @@ import { formatValue, formatWhen, humanise, targetFor, type SettingEntry, type T
 
 const SCOPE_NOUN = { organisation: '', branch: 'branch', role: 'role', user: 'user' }
 
+/** A change refused because someone else saved first (409): the value that was not saved, or a
+ * reset. Held by the area, so it survives the reload that remounts the row (Verify D1). */
+export type Conflict = { attempted: unknown } | { reset: true }
+
+function conflictMessage(entry: SettingEntry, conflict: Conflict): string {
+  const lost = 'reset' in conflict ? 'Your reset was not saved' : `Your value ${formatValue(entry, conflict.attempted)} was not saved`
+  return `Another change was saved: the value is now ${formatValue(entry, entry.value)}. ${lost}; enter it again if it is still needed.`
+}
+
 export function SettingItem({
   entry,
   target,
   queryKey,
+  conflict,
+  onConflict,
 }: {
   entry: SettingEntry
   target: Target
   queryKey: readonly unknown[]
+  conflict?: Conflict
+  onConflict: (conflict: Conflict | undefined) => void
 }) {
   const client = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -36,25 +49,32 @@ export function SettingItem({
 
   const replace = (next: SettingEntry) => {
     setError(null)
+    onConflict(undefined)
     client.setQueryData<SettingEntry[]>(queryKey, (old) => old?.map((e) => (e.key === next.key ? next : e)))
   }
-  const fail = (err: unknown) => {
+  const fail = (err: unknown, refused: Conflict) => {
+    if (err instanceof ApiError && err.status === 409) {
+      // Someone else changed the setting: reload the area, so the row shows their value and the
+      // next save sends the current version (Verify R6); the notice is kept by the area (D1).
+      setError(null)
+      onConflict(refused)
+      void client.invalidateQueries({ queryKey })
+      return
+    }
     setError(err instanceof ApiError ? err.message : String(err))
-    // Someone else changed the setting: reload the area, so the row shows their change and the
-    // next save sends the current version (Verify R6).
-    if (err instanceof ApiError && err.status === 409) void client.invalidateQueries({ queryKey })
   }
   const save = useMutation({
     mutationFn: (value: unknown) =>
       api<SettingEntry>(`/admin/settings/${entry.key}`, { method: 'PUT', json: { value, version: entry.version, ...body } }),
     onSuccess: replace,
-    onError: fail,
+    onError: (err, value) => fail(err, { attempted: value }),
   })
   const reset = useMutation({
     mutationFn: () => api<SettingEntry>(`/admin/settings/${entry.key}/reset`, { json: { version: entry.version, ...body } }),
     onSuccess: replace,
-    onError: fail,
+    onError: (err) => fail(err, { reset: true }),
   })
+  const shownError = error ?? (conflict ? conflictMessage(entry, conflict) : null)
 
   const badge = entry.installation_only ? (
     <Badge tone="blue">Set by the server installation</Badge>
@@ -87,7 +107,7 @@ export function SettingItem({
       <Control
         entry={entry}
         disabled={!editable || save.isPending}
-        error={error ?? undefined}
+        error={shownError ?? undefined}
         onSave={(v, failed) => save.mutate(v, { onError: failed })}
       />
     )
@@ -101,7 +121,9 @@ export function SettingItem({
           {body.branch_id !== undefined ? 'Use the organisation-wide value' : 'Use the default'}
         </Button>
       ) : null}
-      {error && (entry.type === 'bool' || entry.type === 'list' || entry.type === 'choice') ? <Note tone="error">{error}</Note> : null}
+      {shownError && (entry.type === 'bool' || entry.type === 'list' || entry.type === 'choice') ? (
+        <Note tone="error">{shownError}</Note>
+      ) : null}
     </SettingRow>
   )
 }
