@@ -98,7 +98,7 @@ export function SettingItem({
       {control}
       {editable && entry.source === 'own' ? (
         <Button size="sm" variant="ghost" busy={reset.isPending} onClick={() => reset.mutate()}>
-          {entry.scope === 'branch' ? 'Use the organisation-wide value' : 'Use the default'}
+          {body.branch_id !== undefined ? 'Use the organisation-wide value' : 'Use the default'}
         </Button>
       ) : null}
       {error && (entry.type === 'bool' || entry.type === 'list' || entry.type === 'choice') ? <Note tone="error">{error}</Note> : null}
