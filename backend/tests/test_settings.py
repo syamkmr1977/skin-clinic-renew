@@ -806,7 +806,8 @@ def test_f03_migration_round_trips(engine):
     cfg.attributes["database_uri"] = _normalise(TEST_URI)
     f03 = {"setting_value", "number_series", "number_series_counter"}
     try:
-        command.downgrade(cfg, "b3f1c2a9d0e4")  # F-03's parent; F-21 follows F-03
+        # F-03's parent: F-21 and F-04 migrations sit on top of F-03's.
+        command.downgrade(cfg, "b3f1c2a9d0e4")
         down = set(inspect(engine).get_table_names())
     finally:
         command.upgrade(cfg, "head")

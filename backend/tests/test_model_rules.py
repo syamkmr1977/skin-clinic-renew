@@ -53,3 +53,6 @@ def test_every_source_field_is_named():
     assert any(s.startswith("tbl_Login.") for s in sources)
     assert any(s.startswith("tbl_Hospital.") for s in sources)
     assert any(s.startswith("Tbl_History.") for s in sources)
+    # F-04-T1: the billing-side masters (Appendix A.1 9.13.7, 9.13.8).
+    for prefix in ("Tbl_Tax.", "Tbl_GSTper.", "tbl_Agent.", "tbl_CorporateDiscount.", "tbl_Enqsource."):
+        assert any(s.startswith(prefix) for s in sources), prefix

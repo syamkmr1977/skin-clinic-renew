@@ -13,18 +13,40 @@ from app.modules.access.models import (
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import AuthSession, IdempotencyRequest
 from app.modules.files.models import StoredFile
+from app.modules.masters.models import (
+    AppointmentType,
+    BillCategory,
+    CorporateDiscount,
+    EnquirySource,
+    Gender,
+    GstRate,
+    PaymentMode,
+    PurchaseType,
+    ReferralAgent,
+    TaxRate,
+)
 from app.modules.notifications.models import Notification
 from app.modules.org.models import Branch, Department, Organisation
 from app.modules.settings.models import NumberSeries, NumberSeriesCounter, SettingValue
 
 __all__ = [
     "AppUser",
+    "AppointmentType",
     "AuditLog",
     "AuthSession",
     "Base",
+    "BillCategory",
     "Branch",
+    "CorporateDiscount",
     "Department",
+    "EnquirySource",
+    "Gender",
+    "GstRate",
     "IdempotencyRequest",
+    "PaymentMode",
+    "PurchaseType",
+    "ReferralAgent",
+    "TaxRate",
     "Notification",
     "NumberSeries",
     "NumberSeriesCounter",

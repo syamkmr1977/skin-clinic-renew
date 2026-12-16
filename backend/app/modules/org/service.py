@@ -23,6 +23,7 @@ from app.core.scoping import ensure_visible, scoped
 from app.core.versioning import check_version
 from app.modules.access.models import AppUser
 from app.modules.files.models import StoredFile
+from app.modules.masters.billing import ensure_bill_series_for_branch
 from app.modules.org.models import BRANCH_KINDS, Branch, Department, Organisation
 from app.modules.org.schemas import (
     BranchCreate,
@@ -105,6 +106,8 @@ def create_branch(db: Session, actor: Actor, data: BranchCreate) -> Branch:
     branch = Branch(organisation_id=actor.organisation_id, is_active=True, **data.model_dump())
     db.add(branch)
     db.flush()
+    # Every active bill category's series on the new branch (F-04, tech spec #25 decision 5).
+    ensure_bill_series_for_branch(db, branch.organisation_id, branch.id)
     db.refresh(branch)
     return branch
 
@@ -117,8 +120,12 @@ def update_branch(db: Session, actor: Actor, branch_id: int, data: BranchUpdate)
         _check_kind(db, actor, changes["kind"], current=branch.kind)
     if "code" in changes and _branch_code_taken(db, actor, changes["code"], exclude_id=branch.id):
         raise _duplicate_code()
+    reactivated = changes.get("is_active") is True and not branch.is_active
     _apply(branch, changes)
     db.flush()
+    if reactivated:
+        # Bill categories added while it was inactive get their series too (F-04, decision 5).
+        ensure_bill_series_for_branch(db, branch.organisation_id, branch.id)
     return branch
 
 
