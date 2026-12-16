@@ -852,3 +852,138 @@ def test_doctor_timings_import_needs_the_doctor_manage_permission(client, db, wo
     pharmacist = sign_in(client, _role_user(db, world, "pharmacist", "orga.timingpharmacist", 93).username)
     data = _xlsx(TIMINGS_HEADERS, [])
     assert _preview(client, pharmacist, "doctor-timings", data).status_code == 403
+
+
+# --- One bounded parse, one matching rule, a row backstop (review 7780934360; TL record 7780976481)
+# The cases are derived from the catalogue, so a new master is covered without a new test.
+
+BAD_NUMBERS = [2**31, -(2**31) - 1, 2**63, 10**20, 1e20, "\u00b2", "\u0661\u0662", True]
+BAD_IDS = ["2^31", "-2^31-1", "2^63", "10^20", "1e20", "superscript", "arabic-indic", "true"]
+_NUMERIC = ("int", "ref", "file")
+
+
+def _numeric_fields(mdef, *, importable: bool):
+    return [f for f in mdef.fields if f.type in _NUMERIC and (f.importable or not importable)]
+
+
+def _valid_values(mdef, n: int, *, importable: bool) -> dict:
+    """The required fields of a valid new row, invented and distinct for ``n``."""
+    values = {}
+    for f in mdef.fields:
+        if not f.required or (importable and not f.importable):
+            continue
+        if f.type == "text":
+            values[f.name] = f"Invented {mdef.key} {n}"
+        elif f.type == "code":
+            values[f.name] = f"IC{n}"
+        elif f.type == "choice":
+            values[f.name] = f.choices[0]
+        elif f.type in ("money", "rate", "quantity"):
+            values[f.name] = str(n % 50 + 1)
+        else:  # pragma: no cover - the catalogue has no other required type
+            raise AssertionError(f"{mdef.key}.{f.name}: no invented value for {f.type}")
+    return values
+
+
+NUMERIC_MASTERS = sorted(k for k, m in MASTERS.items() if _numeric_fields(m, importable=True))
+API_NUMERIC_MASTERS = sorted(k for k, m in MASTERS.items() if _numeric_fields(m, importable=False))
+
+
+@pytest.mark.parametrize("master", API_NUMERIC_MASTERS)
+def test_o1_api_create_refuses_every_bad_number_or_id(master, client, admin):
+    mdef = MASTERS[master]
+    n = 1000
+    for fdef in _numeric_fields(mdef, importable=False):
+        for value, label in zip(BAD_NUMBERS, BAD_IDS, strict=True):
+            n += 1
+            body = {**_valid_values(mdef, n, importable=False), fdef.name: value}
+            r = client.post(f"{API}/{master}", headers={**admin, **_key()}, json=body)
+            assert 400 <= r.status_code < 500, (master, fdef.name, label, r.status_code, r.text)
+
+
+@pytest.mark.parametrize("master", NUMERIC_MASTERS)
+def test_o1_import_refuses_every_bad_number_or_id_and_keeps_the_valid_row(master, client, admin):
+    mdef = MASTERS[master]
+    fields = _numeric_fields(mdef, importable=True)
+    required = list(_valid_values(mdef, 0, importable=True))
+    names = required + [f.name for f in fields if f.name not in required]
+    headers = [mdef.field_map[name].label for name in names]
+    rows, n = [], 2000
+    valid = _valid_values(mdef, n, importable=True)
+    rows.append([valid.get(name) for name in names])
+    for fdef in fields:
+        for value in BAD_NUMBERS:
+            n += 1
+            row = {**_valid_values(mdef, n, importable=True), fdef.name: value}
+            rows.append([row.get(name) for name in names])
+    data = _xlsx(headers, rows)
+    preview = _report(_preview(client, admin, master, data))
+    assert preview["rows"][0]["errors"] == [], preview["rows"][0]
+    bad = preview["rows"][1:]
+    assert all(r["errors"] for r in bad), [r for r in bad if not r["errors"]]
+    report = _report(_save(client, admin, master, data))
+    assert report["saved"] == 1 and report["skipped"] == len(bad), report["counts"]
+
+
+def test_o1_timings_import_refuses_every_bad_weekday_or_slot(client, admin, world):
+    b1 = world.branches[0]
+    _doctor_at(client, admin, [b1.id])
+    rows = [["Dr Invented Timing", b1.code, 0, "06:00", "07:00", None, None, None, None, None]]
+    for value in BAD_NUMBERS:
+        rows.append(["Dr Invented Timing", b1.code, value, "08:00", "09:00", None, None, None, None, None])
+        rows.append(["Dr Invented Timing", b1.code, 2, "10:00", "11:00", value, None, None, None, None])
+    data = _xlsx(TIMINGS_HEADERS, rows)
+    preview = _report(_preview(client, admin, "doctor-timings", data))
+    assert preview["rows"][0]["errors"] == []
+    assert all(r["errors"] for r in preview["rows"][1:]), [r for r in preview["rows"][1:] if not r["errors"]]
+    report = _report(_save(client, admin, "doctor-timings", data))
+    assert report["saved"] == 1 and report["skipped"] == len(rows) - 1
+
+
+NON_UNIQUE_KEYS = sorted(
+    (k, name)
+    for k, m in MASTERS.items()
+    for name in dict.fromkeys((*m.match_key, *m.fallback_match))
+    if not m.field_map[name].unique
+)
+
+
+@pytest.mark.parametrize(("master", "field_name"), NON_UNIQUE_KEYS)
+def test_o3_a_non_unique_key_matching_several_records_is_ambiguous(master, field_name, client, admin):
+    mdef = MASTERS[master]
+    twin = f"Invented Twin {master}"
+    for n in (3001, 3002):
+        _made(client, admin, master, {**_valid_values(mdef, n, importable=False), field_name: twin})
+    before = _rows(client, admin, master)
+    data = _xlsx([mdef.field_map[field_name].label], [[twin.lower()]])
+    report = _report(_save(client, admin, master, data))
+    assert _errors(report["rows"][0]) == {field_name: "ambiguous_match"}, report["rows"]
+    assert report["saved"] == 0
+    assert _rows(client, admin, master) == before
+
+
+def test_o3_the_catalogue_has_non_unique_keys_to_test():
+    assert ("suppliers", "name") in NON_UNIQUE_KEYS and ("medicines", "name") in NON_UNIQUE_KEYS
+
+
+@pytest.mark.parametrize("error", [ValueError, KeyError, RuntimeError, ZeroDivisionError])
+def test_o2_any_exception_on_a_row_is_that_rows_error(error, client, admin, monkeypatch, caplog):
+    from app.modules.masters import excel
+
+    original = excel.MasterImporter.process
+
+    def process(self, db, actor, number, cells, formulas):
+        if cells.get("name") == "Invented Secret Boom":
+            raise error("invented failure")
+        return original(self, db, actor, number, cells, formulas)
+
+    monkeypatch.setattr(excel.MasterImporter, "process", process)
+    data = _xlsx(["Name"], [["Invented Calm"], ["Invented Secret Boom"], ["Invented Quiet"]])
+    report = _report(_save(client, admin, "genders", data))
+    assert report["saved"] == 2 and report["skipped"] == 1
+    assert report["rows"][1]["errors"][0]["code"] == "row_not_saved"
+    assert sorted(r["values"]["name"] for r in _rows(client, admin, "genders")) == [
+        "Invented Calm",
+        "Invented Quiet",
+    ]
+    assert "Invented Secret Boom" not in caplog.text  # only the exception type is logged
