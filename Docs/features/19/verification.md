@@ -1,5 +1,5 @@
 ---
-verifiedRevision: 4cc58f2ab70306834cb2f5efe5d677e2d9af1e3f
+verifiedRevision: 2352d45a8890a183fcc4c697b9ec46d4da6120d3
 ---
 
 # Verification — F-03 Settings registry, number series and print settings (#19)
@@ -98,6 +98,7 @@ Feature-close integration was required (High-Risk lane). Code at `daf614c` equal
 - At `8335162`: `npm --prefix frontend run lint && run typecheck && test`: oxlint and `tsc -b` clean; **Vitest 113 passed**.
 - At `73c65ea` (before D1, N1, O1, O3): `alembic upgrade head`, `downgrade -1`, `upgrade head` and `alembic check` clean; frontend build OK; Playwright desktop **4 passed** (`settings.spec.ts` and the earlier specs).
 - At `daf614c` (repairs merged): `alembic upgrade head`, `downgrade -1`, `upgrade head` and `alembic check` on renew_test clean (471d29e1a728 ↔ b3f1c2a9d0e4); `npm run build` OK; Playwright desktop **4 passed** (`admin.spec`, `settings.spec`, two `shell.spec` tests) on the lane database renew_f03_dev with `E2E_SCREENSHOTS`: 25 screenshots, the 15 Settings tabs (`desktop-settings-01-organisation` to `desktop-settings-15-migration`) for the Product Owner's sign-off beside the prototype's Settings screen. Later commits change only documents and the ledger.
+- CI at `c5f41a2`: `Backend` **failed** one test, `test_settings.py::test_ac2_every_section_11_row_is_mapped`, because the Verify edit of the Master PRD had renamed the §11 paper-size row the test reads. The row name was restored (the A4/A5 wording kept in its value cell); `test_settings.py` 52 passed and the **full backend suite 364 passed** on that tree; `Frontend` passed.
 - Cited as reused: each task's focused tests and its K2 review (#21 7760242915 and 7760311022, #22 7760819535, #23 7761452025, #24 7762665002 and 7762712751).
 - Named risks behind added tests (High-Risk): parallel `next_number` on two real connections (new and existing counter rows); parallel first saves of a series; opposite reset-rule switches (deadlock); a raise and a number waiting on a reset-rule change; cross-organisation and invisible-branch access on every F-03 route (`test_isolation_acc.py`); a billing-only user changing a Security key.
 - Left to the exact-head CI: `CI` / `Backend` (including `alembic upgrade head` on an empty PostgreSQL 15) and `CI` / `Frontend` — pending at PR readiness.
