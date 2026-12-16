@@ -123,13 +123,15 @@ describe('Setup › Activity history', () => {
     const fetch = activityApi()
     renderApp('/admin/activity')
     await table()
-    await userEvent.type(screen.getByLabelText('From'), '2026-12-01')
-    await userEvent.type(screen.getByLabelText('To'), '2026-12-16')
-    await userEvent.selectOptions(screen.getByLabelText('Activity type'), 'update')
-    await userEvent.selectOptions(screen.getByLabelText('User'), '1')
-    await userEvent.selectOptions(screen.getByLabelText('Record type'), 'branch')
-    await userEvent.type(screen.getByLabelText('Record number'), '11')
-    await userEvent.selectOptions(screen.getByLabelText('Branch'), '11')
+    // The top bar has its own Branch picker: the filters are found inside the search form.
+    const form = within(screen.getByRole('form', { name: 'Search the activity' }))
+    await userEvent.type(form.getByLabelText('From'), '2026-12-01')
+    await userEvent.type(form.getByLabelText('To'), '2026-12-16')
+    await userEvent.selectOptions(form.getByLabelText('Activity type'), 'update')
+    await userEvent.selectOptions(form.getByLabelText('User'), '1')
+    await userEvent.selectOptions(form.getByLabelText('Record type'), 'branch')
+    await userEvent.type(form.getByLabelText('Record number'), '11')
+    await userEvent.selectOptions(form.getByLabelText('Branch'), '11')
     await userEvent.click(screen.getByRole('button', { name: 'Search' }))
     await waitFor(() => {
       const last = searches(fetch).at(-1)!
@@ -139,7 +141,7 @@ describe('Setup › Activity history', () => {
       })
     })
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-    await waitFor(() => expect([...searches(fetch).at(-1)!.keys()].sort()).toEqual(['page', 'page_size']))
+    await waitFor(() => expect([...searches(fetch).at(-1)!.keys()]).toEqual(['page']))
   })
 
   it('shows an empty state', async () => {

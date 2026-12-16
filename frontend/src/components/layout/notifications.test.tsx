@@ -26,7 +26,7 @@ function bellApi(...overrides: Route[]) {
   return fakeFetch(
     ...overrides,
     signedIn,
-    on('GET', '/notifications/unread-count', () => json(200, { unread: 2, poll_seconds: 60 })),
+    on('GET', '/notifications/unread-count', () => json(200, { unread: 2, poll_seconds: 60, enabled: true })),
     listRoute(() => json(200, page())),
     on('GET', '/admin/users', () => json(200, [])),
     on('GET', '/admin/roles', () => json(200, [])),
@@ -51,7 +51,7 @@ describe('Top bar › Bell', () => {
   })
 
   it('shows no count when nothing is unread', async () => {
-    bellApi(on('GET', '/notifications/unread-count', () => json(200, { unread: 0, poll_seconds: 60 })))
+    bellApi(on('GET', '/notifications/unread-count', () => json(200, { unread: 0, poll_seconds: 60, enabled: true })))
     renderApp('/')
     const button = await bell()
     await waitFor(() => expect(button).toHaveAccessibleName('Notifications, 0 unread'))
@@ -93,7 +93,7 @@ describe('Top bar › Bell', () => {
   it('marks one read, and all read, and the count follows', async () => {
     let unread = 2
     const fetch = bellApi(
-      on('GET', '/notifications/unread-count', () => json(200, { unread, poll_seconds: 60 })),
+      on('GET', '/notifications/unread-count', () => json(200, { unread, poll_seconds: 60, enabled: true })),
       on('POST', '/notifications/2/read', () => {
         unread = 1
         return json(200, { ...NOTES[1], is_read: true, read_at: '2026-12-16T05:00:00Z' })
@@ -124,4 +124,14 @@ describe('Top bar › Bell', () => {
     expect(callsTo(fetch, 'POST', '/notifications/1/read')).toHaveLength(1)
     expect(screen.queryByRole('region', { name: 'Notifications' })).not.toBeInTheDocument()
   })
+
+  it('is hidden while the organisation has the bell switched off', async () => {
+    const fetch = bellApi(on('GET', '/notifications/unread-count', () => json(200, { unread: 0, poll_seconds: 60, enabled: false })))
+    renderApp('/')
+    expect(await screen.findByRole('heading', { name: 'Welcome, Test' })).toBeInTheDocument()
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/notifications/unread-count').length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Notifications/ })).not.toBeInTheDocument())
+    expect(fetch.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/notifications?'))).toHaveLength(0)
+  })
 })
+

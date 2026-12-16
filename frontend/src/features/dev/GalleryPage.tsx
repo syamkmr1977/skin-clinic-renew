@@ -6,6 +6,10 @@ import { ChoiceGroup } from '../../components/ui/ChoiceGroup'
 import { DataTable, GrantMark, GroupRow, HoverRow, NameCell, RowActions, SubText, TableScroll, tableClass, tdClass, thClass } from '../../components/ui/DataTable'
 import { Dialog, ScreenCover } from '../../components/ui/Dialog'
 import { FilterBar } from '../../components/ui/FilterBar'
+import { CountDot, NotificationList, type NotificationItem } from '../../components/ui/NotificationList'
+import { Pager } from '../../components/ui/Pager'
+import { ValueChanges } from '../../components/ui/ValueChanges'
+import { Icon } from '../../components/ui/Icon'
 import { Badge, BrandLockup, Emphasis, Footnote, FormTitle, Hint, Lead, Note, PageHeader } from '../../components/ui/Misc'
 import { Select } from '../../components/ui/Select'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
@@ -13,6 +17,11 @@ import { controlClass, FieldLabel, TextField } from '../../components/ui/TextFie
 import { matchesSearch } from '../../lib/search'
 
 type Sample = { id: number; name: string; code: string; active: boolean }
+const SAMPLE_NOTES: NotificationItem[] = [
+  { id: 1, title: 'A sample approval is waiting', kind_label: 'Approval waiting', link: '/dev/ui', created_at: '2026-12-16T04:30:00Z', is_read: false },
+  { id: 2, title: 'A sample item is running low', kind_label: 'Low stock', link: null, created_at: '2026-12-15T09:10:00Z', is_read: true },
+]
+
 const SAMPLES: Sample[] = [
   { id: 1, name: 'Sample one', code: 'S1', active: true },
   { id: 2, name: 'Sample two', code: 'S2', active: true },
@@ -27,6 +36,9 @@ export function GalleryPage() {
   const [filter, setFilter] = useState('all')
   const [dialog, setDialog] = useState(false)
   const [cover, setCover] = useState(false)
+  const [notes, setNotes] = useState(SAMPLE_NOTES)
+  const [samplePage, setSamplePage] = useState(1)
+  const [shownValues, setShownValues] = useState(false)
   const rows = SAMPLES.filter(
     (r) => matchesSearch(search, r.name, r.code) && (filter === 'all' || (filter === 'off' ? !r.active : r.active)),
   )
@@ -201,6 +213,55 @@ export function GalleryPage() {
           </table>
         </TableScroll>
       </Card>
+      <div className="grid gap-[18px] xl:grid-cols-2">
+        <Card>
+          <CardHead title="Notification list and count" />
+          <CardBody className="flex flex-col items-start gap-4">
+            <span className="relative inline-flex">
+              <Button size="sm" variant="ghost" aria-label={`Sample bell, ${notes.filter((n) => !n.is_read).length} unread`}>
+                <Icon name="bell" />
+                <CountDot count={notes.filter((n) => !n.is_read).length} />
+              </Button>
+            </span>
+            <NotificationList
+              items={notes}
+              unread={notes.filter((n) => !n.is_read).length}
+              onRead={(n) => setNotes((all) => all.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)))}
+              onReadAll={() => setNotes((all) => all.map((x) => ({ ...x, is_read: true })))}
+              onOpen={() => undefined}
+              when={(iso) => iso.slice(0, 16).replace('T', ' ')}
+            />
+          </CardBody>
+        </Card>
+        <Card>
+          <CardHead title="Values before and after, detail row and pager" />
+          <DataTable
+            label="Sample changes"
+            rows={[{ id: 1, what: 'Sample record changed' }]}
+            rowKey={(r) => r.id}
+            detail={() =>
+              shownValues ? (
+                <ValueChanges label="Sample values" before={{ name: 'Old sample', code: 'S1' }} after={{ name: 'New sample', code: 'S1' }} />
+              ) : null
+            }
+            columns={[
+              { key: 'what', header: 'Change', cell: (r) => r.what },
+              {
+                key: 'values',
+                header: 'Values',
+                hideHeader: true,
+                align: 'right',
+                cell: () => (
+                  <Button size="sm" variant="ghost" aria-expanded={shownValues} onClick={() => setShownValues((v) => !v)}>
+                    {shownValues ? 'Hide values' : 'Values'}
+                  </Button>
+                ),
+              },
+            ]}
+          />
+          <Pager page={samplePage} pageSize={50} total={120} onPage={setSamplePage} />
+        </Card>
+      </div>
       <Card>
         <CardHead title="Panel, banner and form text" />
         <CardBody className="flex flex-col gap-4">

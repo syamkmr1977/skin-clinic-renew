@@ -25,6 +25,9 @@ DEFAULTS: dict[str, Any] = {
     "licence.warn_over_limit": True,
     # Master PRD §11: the clinic's time zone, where a branch does not set its own.
     "organisation.time_zone": "Asia/Kolkata",
+    # F-21 (Product Owner decision on #29): the in-app bell is new, so it has a switch; when off,
+    # nothing is stored and the bell is hidden. Organisation scope; the activity history is not affected.
+    "notifications.in_app_enabled": True,
     # F-21: the bell's list size and how often the top bar asks for the unread count.
     "notifications.page_size": 20,
     "notifications.poll_seconds": 60,

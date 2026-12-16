@@ -279,3 +279,66 @@ def test_synthetic_notifications_are_invented_and_reach_only_the_user(db, world,
     rows = db.scalars(select(model).where(model.recipient_user_id == people.desk1.id)).all()
     assert all("invented" in r.title.lower() for r in rows)
     assert sum(r.read_at is not None for r in rows) == 1
+
+
+# --- Settings switch notifications.in_app_enabled (Product Owner decision on #29) ----------------
+
+
+@pytest.fixture
+def switched_off(monkeypatch):  # type: ignore[no-untyped-def]
+    from app.core import settings_stub
+
+    assert settings_stub.DEFAULTS["notifications.in_app_enabled"] is True  # on by default
+    monkeypatch.setitem(settings_stub.DEFAULTS, "notifications.in_app_enabled", False)
+
+
+def test_switched_off_notify_stores_nothing(db, world, people, switched_off):
+    assert _notify(db, world, people.b1.id, user_ids=[people.desk1.id]) == []
+    assert _notify(db, world, people.b1.id, kind="patient_arrived") == []
+    assert _count(db, people.desk1) == 0 and _count(db, people.doctor1) == 0
+    with pytest.raises(ValueError):  # input is still checked
+        _notify(db, world, people.b1.id, kind="no_such_kind")
+
+
+def test_switched_off_the_api_answers_empty_and_tells_the_screen_to_hide_the_bell(
+    client, db, world, people, monkeypatch
+):
+    from app.core import settings_stub
+
+    _seed_mine(db, world, people)  # made while the switch was on
+    headers = sign_in(client, people.desk1.username)
+    on = client.get(f"{API}/unread-count", headers=headers).json()
+    assert on["enabled"] is True and on["unread"] == 3
+    monkeypatch.setitem(settings_stub.DEFAULTS, "notifications.in_app_enabled", False)
+    count = client.get(f"{API}/unread-count", headers=headers)
+    assert count.status_code == 200 and count.json()["unread"] == 0 and count.json()["enabled"] is False
+    listed = client.get(API, headers=headers)
+    assert listed.status_code == 200
+    assert listed.json() | {"page_size": 0} == {
+        "items": [],
+        "total": 0,
+        "unread": 0,
+        "page": 1,
+        "page_size": 0,
+    }
+    marked = client.post(f"{API}/read-all", headers=headers)
+    assert marked.status_code == 200 and marked.json() == {"marked": 0, "unread": 0}
+
+
+def test_switched_off_activity_history_is_not_affected(client, db, world, switched_off):
+    headers = sign_in(client, world.users["admin"].username)
+    branch = world.branches[0]
+    current = client.get(f"/api/v1/admin/branches/{branch.id}", headers=headers).json()
+    r = client.patch(
+        f"/api/v1/admin/branches/{branch.id}",
+        headers=headers,
+        json={"version": current["version"], "name": "Invented Switch Clinic"},
+    )
+    assert r.status_code == 200, r.text
+    found = client.get(
+        "/api/v1/admin/activity",
+        headers=headers,
+        params={"table": "branch", "record_id": str(branch.id), "type": "update"},
+    )
+    assert found.status_code == 200 and found.json()["total"] == 1
+    assert found.json()["items"][0]["after"] == {"name": "Invented Switch Clinic"}

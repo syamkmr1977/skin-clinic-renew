@@ -34,7 +34,7 @@ export type Route = (url: string, init: RequestInit) => Response | undefined
 const SHELL_DEFAULTS: Route[] = [
   (url, init) =>
     url === '/api/v1/notifications/unread-count' && (init.method ?? 'GET') === 'GET'
-      ? json(200, { unread: 0, poll_seconds: 60 })
+      ? json(200, { unread: 0, poll_seconds: 60, enabled: true })
       : undefined,
 ]
 

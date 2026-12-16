@@ -37,7 +37,11 @@ def my_notifications(
 @router.get("/unread-count", response_model=UnreadOut)
 def unread_count(actor: Actor = signed_in(), db: Session = Depends(get_db)) -> UnreadOut:
     poll = int(get_setting("notifications.poll_seconds", organisation_id=actor.organisation_id))
-    return UnreadOut(unread=service.unread_count(db, actor), poll_seconds=poll)
+    return UnreadOut(
+        unread=service.unread_count(db, actor),
+        poll_seconds=poll,
+        enabled=service.enabled(actor.organisation_id),
+    )
 
 
 @router.post("/read-all", response_model=MarkedOut)

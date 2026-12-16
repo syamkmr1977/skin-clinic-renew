@@ -43,6 +43,8 @@ class NotificationPage(BaseModel):
 class UnreadOut(BaseModel):
     unread: int
     poll_seconds: int
+    # The organisation's switch: the top bar hides the bell while it is off.
+    enabled: bool
 
 
 class MarkedOut(BaseModel):
