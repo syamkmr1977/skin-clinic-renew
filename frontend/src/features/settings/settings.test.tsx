@@ -289,8 +289,9 @@ describe('tabs and rows (AC1)', () => {
     await userEvent.click(await screen.findByRole('switch', { name: 'Outside locations' }))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Outside locations' })).toBeChecked())
     const row = rowOf('Outside locations')
-    expect(within(row).getByText(/Another change was saved: the value is now On\./)).toBeInTheDocument()
-    expect(within(row).getByText(/Your value On was not saved/)).toBeInTheDocument()
+    // The other admin saved the very value this one chose (Verify O1).
+    expect(within(row).getByText('Another change already saved this value.')).toBeInTheDocument()
+    expect(within(row).queryByText(/was not saved/)).not.toBeInTheDocument()
   })
 
   it('puts an own value back to the default', async () => {
