@@ -143,7 +143,7 @@ def test_setting_masters_excel_import_is_in_the_registry_default_on():
     entry = CATALOGUE["masters.excel_import"]
     assert entry.type == "bool" and entry.default is True
     assert entry.scope == "organisation" and entry.stage == "built"
-    assert entry.permission == "admin.settings.manage" and entry.area == "reports"
+    assert entry.permission == "admin.settings.reports" and entry.area == "reports"
 
 
 def test_catalogue_tells_the_screen_whether_import_is_on(client, admin, world, set_setting):
@@ -188,7 +188,7 @@ def test_ac1_doctor_timings_template(client, admin, world):
 
 
 def test_ac1_template_lists_allowed_values_and_escapes_formula_text(client, admin):
-    _made(client, admin, "item-categories", {"name": "=HYPERLINK(\"x\")"})
+    _made(client, admin, "item-categories", {"name": '=HYPERLINK("x")'})
     _made(client, admin, "item-categories", {"name": "Invented Creams"})
     old = _made(client, admin, "item-brands", {"name": "Invented Old Brand"})
     client.post(f"{API}/item-brands/{old['id']}/deactivate", headers=admin, json={"version": old["version"]})
@@ -198,7 +198,7 @@ def test_ac1_template_lists_allowed_values_and_escapes_formula_text(client, admi
     cells = [c for row in sheet.iter_rows() for c in row if c.value is not None]
     assert all(c.data_type != "f" for c in cells), "a written cell would run as a formula"
     values = [c.value for c in cells]
-    assert "'=HYPERLINK(\"x\")" in values
+    assert '\'=HYPERLINK("x")' in values
     assert "Invented Creams" in values
     assert "Invented Old Brand" not in values  # an inactive value is not offered
     for choice in ("medicine", "consumable", "retail", "H1"):
@@ -250,7 +250,9 @@ def test_ac2_save_stores_the_valid_rows_and_a_repeat_adds_nothing(client, admin,
     assert [r["action"] for r in again["rows"]] == ["unchanged", "add", "unchanged"]
     assert len(_rows(client, admin, "medicines")) == 2
 
-    changed = _xlsx(["Item code", "Name", "Last purchase rate"], [["IMP-001", "Invented Cream One Plus", 130]])
+    changed = _xlsx(
+        ["Item code", "Name", "Last purchase rate"], [["IMP-001", "Invented Cream One Plus", 130]]
+    )
     report = _report(_save(client, admin, "medicines", changed))
     assert [r["action"] for r in report["rows"]] == ["update"] and report["saved"] == 1
     row = next(r for r in _rows(client, admin, "medicines") if r["values"]["item_code"] == "IMP-001")
@@ -323,12 +325,15 @@ def test_ac2_bill_category_import_creates_its_series(client, admin, db, world):
 
     data = _xlsx(["Name", "Code"], [["Invented Laser Bills", "LSR"]])
     assert _report(_save(client, admin, "bill-categories", data))["saved"] == 1
-    keys = set(db.scalars(select(NumberSeries.key).where(NumberSeries.organisation_id == world.organisation.id)))
+    keys = set(
+        db.scalars(select(NumberSeries.key).where(NumberSeries.organisation_id == world.organisation.id))
+    )
     assert "bill.LSR" in keys
-    # The code cannot change after create, by import as on the screen.
+    # A row is matched on its code: another code with the same name is a new value, refused as a
+    # duplicate name; the code of a bill category is never taken over.
     data = _xlsx(["Name", "Code"], [["Invented Laser Bills", "LSR2"]])
     row = _report(_preview(client, admin, "bill-categories", data))["rows"][0]
-    assert row["action"] == "update" and _errors(row) == {"code": "immutable_field"}
+    assert row["action"] == "add" and _errors(row) == {"name": "duplicate_value"}
 
 
 # --- AC3: matching, locked values, inactive references ------------------------------------------
@@ -344,15 +349,19 @@ def test_ac3_matching_by_code_then_by_name(client, admin):
     assert modes["UPI"] == "Invented UPI Pay"
     # A row without a code matches by name; a value without a code gets one.
     _report(_save(client, admin, "payment-modes", _xlsx(["Name"], [["Invented Card"]])))
-    report = _report(_save(client, admin, "payment-modes", _xlsx(["Name", "Code"], [["invented card", "CRD"]])))
+    report = _report(
+        _save(client, admin, "payment-modes", _xlsx(["Name", "Code"], [["invented card", "CRD"]]))
+    )
     assert [r["action"] for r in report["rows"]] == ["update"]
     names = {r["values"]["name"]: r["values"]["code"] for r in _rows(client, admin, "payment-modes")}
-    assert names["invented card"] == "CRD"
+    assert names["Invented Card"] == "CRD"  # the name it matched on keeps its stored spelling
     assert len(_rows(client, admin, "payment-modes")) == 3  # with the locked Cash
 
 
 def test_ac3_matching_by_name_where_the_master_has_no_code(client, admin):
-    _report(_save(client, admin, "corporate-discounts", _xlsx(["Name", "Discount %"], [["Invented Corp", 10]])))
+    _report(
+        _save(client, admin, "corporate-discounts", _xlsx(["Name", "Discount %"], [["Invented Corp", 10]]))
+    )
     report = _report(
         _save(client, admin, "corporate-discounts", _xlsx(["Name", "Discount %"], [["INVENTED CORP", 12.5]]))
     )
@@ -370,13 +379,27 @@ def test_ac3_an_inactive_row_is_updated_and_stays_inactive(client, admin):
     assert stored["is_active"] is False and stored["values"]["sort_order"] == 4
 
 
-def test_ac3_a_locked_value_cannot_be_renamed_by_import(client, admin):
-    report = _report(_save(client, admin, "payment-modes", _xlsx(["Name"], [["CASH"]])))
-    row = report["rows"][0]
-    assert row["action"] == "update" and _errors(row) == {"name": "locked_value"}
+def test_ac3_a_locked_value_cannot_be_renamed_by_import(client, admin, db):
+    from app.modules.masters.models.lists import PaymentMode
+
+    # A locked value taken over with the code the clinic had typed for it.
+    (cash,) = _rows(client, admin, "payment-modes")
+    db.get(PaymentMode, cash["id"]).code = "CSH"
+    db.flush()
+    data = _xlsx(["Name", "Code"], [["Invented Cash Rename", "CSH"], ["CASH", None]])
+    report = _report(_save(client, admin, "payment-modes", data))
+    renamed, same = report["rows"]
+    assert renamed["action"] == "update" and _errors(renamed) == {"name": "locked_value"}
+    # The same name in another case is the same value: nothing to change.
+    assert same["action"] == "unchanged" and same["errors"] == []
     assert report["saved"] == 0
     (cash,) = _rows(client, admin, "payment-modes")
     assert cash["values"]["name"] == "Cash" and cash["locked"] is True
+    # A locked value without a code cannot be given one by import either.
+    db.get(PaymentMode, cash["id"]).code = None
+    db.flush()
+    row = _report(_preview(client, admin, "payment-modes", _xlsx(["Name", "Code"], [["Cash", "CSH2"]])))
+    assert _errors(row["rows"][0]) == {"code": "locked_value"}
 
 
 def test_ac3_an_inactive_reference_is_refused_for_a_new_row_and_kept_on_an_old_one(client, admin):
@@ -384,11 +407,16 @@ def test_ac3_an_inactive_reference_is_refused_for_a_new_row_and_kept_on_an_old_o
     _made(client, admin, "medicines", {"item_code": "OLD-1", "name": "Invented Old Item",
                                        "item_category_id": category["id"]})  # fmt: skip
     client.post(
-        f"{API}/item-categories/{category['id']}/deactivate", headers=admin, json={"version": category["version"]}
+        f"{API}/item-categories/{category['id']}/deactivate",
+        headers=admin,
+        json={"version": category["version"]},
     )
     data = _xlsx(
         ["Item code", "Name", "Category"],
-        [["OLD-1", "Invented Old Item", "Invented Old Category"], ["NEW-1", "Invented New Item", "invented old category"]],
+        [
+            ["OLD-1", "Invented Old Item", "Invented Old Category"],
+            ["NEW-1", "Invented New Item", "invented old category"],
+        ],
     )
     rows = _report(_preview(client, admin, "medicines", data))["rows"]
     assert rows[0]["action"] == "unchanged" and rows[0]["errors"] == []
@@ -397,7 +425,10 @@ def test_ac3_an_inactive_reference_is_refused_for_a_new_row_and_kept_on_an_old_o
 
 def test_ac3_references_by_name_or_code(client, admin):
     _made(client, admin, "units", {"name": "Invented Tube", "code": "TUB"})
-    data = _xlsx(["Item code", "Name", "Sale unit", "Purchase unit"], [["REF-1", "Invented Gel", "tub", "INVENTED TUBE"]])
+    data = _xlsx(
+        ["Item code", "Name", "Sale unit", "Purchase unit"],
+        [["REF-1", "Invented Gel", "tub", "INVENTED TUBE"]],
+    )
     report = _report(_save(client, admin, "medicines", data))
     assert report["saved"] == 1, report
     (row,) = _rows(client, admin, "medicines")
@@ -424,7 +455,9 @@ def test_ac4_a_formula_cell_is_refused_as_a_row_error(client, admin):
     report = _report(_save(client, admin, "corporate-discounts", out.getvalue()))
     assert _errors(report["rows"][0]) == {"percent": "formula_not_allowed"}
     assert report["rows"][1]["errors"] == []
-    assert [r["values"]["name"] for r in _rows(client, admin, "corporate-discounts")] == ["Invented Plain Corp"]
+    assert [r["values"]["name"] for r in _rows(client, admin, "corporate-discounts")] == [
+        "Invented Plain Corp"
+    ]
 
 
 def test_ac4_a_macro_workbook_is_refused(client, admin):
@@ -521,7 +554,10 @@ def test_ac5_a_user_without_the_masters_manage_permission_is_refused(client, db,
     pharmacist = sign_in(client, _role_user(db, world, "pharmacist", "orga.importpharmacist", 92).username)
     rate = _xlsx(["Name", "CGST %", "SGST %"], [["Invented Tax", 9, 9]])
     assert _save(client, pharmacist, "tax-rates", rate).status_code == 403
-    assert _preview(client, pharmacist, "gst-rates", _xlsx(["Name", "Percent"], [["Invented 7", 7]])).status_code == 403
+    assert (
+        _preview(client, pharmacist, "gst-rates", _xlsx(["Name", "Percent"], [["Invented 7", 7]])).status_code
+        == 403
+    )
     medicine = _xlsx(["Item code", "Name"], [["PH-1", "Invented Syrup"]])
     assert _report(_save(client, pharmacist, "medicines", medicine))["saved"] == 1
 
@@ -558,7 +594,9 @@ def test_ac5_the_import_is_audited(client, admin, db, world):
     assert len(row_events) == 1
     # A preview records nothing.
     _report(_preview(client, admin, "corporate-discounts", data))
-    assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "masters.import")) == 1
+    assert (
+        db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "masters.import")) == 1
+    )
 
 
 # --- Treatments with rate columns ---------------------------------------------------------------
@@ -571,14 +609,20 @@ def test_treatment_rate_columns_add_a_dated_rate(client, admin, db, world):
     first = _xlsx(headers, [["TRT-1", "Invented Peel", "cosmetic", 1500, None]])
     assert _report(_save(client, admin, "treatments", first))["saved"] == 1
     (treatment,) = _rows(client, admin, "treatments")
-    rates = db.scalars(select(ProcedureRate).where(ProcedureRate.procedure_master_id == treatment["id"])).all()
+    rates = db.scalars(
+        select(ProcedureRate).where(ProcedureRate.procedure_master_id == treatment["id"])
+    ).all()
     assert [(r.amount, r.effective_from) for r in rates] == [(Decimal("1500.00"), today)]
 
     # The same rate again changes nothing.
     again = _report(_save(client, admin, "treatments", first))
     assert [r["action"] for r in again["rows"]] == ["unchanged"]
     # A new rate from a later date is added; the earlier one stays for earlier dates.
-    report = _report(_save(client, admin, "treatments", _xlsx(headers, [["TRT-1", "Invented Peel", "cosmetic", 1650, later]])))
+    report = _report(
+        _save(
+            client, admin, "treatments", _xlsx(headers, [["TRT-1", "Invented Peel", "cosmetic", 1650, later]])
+        )
+    )
     assert [r["action"] for r in report["rows"]] == ["update"]
     from app.modules.masters.treatments import rate_on
 
@@ -589,15 +633,29 @@ def test_treatment_rate_columns_add_a_dated_rate(client, admin, db, world):
     row = _report(_preview(client, admin, "treatments", past))["rows"][0]
     assert _errors(row) == {"rate_from": "rate_in_past"}
     # A date without a rate is refused.
-    row = _report(_preview(client, admin, "treatments", _xlsx(headers, [["TRT-1", "Invented Peel", "cosmetic", None, later]])))["rows"][0]
+    row = _report(
+        _preview(
+            client, admin, "treatments", _xlsx(headers, [["TRT-1", "Invented Peel", "cosmetic", None, later]])
+        )
+    )["rows"][0]
     assert _errors(row) == {"rate": "required"}
     assert db.scalar(select(func.count()).select_from(ProcedureRate)) == 2
+
+
+def test_a_rate_field_of_another_master_is_its_own_value(client, admin):
+    """Investigations have a field "Rate": it is stored on the investigation, not as a dated rate."""
+    data = _xlsx(["Name", "Cost", "Rate"], [["Invented Patch Test", 150, 400]])
+    assert _report(_save(client, admin, "investigations", data))["saved"] == 1
+    (row,) = _rows(client, admin, "investigations")
+    assert row["values"]["rate"] == "400.00" and row["values"]["cost"] == "150.00"
 
 
 def test_treatment_import_takes_its_category_defaults(client, admin):
     _made(client, admin, "treatment-categories", {"name": "Invented Lasers", "default_sessions": 6,
                                                   "consent_required": True})  # fmt: skip
-    data = _xlsx(["Code", "Name", "Type", "Category"], [["TRT-9", "Invented Laser", "medical", "Invented Lasers"]])
+    data = _xlsx(
+        ["Code", "Name", "Type", "Category"], [["TRT-9", "Invented Laser", "medical", "Invented Lasers"]]
+    )
     assert _report(_save(client, admin, "treatments", data))["saved"] == 1
     (row,) = _rows(client, admin, "treatments")
     assert row["values"]["default_sessions"] == 6 and row["values"]["consent_required"] is True
@@ -629,12 +687,14 @@ def test_doctor_timings_import(client, admin, db, world):
 
     def stored():
         return db.scalars(
-            select(DoctorSchedule).where(
-                DoctorSchedule.doctor_id == doctor["id"], DoctorSchedule.is_active.is_(True)
-            ).order_by(DoctorSchedule.weekday)
+            select(DoctorSchedule)
+            .where(DoctorSchedule.doctor_id == doctor["id"], DoctorSchedule.is_active.is_(True))
+            .order_by(DoctorSchedule.weekday)
         ).all()
 
-    assert [(s.weekday, s.start_time.isoformat(), s.end_time.isoformat(), s.slot_minutes) for s in stored()] == [
+    assert [
+        (s.weekday, s.start_time.isoformat(), s.end_time.isoformat(), s.slot_minutes) for s in stored()
+    ] == [
         (0, "09:00:00", "13:00:00", 15),
         (1, "14:00:00", "18:00:00", None),
     ]

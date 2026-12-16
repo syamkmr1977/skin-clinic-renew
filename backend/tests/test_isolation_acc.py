@@ -985,6 +985,10 @@ def _import_step(step: str) -> Callable[[Ctx], None]:
         # ORGA's own file echoes the shared names: they stop being markers; ORGB's other text stays.
         names = {_marker(body) for body in MASTER_SAMPLES.values()}
         ctx.foreign.markers[:] = [m for m in ctx.foreign.markers if m not in names]
+        # ORGB's category and brand cannot be referred to (before ORGA has rows of the same names).
+        report = _import(ctx, "medicines", step, _reference_file())
+        codes = {e["field"]: e["code"] for e in report["rows"][0]["errors"]}
+        assert codes == {"item_category_id": "unknown_reference", "item_brand_id": "unknown_reference"}
         for master in MASTER_SAMPLES:
             record = _foreign_row(ctx, master, foreign[master]["id"])
             report = _unchanged_result(ctx, record, lambda master=master: _import(
@@ -992,9 +996,6 @@ def _import_step(step: str) -> Callable[[Ctx], None]:
             ))  # fmt: skip
             assert [r["action"] for r in report["rows"]] == ["add"], (master, report)
             assert report["rows"][0]["errors"] == [], (master, report)
-        report = _import(ctx, "medicines", step, _reference_file())
-        codes = {e["field"]: e["code"] for e in report["rows"][0]["errors"]}
-        assert codes == {"item_category_id": "unknown_reference", "item_brand_id": "unknown_reference"}
 
     return run
 
