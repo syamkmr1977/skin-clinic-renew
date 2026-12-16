@@ -39,6 +39,13 @@ KINDS = ("simple", "rich")
 # Decimal places and the digits before the point of Money, Rate and Quantity (app.models.base).
 _DECIMALS = {"money": (2, 10), "rate": (3, 4), "quantity": (3, 9)}
 _DEFAULT_LENGTH = {"text": NAME_LEN, "code": CODE_LEN}
+# The range of an integer column (PostgreSQL ``integer``): a whole number outside it is refused as
+# out of range rather than failing in the database (review F2 of F-04-T4).
+INT_MIN, INT_MAX = -(2**31), 2**31 - 1
+# The range of an id (PostgreSQL ``bigint`` primary keys), for references and files.
+ID_MIN, ID_MAX = 1, 2**63 - 1
+# A whole number as text: ASCII decimal digits only (no other script's digits, no superscripts).
+_WHOLE = re.compile(r"[+-]?[0-9]{1,20}", re.ASCII)
 # Changing these on a locked value (system_code set) is refused (PRD #25 req. 1).
 LOCKED_FIELDS = ("name", "code")
 
@@ -85,6 +92,9 @@ class MasterDef:
     view: tuple[str, ...]
     manage: tuple[str, ...]
     system_values: tuple[tuple[str, str], ...] = ()  # (system_code, default name)
+    # Import (F-04-T4): fields a row is matched on when it leaves every ``match_key`` field empty
+    # (for example a medicine without an item code, by name); several matches are refused.
+    fallback_match: tuple[str, ...] = ()
     display: str = "name"
     # A rule across fields, given the row's values after the change.
     check: Callable[[Mapping[str, Any]], FieldError | None] | None = None
@@ -158,14 +168,27 @@ def _decimal(value: Any, fdef: FieldDef) -> Decimal:
     return number.quantize(Decimal(1).scaleb(-places))
 
 
-def _int(value: Any) -> int:
+def whole_number(value: Any) -> int:
+    """The one parse of a whole number (an int field, a reference or file id, an importer's own
+    number such as a weekday), for the API and the import alike: an int (not a bool), a float only
+    when it is whole, or text of ASCII decimal digits. Anything else is ``invalid_value``."""
     if isinstance(value, bool):
         raise _Invalid("invalid_value", "Enter a whole number.")
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and re.fullmatch(r"\s*-?\d{1,9}\s*", value):
+    if isinstance(value, float) and value.is_integer():
         return int(value)
+    if isinstance(value, str) and _WHOLE.fullmatch(value.strip()):
+        return int(value.strip())
     raise _Invalid("invalid_value", "Enter a whole number.")
+
+
+def bounded_whole(value: Any, minimum: int, maximum: int) -> int:
+    """``whole_number`` within ``minimum`` and ``maximum`` (the column's range), else ``out_of_range``."""
+    number = whole_number(value)
+    if not minimum <= number <= maximum:
+        raise _Invalid("out_of_range", f"Enter a whole number from {minimum} to {maximum}.")
+    return number
 
 
 def _text(value: Any, fdef: FieldDef) -> str | None:
@@ -199,10 +222,14 @@ def coerce(fdef: FieldDef, value: Any) -> Any:
         return _text(value, fdef)
     if kind in _DECIMALS:
         result = _decimal(value, fdef)
-    elif kind in ("int", "ref", "file"):
-        result = _int(value)
-        if kind != "int" and result < 1:
+    elif kind == "int":
+        result = bounded_whole(value, INT_MIN, INT_MAX)
+    elif kind in ("ref", "file"):
+        result = whole_number(value)
+        if result < ID_MIN:
             raise _Invalid("invalid_value", "Choose a value from the list.")
+        if result > ID_MAX:
+            raise _Invalid("out_of_range", "This value was not found.")
     elif kind == "bool":
         if not isinstance(value, bool):
             raise _Invalid("invalid_value", "Choose yes or no.")

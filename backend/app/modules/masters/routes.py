@@ -9,8 +9,8 @@ send the ``version`` they loaded (inv#11).
 from datetime import date, time
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Header, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Body, Depends, File, Header, Query, UploadFile
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,7 @@ from app.core.db import get_db
 from app.core.idempotency import HEADER, run_once
 from app.core.permissions import require_any
 from app.core.request_context import Actor
-from app.modules.masters import doctors, service, treatments
+from app.modules.masters import doctors, excel, service, treatments
 from app.modules.masters.catalogue import PHARMACY, VIEW
 
 router = APIRouter(prefix="/admin/masters", tags=["admin"])
@@ -201,6 +201,39 @@ def put_treatment_requirements(
     result = treatments.replace_requirements(db, actor, treatment_id, items, version=body.version)
     db.commit()
     return result
+
+
+# --- Excel import of every master and of doctor timings (F-04-T4); before the generic routes.
+
+
+@router.get("/{master}/import/template")
+def import_template(master: str, actor: Actor = _access(), db: Session = Depends(get_db)) -> Response:
+    content = excel.template(db, actor, master)
+    disposition = f'attachment; filename="{master}-import-template.xlsx"'
+    return Response(content, media_type=excel.MEDIA_TYPE, headers={"Content-Disposition": disposition})
+
+
+@router.post("/{master}/import/preview")
+def import_preview(
+    master: str, file: UploadFile = File(...), actor: Actor = _access(), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return excel.preview(db, actor, master, file.file, file.filename)
+
+
+@router.post("/{master}/import/save")
+def import_save(
+    master: str,
+    file: UploadFile = File(...),
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = _access(),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    importer, upload = excel.prepare(db, actor, master, file.file, file.filename)
+    return run_once(
+        db, actor, idempotency_key, f"POST /admin/masters/{master}/import/save",
+        {"file_name": upload.name, "sha256": upload.sha256},
+        lambda: excel.save(db, actor, importer, upload), status_code=200,
+    )  # fmt: skip
 
 
 # --- Every master (F-04-T1).

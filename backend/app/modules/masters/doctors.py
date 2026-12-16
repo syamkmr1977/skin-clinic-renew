@@ -240,6 +240,55 @@ def replace_schedule(
     return _schedule_out(db, actor, doctor, branch_id)
 
 
+_TIMING_FIELDS = tuple(TimingRow.__dataclass_fields__)
+
+
+def import_timing(db: Session, actor: Actor, doctor: Any, branch_id: int, row: TimingRow) -> str:
+    """One weekly timing from an Excel import (F-04-T4), matched on doctor, branch, weekday and start
+    time: updates the matching row or adds one, with the checks of ``replace_schedule`` (the doctor
+    works at the branch, a valid row, no overlap with the branch's other timings). A new timing for
+    an inactive doctor is refused. Returns ``add``, ``update`` or ``unchanged``; the caller checks the
+    doctor master's write rule and that the branch is one the actor sees."""
+    link = _links(db, actor, doctor.id).get(branch_id)
+    if link is None or not link.is_active:
+        raise _invalid(
+            "The doctor does not work at this branch: add the branch first.", "branch_not_linked", "branch"
+        )
+    _check_row(0, row)
+    existing = _timings(db, actor, doctor.id, branch_id)
+    matched = next((t for t in existing if t.weekday == row.weekday and t.start_time == row.start_time), None)
+    if matched is None and not doctor.is_active:
+        raise _invalid(
+            "This doctor is no longer active: a new timing cannot be added.", "inactive_reference", "doctor"
+        )
+    others = [
+        TimingRow(**{name: getattr(t, name) for name in _TIMING_FIELDS}) for t in existing if t is not matched
+    ]
+    if _overlap([*others, row]) is not None:
+        raise _invalid("This timing overlaps another one on the same day.", "schedule_overlap", None)
+    if matched is not None:
+        changes = {n: v for n, v in row.__dict__.items() if getattr(matched, n) != v}
+        if not changes:
+            return "unchanged"
+        for name, value in changes.items():
+            setattr(matched, name, value)
+        action = "update"
+    else:
+        db.add(
+            DoctorSchedule(
+                organisation_id=actor.organisation_id,
+                branch_id=branch_id,
+                doctor_id=doctor.id,
+                is_active=True,
+                **row.__dict__,
+            )
+        )
+        action = "add"
+    _moved(doctor)
+    db.flush()
+    return action
+
+
 # --- The user link --------------------------------------------------------------------------------
 
 

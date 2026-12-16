@@ -127,7 +127,11 @@ def _references(db: Session, mdef: MasterDef, record: Any) -> dict[str, Any]:
 
 
 def list_masters(db: Session, actor: Actor) -> list[dict[str, Any]]:
-    """The masters the actor may see, with their fields and active and inactive counts."""
+    """The masters the actor may see, with their fields, active and inactive counts, and whether
+    they may be imported from Excel (setting ``masters.excel_import``, F-04-T4)."""
+    from app.modules.settings.service import get_setting
+
+    import_enabled = bool(get_setting("masters.excel_import", organisation_id=actor.organisation_id, db=db))
     result = []
     for mdef in MASTERS.values():
         if not can_view(actor, mdef):
@@ -144,6 +148,7 @@ def list_masters(db: Session, actor: Actor) -> list[dict[str, Any]]:
                 "fields": _field_out(mdef),
                 "counts": {"active": counts.get(True, 0), "inactive": counts.get(False, 0)},
                 "may_manage": can_manage(actor, mdef),
+                "import_enabled": import_enabled,
             }
         )
     return result
