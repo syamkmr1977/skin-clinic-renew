@@ -23,6 +23,9 @@ const SCOPE_NOUN = { organisation: '', branch: 'branch', role: 'role', user: 'us
 export type Conflict = { attempted: unknown } | { reset: true }
 
 function conflictMessage(entry: SettingEntry, conflict: Conflict): string {
+  if ('attempted' in conflict && JSON.stringify(conflict.attempted) === JSON.stringify(entry.value)) {
+    return 'Another change already saved this value.'
+  }
   const lost = 'reset' in conflict ? 'Your reset was not saved' : `Your value ${formatValue(entry, conflict.attempted)} was not saved`
   return `Another change was saved: the value is now ${formatValue(entry, entry.value)}. ${lost}; enter it again if it is still needed.`
 }
