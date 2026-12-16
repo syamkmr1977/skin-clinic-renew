@@ -25,6 +25,7 @@ from app.modules.masters.models import (
     ReferralAgent,
     TaxRate,
 )
+from app.modules.notifications.models import Notification
 from app.modules.org.models import Branch, Department, Organisation
 from app.modules.settings.models import NumberSeries, NumberSeriesCounter, SettingValue
 
@@ -46,6 +47,7 @@ __all__ = [
     "PurchaseType",
     "ReferralAgent",
     "TaxRate",
+    "Notification",
     "NumberSeries",
     "NumberSeriesCounter",
     "Organisation",
