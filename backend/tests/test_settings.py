@@ -114,7 +114,8 @@ SECTION_11: dict[str, list[str] | str] = {
     "Paper size per print": [
         "print.paper.consultation_bill", "print.paper.procedure_bill", "print.paper.pharmacy_bill",
         "print.paper.consolidated_bill", "print.paper.receipt", "print.paper.case_sheet",
-        "print.paper.package_receipt", "print.paper.consent_form", "print.paper.refund_note",
+        "print.paper.package_estimate", "print.paper.package_receipt", "print.paper.consent_form",
+        "print.paper.refund_note",
         "print.paper.day_close", "print.paper.outside_note",
     ],
     "Time zone": ["org.time_zone"],
