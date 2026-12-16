@@ -197,3 +197,30 @@ def test_check_fails_on_an_installation_entry_outside_organisation_scope_or_not_
         broken[entry.key] = entry
         problems = _problems(broken)
         assert problems and all("test.sample" in p for p in problems), (changes, problems)
+
+
+# --- Decimal values (Verify R1) ------------------------------------------------------------------
+
+
+def _decimal_entry() -> Any:
+    return _entry(type="decimal", default="0", minimum=0, maximum=100)
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [(12.5, "12.5"), (0.1, "0.1"), (100.0, "100.0"), (7, "7"), ("12.25", "12.25")],
+)
+def test_a_decimal_setting_accepts_a_json_number_without_binary_error(value, stored):
+    assert _registry().validate_value(_decimal_entry(), value) == stored
+
+
+@pytest.mark.parametrize("value", [100.5, -0.5])
+def test_a_decimal_json_number_outside_the_range_is_refused(value):
+    with pytest.raises(_registry().InvalidValue):
+        _registry().validate_value(_decimal_entry(), value)
+
+
+@pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), float("-inf")])
+def test_a_decimal_setting_refuses_bool_nan_and_infinity(value):
+    with pytest.raises(_registry().InvalidValue):
+        _registry().validate_value(_decimal_entry(), value)
