@@ -270,7 +270,7 @@ Not applicable yet: no task is past Ready.
 
 | Id | Obligation | Owner | Evidence / status | Blocks |
 |---|---|---|---|---|
-| `EXT-19-1` | F-02 (#11) merged into `develop`, and `develop` merged into `feature/F-03-settings-registry`: the F-03 migration revises F-02's, and T1, T3 and T4 use F-02's roles, branding, licence and default-roles mechanism | Product Owner (merge), coordinator (branch update) | open | implementation |
+| `EXT-19-1` | F-02 (#11) merged into `develop`, and `develop` merged into `feature/F-03-settings-registry`: the F-03 migration revises F-02's, and T1, T3 and T4 use F-02's roles, branding, licence and default-roles mechanism | Product Owner (merge), coordinator (branch update) | met: F-02 squash-merged into `develop` as `db51217` (PR #18, 2026-12-16); `develop` merged into `feature/F-03-settings-registry` as `336f684`; Alembic head on `develop` is F-02's `b3f1c2a9d0e4` | implementation |
 
 ## Execution recommendation
 
