@@ -38,7 +38,12 @@ export function SettingItem({
     setError(null)
     client.setQueryData<SettingEntry[]>(queryKey, (old) => old?.map((e) => (e.key === next.key ? next : e)))
   }
-  const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : String(err))
+  const fail = (err: unknown) => {
+    setError(err instanceof ApiError ? err.message : String(err))
+    // Someone else changed the setting: reload the area, so the row shows their change and the
+    // next save sends the current version (Verify R6).
+    if (err instanceof ApiError && err.status === 409) void client.invalidateQueries({ queryKey })
+  }
   const save = useMutation({
     mutationFn: (value: unknown) =>
       api<SettingEntry>(`/admin/settings/${entry.key}`, { method: 'PUT', json: { value, version: entry.version, ...body } }),
@@ -79,7 +84,12 @@ export function SettingItem({
     control = <SettingText>{formatValue(entry, entry.value)}</SettingText>
   } else {
     control = (
-      <Control entry={entry} disabled={!editable || save.isPending} error={error ?? undefined} onSave={(v) => save.mutate(v)} />
+      <Control
+        entry={entry}
+        disabled={!editable || save.isPending}
+        error={error ?? undefined}
+        onSave={(v, failed) => save.mutate(v, { onError: failed })}
+      />
     )
   }
 
@@ -96,6 +106,9 @@ export function SettingItem({
   )
 }
 
+/** Saves a value; ``failed`` runs when the server refuses this save. */
+type SaveValue = (value: unknown, failed?: () => void) => void
+
 function Control({
   entry,
   disabled,
@@ -105,7 +118,7 @@ function Control({
   entry: SettingEntry
   disabled: boolean
   error?: string
-  onSave: (value: unknown) => void
+  onSave: SaveValue
 }) {
   const { type, label } = entry
   if (type === 'bool') {
@@ -155,25 +168,29 @@ function Draft({
   entry: SettingEntry
   disabled: boolean
   error?: string
-  onSave: (value: unknown) => void
+  onSave: SaveValue
 }) {
   const shown = entry.value === null || entry.value === undefined ? '' : String(entry.value)
   const [draft, setDraft] = useState(shown)
   const [local, setLocal] = useState<string | null>(null)
   const sent = useRef<string | null>(null) // Enter, then leaving the field, saves once
+  // A refused save (409, 422) forgets what was sent, so the same value can be saved again.
+  const failed = () => {
+    sent.current = null
+  }
 
   const commit = () => {
     if (draft === shown || draft === sent.current) return
     sent.current = draft
     const text = entry.type === 'text' ? draft : draft.trim()
     if (text === '') {
-      if (entry.nullable) onSave(null)
+      if (entry.nullable) onSave(null, failed)
       else setLocal('A value is required.')
       return
     }
     setLocal(null)
-    if (entry.type === 'int') onSave(Number(text))
-    else onSave(text) // decimals as text (no rounding on the way), times as HH:MM, texts as typed
+    if (entry.type === 'int') onSave(Number(text), failed)
+    else onSave(text, failed) // decimals as text (no rounding on the way), times as HH:MM, texts as typed
   }
   const common = {
     label: entry.label,
