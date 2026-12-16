@@ -5,9 +5,9 @@ F-04-T02; PRD #25 req. 3; tech spec #25 §Architecture req. 3, Open architecture
   it was not given.
 - Rates are added with an effective date and never edited. ``rate_on`` gives the active rate with
   the latest date on or before a day. A rate cannot be dated before today (that would change the
-  rate that was in force on a past day); a rate dated today or later may be withdrawn (a typing
-  mistake), a rate whose date has passed may not (409 ``rate_in_use``). Bills store the amount they
-  used (F-11), so no saved bill changes (inv#10).
+  rate that was in force on a past day); a rate dated after today may be withdrawn (a typing
+  mistake), a rate dated today or earlier is in force and may not (409 ``rate_in_use``). Bills
+  store the amount they used (F-11), so no saved bill changes (inv#10).
 - Required details are replaced as a set with the treatment's ``version``: an item sent with its id
   updates that row, a row left out is deactivated (never deleted), an item without an id is added.
 
@@ -103,7 +103,7 @@ def _rate_out(rate: ProcedureRate, today: date) -> dict[str, Any]:
         "amount": output(rate.amount),
         "effective_from": rate.effective_from.isoformat(),
         "is_active": rate.is_active,
-        "may_withdraw": rate.is_active and rate.effective_from >= today,
+        "may_withdraw": rate.is_active and rate.effective_from > today,
     }
 
 
@@ -178,7 +178,7 @@ def withdraw_rate(
     check_version(rate, version)
     today = local_today(db, actor.organisation_id)
     if rate.is_active:
-        if rate.effective_from < today:
+        if rate.effective_from <= today:  # rate_on already uses it today
             raise Conflict(
                 "This rate is already in force: add a new rate from a later date instead.",
                 code="rate_in_use",

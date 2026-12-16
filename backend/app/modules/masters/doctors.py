@@ -11,7 +11,8 @@
   booking are F-08's.
 - The user link is kept on the user (``app_user.doctor_id``): one user per doctor and one doctor per
   user; the user must be one the actor may see (F-02's rule), so another organisation's user is
-  answered like a missing one.
+  answered like a missing one. While the link is held by a user the actor cannot see, they may not
+  relink or clear it (409 ``user_link_hidden``): nothing of a user outside their reach changes.
 
 Every write sends the doctor's ``version`` and moves it (inv#11), so a form holding the old one is
 outdated. Writes need the doctor master's write rule, reads its read rule (403 otherwise). Every
@@ -242,8 +243,11 @@ def replace_schedule(
 # --- The user link --------------------------------------------------------------------------------
 
 
-def _linked_users(db: Session, doctor_id: int) -> list[AppUser]:
-    return list(db.scalars(select(AppUser).where(AppUser.doctor_id == doctor_id)))
+def _linked_users(db: Session, actor: Actor, doctor_id: int) -> list[AppUser]:
+    """Every user of the organisation linked to the doctor, seen by the actor or not: the caller
+    decides what of them may be shown or changed (F-02's visibility rule, ``_seen``)."""
+    query = scoped(select(AppUser), AppUser, actor).where(AppUser.doctor_id == doctor_id)
+    return list(db.scalars(query))
 
 
 def _seen(db: Session, actor: Actor, user: AppUser) -> bool:
@@ -255,7 +259,7 @@ def _seen(db: Session, actor: Actor, user: AppUser) -> bool:
 
 
 def _user_out(db: Session, actor: Actor, doctor: Any) -> dict[str, Any]:
-    users = _linked_users(db, doctor.id)
+    users = _linked_users(db, actor, doctor.id)
     seen = [u for u in users if _seen(db, actor, u)]
     return {
         "version": doctor.version,
@@ -288,7 +292,15 @@ def set_user_link(
             raise Conflict(
                 "This user is already linked to another doctor.", code="user_already_linked", field="user_id"
             )
-    for linked in _linked_users(db, doctor.id):
+    linked_users = _linked_users(db, actor, doctor.id)
+    if any(not _seen(db, actor, linked) for linked in linked_users):
+        raise Conflict(
+            "This doctor is linked to a user outside your branches: an administrator of every branch "
+            "can change the link.",
+            code="user_link_hidden",
+            field="user_id",
+        )
+    for linked in linked_users:
         if user is None or linked.id != user.id:
             linked.doctor_id = None
     db.flush()
