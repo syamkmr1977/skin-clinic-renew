@@ -15,6 +15,7 @@ from app.modules.auth.models import AuthSession, IdempotencyRequest
 from app.modules.files.models import StoredFile
 from app.modules.notifications.models import Notification
 from app.modules.org.models import Branch, Department, Organisation
+from app.modules.settings.models import NumberSeries, NumberSeriesCounter, SettingValue
 
 __all__ = [
     "AppUser",
@@ -25,10 +26,13 @@ __all__ = [
     "Department",
     "IdempotencyRequest",
     "Notification",
+    "NumberSeries",
+    "NumberSeriesCounter",
     "Organisation",
     "Permission",
     "Role",
     "RolePermission",
+    "SettingValue",
     "UserBranch",
     "UserDepartment",
     "StoredFile",

@@ -158,3 +158,26 @@ describe('gallery: components added in Verify repair R5', () => {
     expect(screen.getByText('Page 2 of 3 · 120 entries')).toBeInTheDocument()
   })
 })
+
+describe('gallery: components added in F-03', () => {
+  it('shows the setting rows, the switch and the tabs', async () => {
+    render(
+      <MemoryRouter>
+        <GalleryPage />
+      </MemoryRouter>,
+    )
+    for (const title of ['Setting rows', 'Switch and tabs']) {
+      expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
+    }
+    const sw = screen.getByRole('switch', { name: 'Sample switch' })
+    expect(sw).not.toBeChecked()
+    await userEvent.click(sw)
+    expect(sw).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Disabled switch' })).toBeDisabled()
+    const tabs = screen.getByRole('navigation', { name: 'Sample tabs' })
+    expect(within(tabs).getByRole('link', { name: 'First tab' })).toHaveAttribute('aria-current', 'page')
+    expect(within(tabs).getByRole('link', { name: 'Second tab' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByText('Later stage')).toBeInTheDocument()
+    expect(screen.getByText('Set by the server installation')).toBeInTheDocument()
+  })
+})

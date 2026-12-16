@@ -14,6 +14,7 @@ from app.modules.files.routes import router as files_router
 from app.modules.health.routes import router as health_router
 from app.modules.notifications.routes import router as notifications_router
 from app.modules.org.routes import router as org_router
+from app.modules.settings.routes import router as settings_router
 
 API_PREFIX = "/api/v1"
 
@@ -38,5 +39,6 @@ def create_app() -> FastAPI:
     api.include_router(access_router)
     api.include_router(activity_router)
     api.include_router(notifications_router)
+    api.include_router(settings_router)
     app.include_router(api)
     return app
