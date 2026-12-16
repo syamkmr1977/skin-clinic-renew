@@ -94,7 +94,9 @@ def _number(value: Any, kind: str) -> int | Decimal:
         if isinstance(value, bool) or not isinstance(value, int):
             raise InvalidValue("Enter a whole number.")
         return value
-    if isinstance(value, bool) or not isinstance(value, (int, str, Decimal)):
+    # A JSON number arrives as float: converting through its shortest text form keeps 12.5 as
+    # Decimal("12.5"), with no binary error (Verify R1). NaN and infinity are refused below.
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
         raise InvalidValue("Enter a number.")
     try:
         number = Decimal(str(value).strip())
