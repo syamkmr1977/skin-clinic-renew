@@ -274,3 +274,33 @@ def test_gst_rate_percent_is_unique(client, admin):
     assert _create(client, admin, "gst-rates", {"name": "18%", "percent": "18"}).status_code == 201
     r = _create(client, admin, "gst-rates", {"name": "Eighteen", "percent": "18.000"})
     assert r.status_code == 409 and r.json()["error"]["field"] == "percent"
+
+
+def test_reactivated_branch_gets_the_series_of_categories_added_while_it_was_inactive(
+    client, admin, db, world
+):
+    """Tech spec #25 decision 5: every active branch always has every active category's series,
+    including a branch reactivated after categories were added (review finding F1 on #30)."""
+    from app.modules.settings.numbering import next_number
+
+    branch = world.branches[1]
+    shown = client.get(f"{ADMIN}/branches/{branch.id}", headers=admin).json()
+    r = client.patch(
+        f"{ADMIN}/branches/{branch.id}", headers=admin, json={"version": shown["version"], "is_active": False}
+    )
+    assert r.status_code == 200, r.text
+    assert (
+        _create(client, admin, "bill-categories", {"code": "WHL", "name": "Invented While"}).status_code
+        == 201
+    )
+    assert branch.id not in _series_branches(db, world.organisation.id, "bill.WHL")
+
+    r = client.patch(
+        f"{ADMIN}/branches/{branch.id}",
+        headers=admin,
+        json={"version": r.json()["version"], "is_active": True},
+    )
+    assert r.status_code == 200, r.text
+    assert branch.id in _series_branches(db, world.organisation.id, "bill.WHL")
+    number = next_number(db, organisation_id=world.organisation.id, branch_id=branch.id, key="bill.WHL")
+    assert number.endswith("00001") and f"{branch.code}/WHL/" in number
