@@ -89,8 +89,9 @@ new bills only.
     for simple lists, an edit form for rich masters (doctor, treatment, medicine, supplier, referral
     agent, corporate discount), deactivate and reactivate, "Used in" counts, locked values marked,
     and Import. The menu shows the screen only to users with the masters permission; the server
-    checks every action (inv#3). Loading, empty and error states; keyboard access; desktop, tablet
-    and mobile widths; screenshots beside the prototype for sign-off (inv#13).
+    checks every action (inv#3). Loading, empty and error states; keyboard access; responsive at
+    every width, with browser tests and sign-off screenshots beside the prototype at desktop width
+    (Product Owner decision 7744215012 on #11: tablet in one later pass, mobile web paused) (inv#13).
 11. **Isolation.** Masters belong to the organisation; doctor branches and timings follow the
     user's branches (inv#2). No master of one organisation is read or changed by another.
 
