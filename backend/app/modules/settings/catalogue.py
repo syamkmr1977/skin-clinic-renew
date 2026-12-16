@@ -18,7 +18,8 @@ BILLING = "admin.settings.billing"
 REPORTS = "admin.settings.reports"
 
 PAPER = ("A4", "A5")
-# The prints of Master PRD §10.1 whose paper size is a setting.
+# The prints of Master PRD §10.1 (10.1.1 to 10.1.7), each with its own paper size: A4 or A5
+# (REQ-PRT-003), A4 by default.
 PRINTS: tuple[tuple[str, str], ...] = (
     ("consultation_bill", "Consultation bill"),
     ("procedure_bill", "Procedure bill"),
@@ -26,6 +27,7 @@ PRINTS: tuple[tuple[str, str], ...] = (
     ("consolidated_bill", "Consolidated bill"),
     ("receipt", "Receipt"),
     ("case_sheet", "Case sheet"),
+    ("package_estimate", "Package estimate"),
     ("package_receipt", "Package receipt"),
     ("consent_form", "Consent form"),
     ("refund_note", "Refund note"),
@@ -64,7 +66,7 @@ _ENTRIES: list[SettingDef] = [
     *(
         _org(f"print.paper.{code}", "organisation", f"Paper size: {label.lower()}",
              f"Paper size of the {label.lower()} print.", "choice", "A4",
-             choices=PAPER if code == "pharmacy_bill" else ("A4",))
+             choices=PAPER)
         for code, label in PRINTS
     ),
     _org("print.declaration_text", "organisation", "Declaration text on bills",

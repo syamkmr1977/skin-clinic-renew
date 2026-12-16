@@ -210,7 +210,9 @@ def test_a5_is_accepted_for_every_print(client, admin, db, world):
 def test_any_other_paper_size_is_refused(client, admin, db, world):
     for code in ("consultation_bill", "pharmacy_bill", "package_estimate", "outside_note"):
         for value in ("A3", "a5", "Letter", "", 5, None):
-            r = client.put(f"{SETTINGS}/print.paper.{code}", headers=admin, json={"value": value, "version": None})
+            r = client.put(
+                f"{SETTINGS}/print.paper.{code}", headers=admin, json={"value": value, "version": None}
+            )
             assert r.status_code == 422 and _err(r) == "setting_invalid", (code, value, r.status_code, r.text)
         assert _printing().paper_size(db, world.organisation.id, code) == "A4"
 
@@ -221,7 +223,9 @@ def test_paper_size_of_an_unknown_print_raises(db, world):
 
 
 def test_paper_size_is_per_organisation(client, admin, db, world, other_world):
-    r = client.put(f"{SETTINGS}/print.paper.pharmacy_bill", headers=admin, json={"value": "A5", "version": None})
+    r = client.put(
+        f"{SETTINGS}/print.paper.pharmacy_bill", headers=admin, json={"value": "A5", "version": None}
+    )
     assert r.status_code == 200, r.text
     printing = _printing()
     assert printing.paper_size(db, world.organisation.id, "pharmacy_bill") == "A5"
@@ -237,7 +241,12 @@ def test_declaration_and_terms_are_organisation_text_settings(client, admin, db,
     org = world.organisation.id
     for key in ("print.declaration_text", "print.terms_text"):
         entry = CATALOGUE[key]
-        assert (entry.type, entry.scope, entry.stage, entry.default) == ("text", "organisation", "built", None)
+        assert (entry.type, entry.scope, entry.stage, entry.default) == (
+            "text",
+            "organisation",
+            "built",
+            None,
+        )
     texts = _printing().footer_texts(db, org)
     assert (texts.declaration, texts.terms) == (None, None)
     for key, value in (
@@ -268,7 +277,9 @@ def test_nothing_of_the_header_is_stored_twice():
     assert set(owners) == {"organisation", "branch"}, owners
     for table in Base.metadata.tables.values():
         names = {c.name for c in table.columns}
-        assert not {n for n in names if "paper" in n or "declaration" in n or n.startswith("terms")}, table.name
+        assert not {n for n in names if "paper" in n or "declaration" in n or n.startswith("terms")}, (
+            table.name
+        )
 
 
 # --- AC4: isolation and permissions (adversarial) ------------------------------------------------

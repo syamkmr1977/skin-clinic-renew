@@ -82,3 +82,21 @@ class NumberSeriesOut(BaseModel):
     next_number: int
     preview: str
     version: int | None
+
+
+# --- Print header (F-03-T04) ----------------------------------------------------------------------
+
+
+class PrintHeaderOut(BaseModel):
+    """The resolved print header of a branch, for the preview on Admin › Settings."""
+
+    model_config = ConfigDict(from_attributes=True)
+    branch_id: int
+    name: str
+    logo_file_id: int | None
+    header_lines: list[str]
+    address: str | None
+    phone: str | None
+    email: str | None
+    gstin: str | None
+    drug_licence_numbers: str | None

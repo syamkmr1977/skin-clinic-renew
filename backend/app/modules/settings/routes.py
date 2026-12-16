@@ -8,6 +8,9 @@ they loaded (inv#11); a repeated first value changes nothing.
 Number series (F-03-T03): listed with ``admin.settings.view``, changed with
 ``admin.settings.manage``; a series of another organisation or a branch the user cannot see answers
 404 (inv#2).
+
+Print header (F-03-T04): the resolved header of a branch, with ``admin.settings.view``; a branch of
+another organisation or one the user cannot see answers 404 (inv#2).
 """
 
 from fastapi import APIRouter, Depends
@@ -16,11 +19,12 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.permissions import require
 from app.core.request_context import Actor
-from app.modules.settings import numbering, service
+from app.modules.settings import numbering, printing, service
 from app.modules.settings.schemas import (
     AreaOut,
     NumberSeriesChange,
     NumberSeriesOut,
+    PrintHeaderOut,
     SettingChange,
     SettingOut,
     SettingReset,
@@ -95,3 +99,10 @@ def change_number_series(
     )
     db.commit()
     return entry
+
+
+@router.get("/print/header", response_model=PrintHeaderOut)
+def get_print_header(
+    branch_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)
+) -> printing.PrintHeader:
+    return printing.header_for(db, actor, branch_id)
