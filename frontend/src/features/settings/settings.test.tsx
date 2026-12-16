@@ -302,7 +302,7 @@ describe('target picker', () => {
       on('PUT', '/admin/settings/test.branch_count', () => json(200, { ...PROCEDURES[0], value: 30, source: 'own', version: 1 })),
     )
     renderApp('/admin/settings?tab=procedures')
-    const branch = await screen.findByRole('combobox', { name: 'Branch' })
+    const branch = await screen.findByRole('combobox', { name: 'Values for branch' })
     await userEvent.selectOptions(branch, '11')
     const row = await waitFor(() => {
       const r = rowOf('Branch count')

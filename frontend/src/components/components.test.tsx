@@ -71,7 +71,7 @@ describe('shared components', () => {
 
 describe('gallery: components added in F-02', () => {
   it('shows the data table, filter bar, checkbox, select and dialog', () => {
-    render(<GalleryPage />)
+    render(<GalleryPage />, { wrapper: MemoryRouter })
     for (const title of ['Data table', 'Filter bar', 'Checkbox and select', 'Dialog']) {
       expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
     }
@@ -81,7 +81,7 @@ describe('gallery: components added in F-02', () => {
   })
 
   it('filter bar narrows the sample rows and marks the pressed chip', async () => {
-    render(<GalleryPage />)
+    render(<GalleryPage />, { wrapper: MemoryRouter })
     const table = screen.getByRole('table', { name: 'Sample rows' })
     const before = within(table).getAllByRole('row').length
     const chips = screen.getByRole('group', { name: 'Filter' })
@@ -95,7 +95,7 @@ describe('gallery: components added in F-02', () => {
   })
 
   it('dialog opens with focus inside, closes on Escape and returns focus', async () => {
-    render(<GalleryPage />)
+    render(<GalleryPage />, { wrapper: MemoryRouter })
     const open = screen.getByRole('button', { name: 'Open a dialog' })
     await userEvent.click(open)
     const dialog = screen.getByRole('dialog', { name: 'Sample dialog' })
@@ -109,7 +109,7 @@ describe('gallery: components added in F-02', () => {
 
 describe('gallery: components added in Verify repair R5', () => {
   it('shows the panel, banner, form text and hover row', () => {
-    render(<GalleryPage />)
+    render(<GalleryPage />, { wrapper: MemoryRouter })
     expect(screen.getByRole('heading', { name: 'Panel, banner and form text' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Welcome, Sample' })).toBeInTheDocument()
     expect(screen.getByText('Inside a panel')).toBeInTheDocument()
@@ -120,7 +120,7 @@ describe('gallery: components added in Verify repair R5', () => {
   })
 
   it('opens and closes the screen cover', async () => {
-    render(<GalleryPage />)
+    render(<GalleryPage />, { wrapper: MemoryRouter })
     await userEvent.click(screen.getByRole('button', { name: 'Open a screen cover' }))
     // jsdom has no showModal, so the cover is not "open" there: find it through its heading.
     const title = screen.getByRole('heading', { name: 'Sample cover', hidden: true })

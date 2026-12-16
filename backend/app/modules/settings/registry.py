@@ -7,8 +7,16 @@ changes it, and whether its feature is built yet (``stage``). Values set by the 
 
 ``check_catalogue`` and ``scan_setting_keys`` are the registry check: the tests fail on an
 inconsistent entry and on a key read through ``get_setting`` that is not declared.
+
+A setting read without an organisation (the per-address sign-in limit, the backup job, the
+bootstrap command's password rule) is ``installation_only``: it is shown read-only on Admin ›
+Settings ("Set by the server installation") and cannot be changed per organisation, because an
+organisation value would be silently ignored (Product Owner decision 7760574233).
+``scan_unscoped_reads`` and ``check_installation_reads`` make the registry check fail when such a
+setting is changeable.
 """
 
+import ast
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -69,6 +77,8 @@ class SettingDef:
     stage: str = "built"
     feature: str | None = None  # the feature that builds a Later-stage setting, for example "F-11"
     role_combine: str | None = None  # role scope: "max" = the highest value is the most generous
+    # Read without an organisation (server-wide): shown read-only, never stored per organisation.
+    installation_only: bool = False
 
     @property
     def secret(self) -> bool:
@@ -185,6 +195,10 @@ def _entry_problems(name: str, defn: SettingDef, permissions: Mapping[str, Any])
         problems.append(f"{name}: role_combine is only for role-scoped settings")
     if defn.secret and defn.stage == "built":
         problems.append(f"{name}: a secret setting cannot be built before encryption exists (F-24)")
+    if defn.installation_only and defn.scope != "organisation":
+        problems.append(f"{name}: an installation setting is read for the whole server (organisation scope)")
+    if defn.installation_only and defn.stage != "built":
+        problems.append(f"{name}: an installation setting is read by built code (stage built)")
     if defn.type in ("choice",) and not defn.choices:
         problems.append(f"{name}: a choice setting lists its choices")
     if defn.type in TYPES and not defn.secret:
@@ -223,3 +237,54 @@ def scan_setting_keys(root: Path, files: Iterable[Path] | None = None) -> dict[s
             line = text.count("\n", 0, match.start()) + 1
             found.setdefault(match.group(2), []).append(f"{path.relative_to(root)}:{line}")
     return found
+
+
+def _is_get_setting(func: ast.expr) -> bool:
+    return (isinstance(func, ast.Name) and func.id == "get_setting") or (
+        isinstance(func, ast.Attribute) and func.attr == "get_setting"
+    )
+
+
+def _without_organisation(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "organisation_id":
+            return isinstance(kw.value, ast.Constant) and kw.value.value is None
+        if kw.arg is None:  # **kwargs: cannot tell, treat as scoped
+            return False
+    return True
+
+
+def scan_unscoped_reads(root: Path, files: Iterable[Path] | None = None) -> dict[str, list[str]]:
+    """Every literal key read through ``get_setting`` without an organisation under ``root``."""
+    found: dict[str, list[str]] = {}
+    for path in sorted(files if files is not None else root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and _is_get_setting(node.func) and node.args):
+                continue
+            first = node.args[0]
+            if (
+                isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and _without_organisation(node)
+            ):
+                found.setdefault(first.value, []).append(f"{path.relative_to(root)}:{node.lineno}")
+    return found
+
+
+def check_installation_reads(
+    entries: Mapping[str, SettingDef], unscoped: Mapping[str, Iterable[str]]
+) -> list[str]:
+    """Problems where a setting read without an organisation could be changed per organisation."""
+    problems: list[str] = []
+    for key, where in sorted(unscoped.items()):
+        defn = entries.get(key)
+        places = ", ".join(where)
+        if defn is None:
+            problems.append(f"{key}: read without an organisation ({places}) but not in the registry")
+        elif not defn.installation_only:
+            problems.append(
+                f"{key}: read without an organisation ({places}), so it must be installation_only "
+                "(an organisation value would be ignored)"
+            )
+    return problems

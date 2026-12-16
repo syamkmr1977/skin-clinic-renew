@@ -828,7 +828,11 @@ def test_setting_value_target_must_match_the_scope(db, world):
 # Read by the server for every organisation at once (the per-address sign-in limit, the backup job,
 # the bootstrap command's password rule): an organisation value would be silently ignored, so they
 # are shown read-only with "Set by the server installation" and cannot be changed per organisation.
-INSTALLATION_KEYS = ("security.sign_in_attempts_per_minute", "backup.keep_sets", "security.password_min_length")
+INSTALLATION_KEYS = (
+    "security.sign_in_attempts_per_minute",
+    "backup.keep_sets",
+    "security.password_min_length",
+)
 
 
 def _has_installation_flag() -> bool:
@@ -876,7 +880,9 @@ def test_decision_b_put_and_reset_on_installation_settings_answer_409_and_store_
         assert r.status_code == 409 and _err(r) == "setting_installation_only", (key, r.text)
         assert _get(key, organisation_id=world.organisation.id, db=db) == default, key
     stored = db.scalar(
-        select(func.count()).select_from(models.SettingValue).where(models.SettingValue.key.in_(INSTALLATION_KEYS))
+        select(func.count())
+        .select_from(models.SettingValue)
+        .where(models.SettingValue.key.in_(INSTALLATION_KEYS))
     )
     assert stored == 0
     audited = db.scalar(
