@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, delete, func, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.errors import Conflict
 from app.core.request_context import Actor
@@ -432,6 +433,81 @@ def test_ac3_a_simultaneous_identical_first_save_is_a_repeat(engine):
 
 def test_ac3_a_simultaneous_different_first_save_is_refused_as_stale(engine):
     assert _first_save_race(engine, same_values=False) == {"second": "stale_record"}
+
+
+def test_ac3_simultaneous_opposite_reset_rule_switches_both_finish(engine):
+    """Verify R4: two changes of one series that switch the reset rule in opposite directions (one
+    read the series before a third change committed, one after) lock the same two counters. They
+    must lock them in one order: both finish, one may be refused as stale, neither deadlocks."""
+    with (
+        _committed_branch(engine) as (org_id, branch_id),
+        _own_session(engine) as setup,
+        _own_session(engine) as first,
+        _own_session(engine) as second,
+        _own_session(engine) as holder,
+    ):
+        numbering = _numbering()
+        series = numbering.ensure_series(setup, organisation_id=org_id, branch_id=branch_id, key="patient")
+        numbering.next_number(setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR)
+        series.pattern, series.reset_rule = "{fy}/{number}", "financial_year"
+        setup.flush()
+        numbering.next_number(setup, organisation_id=org_id, branch_id=branch_id, key="patient", at=MID_YEAR)
+        setup.commit()  # both counters exist: "" and the financial year
+        stale_copy = second.get_one(NumberSeries, series.id)  # the second change read it now ...
+        assert stale_copy.reset_rule == "financial_year"
+        series.reset_rule = "never"  # ... before this change committed
+        setup.commit()
+        current_version = series.version
+
+        holder.execute(  # hold both counters, so both changes queue on their first lock
+            select(NumberSeriesCounter.id)
+            .where(NumberSeriesCounter.series_id == series.id)
+            .with_for_update()
+        ).all()
+
+        outcome: dict[str, str] = {}
+
+        def change(name: str, session: Session, reset_rule: str, version: int, pids: list[int],
+                   ready: threading.Event) -> None:  # fmt: skip
+            try:
+                pids.append(_pid(session))
+                ready.set()
+                numbering.update_series(
+                    session, _actor(org_id), branch_id=branch_id, key="patient",
+                    pattern="{fy}/{number}", padding=0, reset_rule=reset_rule, next_number=None,
+                    version=version, at=MID_YEAR,
+                )  # fmt: skip
+                session.commit()
+                outcome[name] = "committed"
+            except Conflict as exc:
+                session.rollback()
+                outcome[name] = exc.code
+            except StaleDataError:
+                session.rollback()
+                outcome[name] = "stale_record"
+            except Exception as exc:
+                session.rollback()
+                outcome[name] = repr(exc)
+
+        workers = []
+        for name, session, rule, version in (
+            ("first", first, "financial_year", current_version),
+            ("second", second, "never", stale_copy.version),
+        ):
+            pids: list[int] = []
+            ready = threading.Event()
+            worker = threading.Thread(
+                target=change, args=(name, session, rule, version, pids, ready), daemon=True
+            )
+            worker.start()
+            workers.append(worker)
+            assert _waits_on_a_lock(engine, ready, pids), f"the {name} change did not wait: {outcome}"
+        holder.rollback()
+        for worker in workers:
+            worker.join(JOIN_SECONDS)
+        assert not any(w.is_alive() for w in workers), "a change never finished"
+        assert set(outcome.values()) <= {"committed", "stale_record"}, outcome
+        assert "committed" in outcome.values(), outcome
 
 
 # --- AC3: administration (raise only, audited, format for the next number) -----------------------
