@@ -408,6 +408,30 @@ def _update_role(ctx: Ctx) -> None:
         )
 
 
+# Activity history (audit/routes.py, F-21-T02): read-only search of the audit log.
+
+
+def _activity(ctx: Ctx) -> None:
+    foreign_rows = set(
+        ctx.db.scalars(select(AuditLog.id).where(AuditLog.organisation_id == ctx.foreign.organisation.id))
+    )
+    assert foreign_rows, "the other organisation has audit rows to hide"
+    body = ctx.ok("GET", f"{API}/activity?page_size=200").json()
+    assert body["total"] >= 1 and not {r["id"] for r in body["items"]} & foreign_rows
+    for query in (
+        f"table=branch&record_id={ctx.foreign.branch.id}",
+        f"user_id={ctx.foreign.user.id}",
+        f"branch_id={ctx.foreign.branch.id}",
+    ):
+        assert ctx.ok("GET", f"{API}/activity?{query}").json()["total"] == 0, query
+
+
+def _activity_options(ctx: Ctx) -> None:
+    body = ctx.ok("GET", f"{API}/activity/options").json()
+    assert not {u["id"] for u in body["users"]} & ctx.foreign.ids("user")
+    assert not {b["id"] for b in body["branches"]} & ctx.foreign.ids("branch")
+
+
 CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("GET", "/api/v1/admin/branches"): _list_branches,
     ("GET", "/api/v1/admin/branches/options"): _branch_options,
@@ -436,11 +460,13 @@ CASES: dict[tuple[str, str], Callable[[Ctx], None]] = {
     ("POST", "/api/v1/admin/roles"): _create_role,
     ("PUT", "/api/v1/admin/roles/matrix"): _save_matrix,
     ("PATCH", "/api/v1/admin/roles/{role_id}"): _update_role,
+    ("GET", "/api/v1/admin/activity"): _activity,
+    ("GET", "/api/v1/admin/activity/options"): _activity_options,
 }
 
 
 def _admin_routes() -> set[tuple[str, str]]:
-    """(method, full path) of every F-02 admin route, read from the application's route table."""
+    """(method, full path) of every admin route (F-02, F-21), read from the application's route table."""
     found: set[tuple[str, str]] = set()
     for ctx in iter_route_contexts(create_app().routes):
         route = ctx.original_route
