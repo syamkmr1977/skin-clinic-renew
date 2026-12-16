@@ -1160,7 +1160,7 @@ Every rate, limit, interval, switch and text the system uses is a setting. The s
 | Organisation and print | Clinic type | Clinic | tbl_Hospital |
 | Organisation and print | Declaration and terms text on bills | Current text | Current print layouts |
 | ➕ Organisation and print | GSTIN, drug licence numbers | Entered on the master review | New |
-| Organisation and print | Paper size per print (each print of §10.1 on its own, the package estimate and the package receipt included) | A4 or A5 for every print, default A4 | Current print layouts; Product Owner decision on issue #19 (comment 7761814044) |
+| Organisation and print | Paper size per print | A4 or A5 for every print (each print of §10.1 on its own, the package estimate and the package receipt included), default A4 | Current print layouts; Product Owner decision on issue #19 (comment 7761814044) |
 | ➕ Organisation and print | Time zone | Asia/Kolkata | New |
 | Numbering | Patient number format | Branch code + running number, never reset | Tbl_Codes |
 | Numbering | Bill series per bill category, receipt, purchase and item code series | Continue after the current last numbers | Tbl_Codes |
