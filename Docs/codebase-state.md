@@ -59,7 +59,7 @@ Nothing is in production yet. Everything below runs in development only (API 803
 
 - **Notifications (F-21-T01):** table `notification` (organisation- and branch-scoped, one row per
   recipient, not audited); migration `c7e5a1f0b921`. The ten kinds of REQ-NTF-001 and §9 with their
-  target roles and owning features (`notifications/kinds.py`); `notify(...)` to users or to a role
+  target roles and the features that raise them (`notifications/kinds.py`); `notify(...)` to users or to a role
   within a branch (only active, unblocked users who can see the branch). Bell API
   `/api/v1/notifications`: my list (unread first, paged), unread count with the refresh interval,
   mark read, mark all read; both marks are safe to repeat. No feature raises a notification yet:

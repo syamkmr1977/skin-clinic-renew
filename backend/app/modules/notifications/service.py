@@ -9,6 +9,7 @@ The bell reads go through ``scoped`` and the recipient: a user sees only their o
 in their organisation and branches (inv#2). Marking read is safe to repeat.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,11 +34,17 @@ def enabled(organisation_id: int) -> bool:
     return bool(get_setting(SWITCH, organisation_id=organisation_id))
 
 
+# One leading "/" (not "//"), then only the printable ASCII characters of a URL path, query and
+# fragment. No whitespace or control character: browsers drop tab, CR and LF before resolving a URL,
+# so "/\t/x.example" would open another site. No backslash, which browsers read as "/".
+_IN_APP_PATH = re.compile(r"/(?!/)[A-Za-z0-9\-._~!$&'()*+,;=:@%/?#]*")
+
+
 def _check_link(link: str | None) -> str | None:
     """A screen path inside the application: starts with one '/', never another site."""
     if link is None:
         return None
-    if not link.startswith("/") or link.startswith("//") or "\\" in link or len(link) > LINK_LEN:
+    if len(link) > LINK_LEN or not _IN_APP_PATH.fullmatch(link):
         raise ValueError("A notification link must be a path inside the application, such as /admin/users")
     return link
 
@@ -113,6 +120,8 @@ def notify(
     branch = db.get(Branch, branch_id)
     if branch is None or branch.organisation_id != organisation_id:
         raise ValueError("The branch does not belong to this organisation")
+    if not branch.is_active:
+        raise ValueError("The branch is inactive")
     ids = list(user_ids)
     if role is None and not ids:
         role = spec.role
@@ -192,11 +201,12 @@ def list_mine(db: Session, actor: Actor, *, page: int, page_size: int) -> Page:
 
 
 def mark_read(db: Session, actor: Actor, notification_id: int) -> Notification:
-    """Mark one of the user's own notifications read. Another user's or organisation's answers 404."""
+    """Mark one of the user's own notifications read. Another user's or organisation's answers 404.
+    While the switch is off it changes nothing, as the list and the count show nothing."""
     row = db.scalar(_mine(actor).where(Notification.id == notification_id))
     if row is None:
         raise NotFound("Notification not found.")
-    if row.read_at is None:
+    if row.read_at is None and enabled(actor.organisation_id):
         row.read_at = datetime.now(UTC)
         db.flush()
     return row

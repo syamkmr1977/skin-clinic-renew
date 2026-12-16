@@ -98,7 +98,6 @@ def test_kinds_of_req_ntf_001_and_section_9_are_declared_with_their_role():
     for code, kind in kinds.items():
         assert kind.role in seeded, code
         assert kind.label and kind.raised_by, code  # a readable name and the feature that raises it
-        assert not hasattr(kind, "owner"), code
 
 
 # --- AC1: notify ---------------------------------------------------------------------------------
@@ -313,7 +312,7 @@ def test_synthetic_notifications_are_invented_and_reach_only_the_user(db, world,
     assert sum(r.read_at is not None for r in rows) == 1
 
 
-# --- Settings switch notifications.in_app_enabled (Product Owner decision on #29) ----------------
+# --- Settings switch notifications.in_app_enabled (decision on issue #29) ------------------------
 
 
 @pytest.fixture

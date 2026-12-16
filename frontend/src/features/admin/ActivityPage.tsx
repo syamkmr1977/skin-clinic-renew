@@ -116,7 +116,7 @@ export function ActivityPage() {
               columns={[
                 { key: 'when', header: 'When', cell: (r) => <span className="whitespace-nowrap">{formatDateTime(r.occurred_at)}</span> },
                 { key: 'user', header: 'User', cell: (r) => r.user_name ?? 'System' },
-                { key: 'branch', header: 'Branch', cell: (r) => r.branch_code ?? 'All branches' },
+                { key: 'branch', header: 'Branch', cell: (r) => r.branch_code ?? 'No branch' },
                 { key: 'type', header: 'Activity', cell: (r) => <Badge tone={tone(r)}>{r.type_label}</Badge> },
                 { key: 'record', header: 'Record', cell: (r) => r.record_label ?? '—' },
                 {

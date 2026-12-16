@@ -3,7 +3,7 @@
 REQ-NTF-001 (the bell for patient arrived, procedure queued, procedure completed, prescription
 submitted, report uploaded) and Master PRD §9 (approvals waiting, discounts above the limit,
 reports ready, overdue follow-ups, low stock). F-21 raises none of them: the feature that owns the
-event calls ``notify`` when it is built (``owner``). ``role`` is the seeded role code
+event calls ``notify`` when it is built (``raised_by``). ``role`` is the seeded role code
 (``app.modules.access.defaults.SEEDED_ROLES``) that ``notify`` addresses when the caller names no
 users and no other role; role codes survive a rename by the administrator.
 """
@@ -16,7 +16,7 @@ class NotificationKind:
     code: str
     label: str
     role: str
-    owner: str
+    raised_by: str
     source: str
 
 
