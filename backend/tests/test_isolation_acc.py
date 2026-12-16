@@ -597,14 +597,37 @@ def _print_header(ctx: Ctx) -> None:
 
 
 # Masters (masters/routes.py, F-04-T1). Each case runs against a simple list, a rich master and a
-# pharmacy master; the other organisation's rows are made through its own administrator.
+# pharmacy master, and (F-04-T2) every clinical and pharmacy master, supplier and geography list;
+# the other organisation's rows are made through its own administrator.
 
 MASTERS = f"{API}/masters"
 MASTER_SAMPLES = {
     "payment-modes": {"name": "Zeta Pay Mode", "code": "ZPM"},
     "tax-rates": {"name": "Zeta Tax Rate", "cgst_pct": "9", "sgst_pct": "9"},
     "purchase-types": {"name": "Zeta Purchase Type"},
+    # F-04-T2: the clinical and pharmacy masters, suppliers and geography.
+    "diagnosis-keywords": {"name": "Zeta Keyword"},
+    "document-types": {"name": "Zeta Document Type", "applies_to": "Zeta Applies"},
+    "investigation-categories": {"name": "Zeta Lab Group"},
+    "investigations": {"name": "Zeta Investigation", "rate": "10.00"},
+    "clinical-fields": {"label": "Zeta Vital", "field_type": "number"},
+    "item-categories": {"name": "Zeta Item Category", "code": "ZIC"},
+    "item-brands": {"name": "Zeta Brand"},
+    "units": {"name": "Zeta Unit"},
+    "shelves": {"name": "Zeta Shelf"},
+    "generic-names": {"name": "Zeta Generic"},
+    "countries": {"name": "Zeta Country"},
+    "states": {"name": "Zeta State", "gst_state_code": "93"},
+    "places": {"name": "Zeta Place"},
+    "cities": {"name": "Zeta City"},
+    "medicines": {"name": "Zeta Medicine", "item_code": "ZMED-1"},
+    "suppliers": {"name": "Zeta Supplier", "code": "ZSUP"},
 }
+
+
+def _marker(body: dict[str, Any]) -> str:
+    """The display text of a sample (a clinical field has a label instead of a name)."""
+    return str(body.get("name") or body["label"])
 
 
 def _foreign_masters(ctx: Ctx) -> dict[str, Any]:
@@ -616,7 +639,7 @@ def _foreign_masters(ctx: Ctx) -> dict[str, Any]:
         r = ctx.client.post(f"{MASTERS}/{master}", headers={**headers, **_key()}, json=body)
         assert r.status_code == 201, r.text
         made[master] = r.json()
-        ctx.foreign.markers.append(body["name"])
+        ctx.foreign.markers.append(_marker(body))
     return made
 
 
@@ -639,7 +662,7 @@ def _list_master(ctx: Ctx) -> None:
     for master, row in foreign.items():
         listed = ctx.ok("GET", f"{MASTERS}/{master}?status=all").json()
         assert row["id"] not in {r["id"] for r in listed["items"]}
-        found = ctx.ok("GET", f"{MASTERS}/{master}?q={quote(MASTER_SAMPLES[master]['name'])}").json()
+        found = ctx.ok("GET", f"{MASTERS}/{master}?q={quote(_marker(MASTER_SAMPLES[master]))}").json()
         assert found == {"items": [], "total": 0}
 
 
@@ -647,7 +670,7 @@ def _create_master(ctx: Ctx) -> None:
     # The other organisation's names are free in this one: the new rows are ours alone. Our own
     # row echoes the shared name, so the names stop being markers; ORGB's other text still is.
     foreign = _foreign_masters(ctx)
-    names = {body["name"] for body in MASTER_SAMPLES.values()}
+    names = {_marker(body) for body in MASTER_SAMPLES.values()}
     ctx.foreign.markers[:] = [m for m in ctx.foreign.markers if m not in names]
     for master, body in MASTER_SAMPLES.items():
         record = _foreign_row(ctx, master, foreign[master]["id"])
