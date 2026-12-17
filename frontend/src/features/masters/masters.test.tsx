@@ -133,7 +133,7 @@ function mastersApi(...overrides: Route[]) {
     signedIn(),
     on('GET', '/admin/masters', () => json(200, CATALOGUE)),
     list('payment-modes', page(PAYMENT_ROWS)),
-    list('gst-rates', page([row(21, { name: '18%', code: null, percent: '18.000', sort_order: null })])),
+    list('gst-rates', page([row(21, { name: 'Standard slab', code: null, percent: '18.000', sort_order: null })])),
     list('corporate-discounts', page(CORPORATE_ROWS)),
     list('doctors', page(DOCTOR_ROWS)),
     list('treatments', page(TREATMENT_ROWS)),
@@ -261,7 +261,7 @@ describe('Masters page: picker and simple lists', () => {
   it('asks for the required extra fields of a simple list when adding inline', async () => {
     const fetch = mastersApi(on('POST', '/admin/masters/gst-rates', () => json(201, row(22, { name: '5%', code: null, percent: '5.000', sort_order: null }))))
     renderApp('/admin/masters?m=gst-rates')
-    await within(await screen.findByRole('table', { name: 'GST rates' })).findByText('18%')
+    await within(await screen.findByRole('table', { name: 'GST rates' })).findByText('Standard slab')
     const form = screen.getByRole('form', { name: 'Add a value' })
     await userEvent.type(within(form).getByRole('textbox', { name: 'New value' }), '5%')
     await userEvent.type(within(form).getByRole('textbox', { name: 'Percent' }), '5')
