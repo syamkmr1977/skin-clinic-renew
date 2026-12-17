@@ -1003,16 +1003,17 @@ def _event(db: Session, actor: Actor, action: str, patient: Patient, after: dict
 def close(db: Session, actor: Actor, patient_id: int, body: CloseIn) -> dict[str, Any]:
     """Close the patient as a duplicate of ``kept_patient_id`` (409 when the switch is off, the
     record is already closed or has records closed into it, or the kept patient is the same record,
-    closed, inactive or not found among the actor's clinic patients)."""
-    if not close_duplicates_on(db, actor.organisation_id):
-        raise Conflict(
-            "Closing duplicate patients is switched off in Settings.", code="close_duplicates_disabled"
-        )
+    closed, inactive or not found among the actor's clinic patients). A patient the actor cannot see
+    answers 404 whatever the switch: visibility is checked first (Verify R4)."""
     kept_id = body.kept_patient_id
     rows = _locked(db, actor, {patient_id} if kept_id is None else {patient_id, kept_id})
     patient = rows.get(patient_id)
     if patient is None:
         raise NotFound("Record not found.")
+    if not close_duplicates_on(db, actor.organisation_id):
+        raise Conflict(
+            "Closing duplicate patients is switched off in Settings.", code="close_duplicates_disabled"
+        )
     if patient.closed_into_id is not None:
         raise Conflict("This patient was closed as a duplicate.", code="patient_closed")
     check_version(patient, body.version)
