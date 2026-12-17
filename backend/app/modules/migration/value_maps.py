@@ -18,6 +18,7 @@ inner spaces collapsed, case-folded):
 F-02 and F-04 homes, are built with the loaders (T3).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,6 +37,12 @@ class ValueMapKind:
     target_model: Any  # a master with ``name`` (and optionally ``system_code``)
     not_a_value: frozenset[str] = frozenset()  # normalised old values that map to nothing
     empty_as: str | None = None  # the value an empty old value maps to
+    # The values an old value may be proposed to (normalised name -> id); default: every value of
+    # the target master, locked values also by their default name.
+    candidates: Callable[[RunContext], dict[str, int]] | None = None
+    # False: an old value that matches nothing is left without a target (``proposed_by`` none)
+    # instead of becoming a new master value (for example ``role_template``).
+    create_missing: bool = True
 
 
 def normalise(value: Any) -> str:
@@ -94,7 +101,7 @@ def _collect(ctx: RunContext, kind: ValueMapKind) -> dict[str, tuple[str, int, s
 def build_value_map(ctx: RunContext, kind: ValueMapKind) -> dict[str, int]:
     """Collect, propose and store the value map of ``kind``; returns its counts."""
     db, model = ctx.db, kind.target_model
-    names = _names(ctx, model)
+    names = kind.candidates(ctx) if kind.candidates is not None else _names(ctx, model)
     found = _collect(ctx, kind)
     counts: dict[str, int] = {"values": len(found)}
 
@@ -153,7 +160,7 @@ def _propose(
         key, display = normalise(kind.empty_as), kind.empty_as
     if key in names:
         return names[key], False, "rule"
-    if not display or len(display) > NAME_LEN:
+    if not kind.create_missing or not display or len(display) > NAME_LEN:
         return None, False, "none"
     record = kind.target_model(organisation_id=ctx.organisation_id, name=display, is_active=True)
     ctx.db.add(record)

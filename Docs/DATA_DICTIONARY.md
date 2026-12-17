@@ -249,6 +249,7 @@ A department or section of a branch (REQ-ACC-001). Source: Tbl_Department (9.13.
 |---|---|---|---|---|---|
 | code | VARCHAR(30) | no |  | Unique in the branch |  |
 | name | VARCHAR(150) | no |  |  | Tbl_Department.department |
+| is_payment_head | BOOLEAN | no |  |  | Tbl_Department.paymentheadstatus |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |

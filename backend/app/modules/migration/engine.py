@@ -19,7 +19,7 @@ reasons and log lines hold table and column names, legacy keys, new record ids a
 because the database's text can quote values.
 
 The contract later loaders (T2, T3, F-22) use: ``RunContext``, ``Section``, ``upsert_by_legacy``,
-``ensure_legacy_master``, ``archive_row`` and ``resolve``.
+``adopt``, ``ensure_legacy_master``, ``archive_row`` and ``resolve``.
 """
 
 import base64
@@ -205,6 +205,33 @@ def upsert_by_legacy(
     return record, outcome
 
 
+def adopt(ctx: RunContext, record: Any, legacy_table: str, legacy_id: Any) -> None:
+    """Map an existing record, matched by a rule of its own (the run's organisation, a branch by its
+    code), to a source row, so ``upsert_by_legacy`` then finds and updates it instead of adding
+    one. Its legacy trace is set when it has none."""
+    key = _key(legacy_id)
+    target_table = record.__tablename__
+    if _map_row(ctx.db, ctx.organisation_id, legacy_table, key, target_table) is not None:
+        return
+    if getattr(record, "legacy_id", None) is None:
+        record.legacy_source, record.legacy_table, record.legacy_id = LEGACY_SOURCE, legacy_table, key
+    ctx.db.add(
+        MigrationMap(
+            organisation_id=ctx.organisation_id,
+            legacy_source=LEGACY_SOURCE,
+            legacy_table=legacy_table,
+            legacy_key=key,
+            target_table=target_table,
+            target_id=record.id,
+            first_run_id=ctx.run.id,
+            last_run_id=ctx.run.id,
+        )
+    )
+    ctx.db.flush()
+    ctx.masters_changed = True
+    ctx.count(legacy_table, "matched")
+
+
 def ensure_legacy_master(
     ctx: RunContext, model: Any, legacy_table: str, code: Any, values: dict[str, Any]
 ) -> Any:
@@ -300,7 +327,8 @@ def archive_tables(ctx: RunContext) -> None:
         ctx.db.flush()
 
 
-# The load order (REQ-MIG-109, masters part). T2 and T3 add their loaders after the archive.
+# The engine's own section: every row read is archived first. The full load order, with the loaders
+# of each A.1 section after it, is ``loaders.LOAD_ORDER`` (the default of ``run_migration``).
 SECTIONS: list[Section] = [Section("archive", archive_tables)]
 
 
@@ -365,7 +393,11 @@ def run_migration(
     permissions = operator_permissions(db, organisation_id, operator_id)
     if RUN_PERMISSION not in permissions:
         raise RunRefused("The operator must be an active user of the organisation holding migration.manage.")
-    chosen = SECTIONS if sections is None else sections
+    if sections is None:
+        from app.modules.migration.loaders import LOAD_ORDER
+
+        sections = LOAD_ORDER
+    chosen = sections
 
     # The lock is held on a connection of its own, so the run's commits do not release it.
     lock = db.get_bind().engine.connect()

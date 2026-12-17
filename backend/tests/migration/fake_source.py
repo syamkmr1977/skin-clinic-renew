@@ -14,6 +14,7 @@ from app.modules.migration.inventory import DATA_TABLES, EMPTY_TABLES
 from app.modules.migration.source import SqliteReader
 
 PASSWORD_SENTINEL = "SENTINEL-PW-7731"
+PASSWORD_SENTINEL_2 = "SENTINEL-PW-8842"
 API_KEY_SENTINEL = "SENTINEL-KEY-2290"
 
 # Invented rows of a few A.1 tables (column names from Appendix A.1).
@@ -40,6 +41,12 @@ ROWS: dict[str, list[dict[str, Any]]] = {
         {"id": 1, "department": "Invented Dermatology", "paymentheadstatus": 1},
         {"id": 2, "department": "Invented Pharmacy", "paymentheadstatus": 0},
     ],
+    # 9.13.3: user types become roles; "Admin" and "Doctor" match seeded roles, the third does not.
+    "tbl_Usertype": [
+        {"utypeid": 1, "utype": "Admin"},
+        {"utypeid": 2, "utype": "Doctor"},
+        {"utypeid": 3, "utype": "Invented Desk Role"},
+    ],
     "tbl_Login": [
         {
             "uid": 7,
@@ -55,7 +62,92 @@ ROWS: dict[str, list[dict[str, Any]]] = {
             "employeestatus": "No",
             "empid": "",
             "password": PASSWORD_SENTINEL,
-        }
+        },
+        {
+            "uid": 8,
+            "username": "invented.doctor",
+            "name": "Invented Doctor One",
+            "usertype": 2,
+            "status": "Active",
+            "photopath": "",
+            "lastlog": "1900-01-01 00:00:00",
+            "docid": 1,
+            "docname": "Invented Doctor One",
+            "branchid": 1,
+            "employeestatus": "Yes",
+            "empid": "E-INV-8",
+            "password": PASSWORD_SENTINEL_2,
+        },
+        {
+            "uid": 9,
+            "username": "invented.desk",
+            "name": "Invented Desk",
+            "usertype": 3,
+            "status": "Inactive",
+            "photopath": "",
+            "lastlog": "",
+            "docid": 0,
+            "docname": "",
+            "branchid": 1,
+            "employeestatus": "No",
+            "empid": "",
+            "password": "",
+        },
+    ],
+    # 9.13.5: the second doctor's fee breaks a rule (negative), so it is loaded inactive and listed.
+    "Tbl_Doctor": [
+        {
+            "id": 1,
+            "docname": "Invented Doctor One",
+            "designation": "Invented Consultant",
+            "department": 1,
+            "consultationcharge": "500.00",
+            "freeconsdays": 7,
+            "regfees": "100.50",
+            "regduration": 365,
+            "conscomsn": "10.5",
+            "procecomsn": "5",
+            "photopath": "",
+            "addedby": 7,
+            "addedon": "2025-05-01 09:30:00",
+            "branchid": 1,
+        },
+        {
+            "id": 2,
+            "docname": "Invented Doctor Two",
+            "designation": "",
+            "department": 2,
+            "consultationcharge": "-5.00",
+            "freeconsdays": 0,
+            "regfees": "0",
+            "regduration": 0,
+            "conscomsn": "0",
+            "procecomsn": "0",
+            "photopath": "",
+            "addedby": 7,
+            "addedon": "2025-05-02 09:30:00",
+            "branchid": 1,
+        },
+    ],
+    "Tbl_AppointmentSettings": [
+        {
+            "id": 1,
+            "docid": 1,
+            "day": "Monday",
+            "starttime": "1900-01-01 10:00:00",
+            "endtime": "1900-01-01 13:00:00",
+            "duration": 15,
+            "branchid": 1,
+        },
+        {
+            "id": 2,
+            "docid": 1,
+            "day": "Thursday",
+            "starttime": "16:00",
+            "endtime": "18:30",
+            "duration": 20,
+            "branchid": 1,
+        },
     ],
     "Tbl_GSTper": [
         {"id": 1, "gstpercent": "12.00", "status": "Active"},
