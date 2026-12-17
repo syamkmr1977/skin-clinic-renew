@@ -518,20 +518,20 @@ def test_a_role_template_mapped_after_a_trial_is_applied_once(db, world, source)
         m.old_value: m
         for m in db.scalars(select(MigrationValueMap).where(MigrationValueMap.kind == "role_template"))
     }
-    reception = world.roles["reception"]
-    maps["Invented Desk Role"].target_id = reception.id
+    template = world.roles["manager"]  # a seeded role with default grants
+    maps["Invented Desk Role"].target_id = template.id
     maps["Invented Desk Role"].reviewed_by = world.users["admin"].id
     maps["Invented Desk Role"].reviewed_at = datetime.now(UTC)
     db.flush()
     third, _ = _run(db, world, source)
     assert third.status == "succeeded", third.stop_reason
     assert _issues(third, "role_template_unmatched") == []
-    assert _role_codes(db, desk_role.id) == _role_codes(db, reception.id) != set()
+    assert _role_codes(db, desk_role.id) == _role_codes(db, template.id) != set()
     # Copied once: a grant an administrator removes, or a template changed later, is not re-copied.
     admin_role = _legacy_role(db, "1")
     grants = db.scalars(select(RolePermission).where(RolePermission.role_id == desk_role.id)).all()
     grants[0].is_active = False
-    maps["Admin"].target_id = reception.id
+    maps["Admin"].target_id = template.id
     maps["Admin"].reviewed_at = datetime.now(UTC)
     db.flush()
     admin_codes = _active_codes(db, admin_role.id)
