@@ -332,6 +332,14 @@ def reset_setting(db: Session, actor: Actor, key: str, *, version: int | None, t
     db.flush()
 
 
+# --- Loading a value from the migration (F-05) ----------------------------------------------------
+
+
+def load_setting_value(db: Session, *, organisation_id: int, key: str, value: Any, target: Target) -> str:
+    """Stub (F-05-T2): replaced by the implementation."""
+    return "unchanged"
+
+
 # --- Listing for the screen -----------------------------------------------------------------------
 
 

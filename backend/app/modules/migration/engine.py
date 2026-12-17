@@ -300,7 +300,8 @@ def archive_tables(ctx: RunContext) -> None:
         ctx.db.flush()
 
 
-# The load order (REQ-MIG-109, masters part). T2 and T3 add their loaders after the archive.
+# The engine's own section: every row read is archived first. The full load order, with the loaders
+# of each A.1 section after it, is ``loaders.LOAD_ORDER`` (the default of ``run_migration``).
 SECTIONS: list[Section] = [Section("archive", archive_tables)]
 
 
@@ -365,7 +366,11 @@ def run_migration(
     permissions = operator_permissions(db, organisation_id, operator_id)
     if RUN_PERMISSION not in permissions:
         raise RunRefused("The operator must be an active user of the organisation holding migration.manage.")
-    chosen = SECTIONS if sections is None else sections
+    if sections is None:
+        from app.modules.migration.loaders import LOAD_ORDER
+
+        sections = LOAD_ORDER
+    chosen = sections
 
     # The lock is held on a connection of its own, so the run's commits do not release it.
     lock = db.get_bind().engine.connect()
