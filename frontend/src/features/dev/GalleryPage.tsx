@@ -39,6 +39,7 @@ export function GalleryPage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [dialog, setDialog] = useState(false)
+  const [fullDialog, setFullDialog] = useState(false)
   const [cover, setCover] = useState(false)
   const [notes, setNotes] = useState(SAMPLE_NOTES)
   const [samplePage, setSamplePage] = useState(1)
@@ -192,7 +193,10 @@ export function GalleryPage() {
         <Card>
           <CardHead title="Dialog" />
           <CardBody>
-            <Button onClick={() => setDialog(true)}>Open a dialog</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => setDialog(true)}>Open a dialog</Button>
+              <Button onClick={() => setFullDialog(true)}>Open the full-width dialog</Button>
+            </div>
           </CardBody>
         </Card>
       </div>
@@ -370,6 +374,11 @@ export function GalleryPage() {
           }
         >
           <TextField label="Sample field" />
+        </Dialog>
+      ) : null}
+      {fullDialog ? (
+        <Dialog full title="Sample full-width dialog" onClose={() => setFullDialog(false)} footer={<Button onClick={() => setFullDialog(false)}>Close</Button>}>
+          <TextField label="Sample wide field" />
         </Dialog>
       ) : null}
     </>
