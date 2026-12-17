@@ -71,7 +71,7 @@ const SLIP = {
   },
   paper_size: 'A5', visit_id: 502, patient_id: 101, patient_number: 'RA-000101', title: null, full_name: 'Test Patient One',
   age: 36, gender: 'Female', mobile: '+919000000001', visit_number: 'OP000013', visited_at: '2026-12-17T05:00:00Z',
-  visit_date: '2026-12-17', doctor: 'Dr. Test Doctor', department: 'Test Department', visit_type: 'Consultation',
+  visit_date: '2026-12-17', visit_time: '10:30', doctor: 'Dr. Test Doctor', department: 'Test Department', visit_type: 'Consultation',
   registration_fee_due: '200.00', registration_fee_note: null, consultation_fee_due: '500.00', consultation_fee_note: null,
 }
 const CHARGES = {
@@ -512,8 +512,8 @@ describe('after a visit is opened', () => {
 })
 
 describe('OP slip', () => {
-  async function slipOpen() {
-    receptionApi(FULL, on('POST', '/patients/101/visits', () => json(201, { visit: { id: 502 }, slip: SLIP })))
+  async function slipOpen(slip = SLIP) {
+    receptionApi(FULL, on('POST', '/patients/101/visits', () => json(201, { visit: { id: 502 }, slip })))
     renderApp('/reception/register')
     await userEvent.click(await screen.findByRole('button', { name: 'New visit for Test Patient One' }))
     const dialog = await screen.findByRole('dialog', { name: 'New visit · Test Patient One' })
@@ -531,6 +531,12 @@ describe('OP slip', () => {
       expect(slip).toHaveTextContent(text)
     }
     expect(slip.querySelector('[data-paper="A5"]')).not.toBeNull()
+  })
+
+  it("prints the server's branch-local date and time, not the browser's zone (Verify R7)", async () => {
+    // A branch at UTC+4 (invented): 18:15 UTC is 22:15 there, whatever zone this browser is in.
+    const slip = await slipOpen({ ...SLIP, visited_at: '2026-12-17T18:15:00Z', visit_date: '2026-12-17', visit_time: '22:15' })
+    expect(slip).toHaveTextContent('17 Dec 2026 · 10:15 pm')
   })
 
   it('prints through the browser', async () => {

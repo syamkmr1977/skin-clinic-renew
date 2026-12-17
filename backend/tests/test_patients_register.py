@@ -763,6 +763,18 @@ def test_the_op_slip_has_the_print_header_and_paper_size(
     assert slip["visit_date"] == datetime.now(ZoneInfo(world.branches[0].time_zone)).date().isoformat()
 
 
+def test_the_op_slip_gives_the_date_and_time_in_the_branch_zone(client, db, world, admin, doctor):
+    """The slip's date and time are the branch's wall clock, worked out by the server, so the printed
+    pair belongs together whatever the browser's zone (Verify R7; review #48 F2)."""
+    a1 = world.branches[0]
+    a1.time_zone = "Pacific/Kiritimati"  # UTC+14: 11:30 UTC on 16 Dec is 01:30 on 17 Dec there
+    p = _patient(db, a1, "ZQX0035", "Invented Slip Person", "+919000023501")
+    v = _visit(db, p, doctor, "ZQ-35", datetime(2026, 12, 16, 11, 30, tzinfo=UTC))
+    r = client.get(f"{API}/visits/{v.id}/slip", headers=admin)
+    assert r.status_code == 200, r.text
+    assert (r.json()["visit_date"], r.json().get("visit_time")) == ("2026-12-17", "01:30")
+
+
 # --- Permissions and isolation (AC6) --------------------------------------------------------------
 
 
