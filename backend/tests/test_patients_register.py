@@ -447,6 +447,10 @@ def test_a_similar_name_with_the_same_estimated_birth_year_is_listed(
 def test_the_same_mobile_check_cannot_be_switched_off(client, db, world, admin, gender, doctor, set_setting):
     """Product Owner decision S2: always on; the setting is not read and stays Later stage."""
     assert CATALOGUE["registration.mobile_duplicate_check"].stage == "later"
+    # Its help says so, not "never blocks" (Verify R10; review #46 F6).
+    help_text = CATALOGUE["registration.mobile_duplicate_check"].help
+    assert "never blocks" not in help_text
+    assert "always runs the same-mobile check" in help_text and "not read" in help_text
     set_setting("registration.mobile_duplicate_check", "off", organisation_id=world.organisation.id)
     _patient(db, world.branches[0], "ZQX0004", "Invented Third Person", "+919000020001")
     r = _register(client, admin, _body(gender, doctor))
