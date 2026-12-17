@@ -216,7 +216,8 @@ def test_the_t1_routes_exist_and_search_text_never_travels_in_a_url():
 
 def test_search_by_get_with_the_text_in_the_url_is_not_offered(client, admin):
     r = client.get(f"{SEARCH}?q=anitha", headers=admin)
-    assert r.status_code == 405
+    # "search" is not a patient id: no route serves a search in the URL.
+    assert r.status_code in (405, 422) and "items" not in r.text
 
 
 def test_routes_without_the_permission_answer_403(client, db, world, made):
@@ -281,7 +282,7 @@ def test_search_wildcards_in_the_text_are_literal(client, db, world, admin):
     _patient(db, a1, "ORGA100022", "Invented Under_score", "+919000010022")
     assert _numbers(_search(client, admin, "%")) == []
     assert _numbers(_search(client, admin, "under_")) == ["ORGA100022"]
-    assert _numbers(_search(client, admin, "r_score")) == []
+    assert _numbers(_search(client, admin, "inven_ed")) == []  # "_" is not a wildcard
 
 
 def test_search_by_mobile_digits(client, db, world, admin):
@@ -654,7 +655,9 @@ def test_an_outside_location_patient_is_not_readable_here(client, db, world, adm
     assert client.get(f"{API}/patients/{patient.id}/visits", headers=admin).status_code == 404
 
 
-def test_no_name_or_mobile_reaches_the_log(client, db, world, admin, caplog):
+def test_no_name_or_mobile_reaches_the_log(client, db, world, admin, caplog, monkeypatch):
+    # Alembic's logging set-up at the start of the test run disables loggers that exist already.
+    monkeypatch.setattr(logging.getLogger("app.request"), "disabled", False)
     a1 = world.branches[0]
     patient = _patient(db, a1, "ORGA100211", SECRET_NAME, SECRET_MOBILE, dob=date(1980, 1, 1))
     caplog.set_level(logging.DEBUG)

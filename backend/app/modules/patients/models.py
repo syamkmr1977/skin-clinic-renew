@@ -104,9 +104,7 @@ class Visit(CoreColumns, BranchScoped, LegacyTrace, Base):
     consultation_fee_due: Mapped[Decimal] = mapped_column(Money, nullable=False, server_default="0")
     registration_fee_due: Mapped[Decimal] = mapped_column(Money, nullable=False, server_default="0")
     consultation_fee_note: Mapped[str | None] = mapped_column(String(NOTE_LEN), comment="free_revisit")
-    registration_fee_note: Mapped[str | None] = mapped_column(
-        String(NOTE_LEN), comment="registration_valid"
-    )
+    registration_fee_note: Mapped[str | None] = mapped_column(String(NOTE_LEN), comment="registration_valid")
 
     __table_args__ = table_args(
         "visit",

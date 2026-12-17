@@ -86,6 +86,11 @@ TABLE_LABELS: dict[str, str] = {
     "user_branch": "User branch",
     "user_department": "User department",
     "stored_file": "File",
+    # F-06: patients and visits.
+    "patient": "Patient",
+    "visit": "Visit",
+    "patient_ledger": "Patient opening balance",
+    "patient_document": "Patient document",
 }
 
 
