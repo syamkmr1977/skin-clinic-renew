@@ -291,7 +291,7 @@ def test_the_valid_gst_rates_come_from_the_setting(db, world, source, set_settin
     run, _ = _run(db, world, source)
     assert not _by_legacy(db, world, GstRate, "Tbl_GSTper", 1).is_active  # 12 is no longer valid
     assert _by_legacy(db, world, GstRate, "Tbl_GSTper", 2).is_active
-    assert {i["legacy_id"] for i in _issues(run, "invalid_gst_rate", "Tbl_GSTper")} == {"1", "3"}
+    assert {i["legacy_id"] for i in _issues(run, "invalid_gst_rate", "Tbl_GSTper")} == {"1", "3", "4"}
 
 
 def test_an_empty_required_name_is_loaded_as_missing_inactive_and_listed(db, world, source):
