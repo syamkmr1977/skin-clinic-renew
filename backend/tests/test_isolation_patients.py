@@ -353,6 +353,20 @@ def test_every_patients_route_has_an_isolation_case():
     assert routes == set(CASES), {"without a case": routes - set(CASES), "stale cases": set(CASES) - routes}
 
 
+def test_route_discovery_follows_the_patients_router_not_a_path_prefix(monkeypatch):
+    """A route of the module outside /patients, /visits and /reception still needs a case (Verify R5;
+    review #47 F2)."""
+    from app.modules.patients.routes import router
+
+    monkeypatch.setattr(router, "routes", list(router.routes))
+
+    def probe() -> dict[str, str]:
+        return {}
+
+    router.add_api_route("/elsewhere/probe", probe, methods=["GET"])
+    assert ("GET", f"{API}/elsewhere/probe") in _module_routes()
+
+
 @pytest.fixture
 def made(db, world):
     return Synthetic(db, seed=1).masters(world)
