@@ -39,7 +39,7 @@ def _code_taken(db: Session, organisation_id: int, code: str) -> bool:
 def next_item_code(db: Session, organisation_id: int) -> str:
     """The next ``item_code`` number not already used by a medicine of the organisation. Taken in
     the caller's transaction, before the medicine row is added (``next_number`` flushes)."""
-    limit = Medicine.__table__.c.item_code.type.length
+    limit: int | None = getattr(Medicine.__table__.c.item_code.type, "length", None)
     for _ in range(_MAX_SKIPS):
         code = next_number(db, organisation_id=organisation_id, branch_id=None, key=ITEM_CODE_SERIES)
         if limit is not None and len(code) > limit:
