@@ -1,5 +1,6 @@
-"""Request shapes of the patients API (F-06-T1). Search and duplicate-check text travel in these
-bodies, never in a URL (tech spec #44 §Security)."""
+"""Request shapes of the patients API (F-06-T1, F-06-T2). Search and duplicate-check text travel in
+these bodies, never in a URL (tech spec #44 §Security). Every free-text field refuses control
+characters with 422 naming the field, without repeating the value (review #45 F1)."""
 
 import unicodedata
 from datetime import date
@@ -8,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.models.base import NAME_LEN
+from app.modules.patients.models import TITLE_LEN
 from app.modules.patients.rules import MAX_AGE
 
 # Technical guards on the size of one request, not business values.
@@ -43,3 +45,73 @@ class DuplicatesIn(BaseModel):
     date_of_birth: date | None = None
     age: int | None = Field(default=None, ge=0, le=MAX_AGE)
     exclude_patient_id: int | None = None
+
+
+# --- Registration, edit, visits and the charges preview (F-06-T2) ---------------------------------
+
+# Technical guard on one free-text field, not a business value.
+MAX_TEXT_LEN = 2000
+_LINE_BREAKS = frozenset("\n\r\t")
+
+
+def _no_control_characters_but_lines(value: str | None) -> str | None:
+    """As ``PlainText``, but line breaks and tabs are allowed (address, comments)."""
+    if value is not None and any(unicodedata.category(ch) == "Cc" and ch not in _LINE_BREAKS for ch in value):
+        raise ValueError("Remove the control characters from this field.")
+    return value
+
+
+LinesText = Annotated[str, AfterValidator(_no_control_characters_but_lines)]
+
+
+class VisitIn(BaseModel):
+    """The visit to open: the doctor (required, checked by the service so the message names it),
+    the department (default: the doctor's at the branch) and the visit type (default: the locked
+    value ``consultation``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    doctor_id: int | None = None
+    department_id: int | None = None
+    appointment_type_id: int | None = None
+
+
+class PatientFields(BaseModel):
+    """The patient's details. Required fields are checked by the service, which names the first one
+    missing ("Gender is required"; REQ-REG-008)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: PlainText | None = Field(default=None, max_length=TITLE_LEN)
+    full_name: PlainText | None = Field(default=None, max_length=NAME_LEN)
+    mobile: PlainText | None = Field(default=None, max_length=MAX_PHONE_LEN)
+    alternate_phone: PlainText | None = Field(default=None, max_length=MAX_PHONE_LEN)
+    date_of_birth: date | None = None
+    age: int | None = Field(default=None, ge=0, le=MAX_AGE)
+    gender_id: int | None = None
+    email: PlainText | None = Field(default=None, max_length=NAME_LEN)
+    address: LinesText | None = Field(default=None, max_length=MAX_TEXT_LEN)
+    country_id: int | None = None
+    notes: LinesText | None = Field(default=None, max_length=MAX_TEXT_LEN)
+    enquiry_source_id: int | None = None
+    referral_agent_id: int | None = None
+    referred_by: PlainText | None = Field(default=None, max_length=NAME_LEN)
+    # Save although possible duplicates were listed (AC-REG-01): the user confirmed a new patient.
+    confirm_new: bool = False
+
+
+class RegisterIn(PatientFields):
+    visit: VisitIn = Field(default_factory=VisitIn)
+
+
+class PatientEditIn(PatientFields):
+    """Only the fields sent are changed; ``version`` is the copy the screen loaded (inv#11)."""
+
+    version: int | None = None
+
+
+class ChargesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    doctor_id: int | None = None
+    patient_id: int | None = None

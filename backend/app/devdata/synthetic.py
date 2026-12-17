@@ -242,11 +242,9 @@ class Synthetic:
     def patients(self, world: SyntheticWorld, *, count: int = 12) -> list[Any]:
         """Invented patients of the first branch, each with one or two past visits to the first
         doctor working there (F-06-T1; run after ``masters``). Patient numbers come from the
-        branch's patient series; the visit numbers are invented until F-06-T2 adds the OP series.
+        branch's patient series, the visit numbers from its OP number series (F-06-T2).
         Returns the patients made."""
         from datetime import UTC, datetime, timedelta
-
-        from sqlalchemy import func
 
         from app.modules.masters.models.doctors import Doctor, DoctorBranch
         from app.modules.masters.models.lists import AppointmentType, Gender
@@ -270,9 +268,6 @@ class Synthetic:
             select(AppointmentType.id).where(
                 AppointmentType.organisation_id == org.id, AppointmentType.system_code == "consultation"
             )
-        )
-        visit_count = int(
-            self.db.scalar(select(func.count()).select_from(Visit).where(Visit.branch_id == branch.id)) or 0
         )
         now = datetime.now(UTC)
         made: list[Any] = []
@@ -299,13 +294,14 @@ class Synthetic:
             if doctor is None:
                 continue
             for back in range(1 + i % 2):
-                visit_count += 1
                 self.db.add(
                     Visit(
                         organisation_id=org.id,
                         branch_id=branch.id,
                         patient_id=patient.id,
-                        visit_number=f"{branch.code}-INV{visit_count:05d}",
+                        visit_number=next_number(
+                            self.db, organisation_id=org.id, branch_id=branch.id, key="visit"
+                        ),
                         visited_at=now - timedelta(days=3 * (count - i) + 30 * back),
                         doctor_id=doctor.id,
                         department_id=doctor.department_id,

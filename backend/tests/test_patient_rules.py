@@ -171,3 +171,72 @@ def test_age_and_date_of_birth_agree():
 )
 def test_the_same_date_of_birth(first, first_est, second, second_est, expected):
     assert rules.same_birth(first, first_est, second, second_est) is expected
+
+
+# --- The charges rule (F-06-T2; task #46 AC5; PRD #44 req. 7; tech spec #44 charges rule; Product
+# Owner decision S1: counted per doctor, an empty or 0 validity charges the registration fee only
+# at the first visit to that doctor, empty or 0 free revisit days always charge) ------------------
+
+TODAY = date(2026, 12, 17)
+D = __import__("decimal").Decimal
+
+
+def _fees(consult="500.00", free=7, reg="200.00", validity=365) -> rules.DoctorFees:
+    return rules.DoctorFees(
+        consultation_fee=None if consult is None else D(consult),
+        free_consultation_days=free,
+        registration_fee=None if reg is None else D(reg),
+        registration_validity_days=validity,
+    )
+
+
+def _earlier(days_ago: int, consult="500.00", reg="0.00") -> rules.EarlierVisit:
+    from datetime import timedelta
+
+    return rules.EarlierVisit(TODAY - timedelta(days=days_ago), D(consult), D(reg))
+
+
+@pytest.mark.parametrize(
+    ("fees", "earlier", "expected"),
+    [
+        # A first visit to the doctor: both charged.
+        (_fees(), [], ("500.00", None, "200.00", None)),
+        # A free revisit inside the window (inclusive of its last day), charged outside it.
+        (_fees(), [_earlier(0, reg="200.00")], ("0.00", "free_revisit", "0.00", "registration_valid")),
+        (_fees(), [_earlier(5)], ("0.00", "free_revisit", "200.00", None)),
+        (_fees(), [_earlier(7)], ("0.00", "free_revisit", "200.00", None)),
+        (_fees(), [_earlier(8)], ("500.00", None, "200.00", None)),
+        # A free revisit does not start a new window: only a charged consultation counts.
+        (_fees(), [_earlier(2, consult="0.00"), _earlier(9)], ("500.00", None, "200.00", None)),
+        # Empty or 0 free revisit days: the consultation is always charged.
+        (_fees(free=None), [_earlier(1)], ("500.00", None, "200.00", None)),
+        (_fees(free=0), [_earlier(0)], ("500.00", None, "200.00", None)),
+        # Registration validity: inside (inclusive) and outside the window; only a charged fee counts.
+        (_fees(), [_earlier(365, reg="200.00")], ("500.00", None, "0.00", "registration_valid")),
+        (_fees(), [_earlier(366, reg="200.00")], ("500.00", None, "200.00", None)),
+        (_fees(), [_earlier(30, reg="0.00"), _earlier(400, reg="200.00")], ("500.00", None, "200.00", None)),
+        # Empty or 0 validity: the fee only at the first visit to that doctor, whatever came before.
+        (_fees(validity=None), [_earlier(3000, reg="0.00")], ("500.00", None, "0.00", "registration_valid")),
+        (_fees(validity=0), [_earlier(900, reg="200.00")], ("500.00", None, "0.00", "registration_valid")),
+        (_fees(validity=0), [], ("500.00", None, "200.00", None)),
+        # Empty fees are 0, with no note.
+        (_fees(consult=None, reg=None), [], ("0.00", None, "0.00", None)),
+        (_fees(consult="0", reg="0"), [_earlier(1)], ("0.00", None, "0.00", None)),
+        # Exact decimals, nothing rounded.
+        (_fees(consult="450.50", reg="99.99"), [], ("450.50", None, "99.99", None)),
+    ],
+)
+def test_charges_due(fees, earlier, expected):
+    got = rules.charges_due(fees, earlier, TODAY)
+    assert (
+        str(got.consultation_fee_due),
+        got.consultation_fee_note,
+        str(got.registration_fee_due),
+        got.registration_fee_note,
+    ) == expected
+    assert isinstance(got.consultation_fee_due, D) and isinstance(got.registration_fee_due, D)
+
+
+def test_charges_ignore_a_visit_dated_after_today():
+    got = rules.charges_due(_fees(), [_earlier(-1, reg="200.00")], TODAY)
+    assert (got.consultation_fee_note, got.registration_fee_note) == (None, None)

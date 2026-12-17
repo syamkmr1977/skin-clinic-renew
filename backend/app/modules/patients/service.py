@@ -1,5 +1,6 @@
-"""Patient search, the duplicate check and the read side (F-06-T1; PRD #44 req. 1, 2, 3, 9, 12;
-tech spec #44 §Architecture).
+"""Patients: search, the duplicate check and the read side (F-06-T1; PRD #44 req. 1, 2, 3, 9, 12),
+registration, edit, opening a visit, the charges preview and the OP slip (F-06-T2; PRD #44 req. 4
+to 8; tech spec #44 §Architecture).
 
 Every query goes through ``scoped`` (inv#2) and keeps only patients of clinic branches: patients of
 outside locations are F-19's and are never searched, matched or read here (REQ-LOC-007). Search and
@@ -8,17 +9,21 @@ duplicate-check text arrives in a request body and is never logged (tech spec §
 
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Select, and_, case, extract, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import NotFound
+from app.core.errors import AppError, Conflict, NotFound
 from app.core.request_context import Actor
 from app.core.scoping import scoped
+from app.core.versioning import check_version
+from app.modules.audit.service import record_event
 from app.modules.files.service import FileLink, issue_link
-from app.modules.masters.billing import local_today
 from app.modules.masters.models.billing import ReferralAgent
 from app.modules.masters.models.clinical import DocumentType
 from app.modules.masters.models.doctors import Doctor, DoctorBranch
@@ -28,6 +33,10 @@ from app.modules.masters.service import active_options
 from app.modules.org.models import Branch, Department
 from app.modules.patients import rules
 from app.modules.patients.models import Patient, PatientDocument, PatientLedger, Visit
+from app.modules.patients.schemas import ChargesIn, PatientEditIn, RegisterIn, VisitIn
+from app.modules.settings import numbering
+from app.modules.settings.numbering import next_number
+from app.modules.settings.printing import paper_size, print_header
 from app.modules.settings.service import get_setting
 
 CLINIC = "clinic"
@@ -100,7 +109,7 @@ def _links(db: Session, actor: Actor, ids: Iterable[int | None]) -> dict[int, di
 
 
 def _rows(db: Session, actor: Actor, patients: Sequence[Patient]) -> list[dict[str, Any]]:
-    today = local_today(db, actor.organisation_id)
+    days = {b: branch_today(db, actor.organisation_id, b) for b in {p.branch_id for p in patients}}
     genders = _names(db, Gender, (p.gender_id for p in patients))
     visits = _last_visits(db, actor, [p.id for p in patients])
     kept = _links(db, actor, (p.closed_into_id for p in patients))
@@ -110,7 +119,7 @@ def _rows(db: Session, actor: Actor, patients: Sequence[Patient]) -> list[dict[s
             "patient_number": p.patient_number,
             "title": p.title,
             "full_name": p.full_name,
-            "age": rules.age_on(p.date_of_birth, today),
+            "age": rules.age_on(p.date_of_birth, days[p.branch_id]),
             "dob_is_estimated": p.dob_is_estimated,
             "gender": genders.get(p.gender_id) if p.gender_id is not None else None,
             "mobile": p.mobile,
@@ -241,6 +250,21 @@ def find_possible_duplicates(
     return rows
 
 
+def branch_today(
+    db: Session, organisation_id: int, branch_id: int | None, *, now: datetime | None = None
+) -> date:
+    """Today in the branch's time zone, or the organisation's (setting ``org.time_zone``) when no
+    branch is given (review #45 F3: ages and dates of birth count on the branch's local date)."""
+    zone = None
+    if branch_id is not None:
+        zone = db.scalar(
+            select(Branch.time_zone).where(Branch.id == branch_id, Branch.organisation_id == organisation_id)
+        )
+    if not zone:
+        zone = str(get_setting("org.time_zone", organisation_id=organisation_id, db=db))
+    return (now or datetime.now(UTC)).astimezone(ZoneInfo(zone)).date()
+
+
 def birth_from_input(
     db: Session, actor: Actor, *, date_of_birth: date | None, age: int | None
 ) -> tuple[date | None, bool]:
@@ -248,7 +272,8 @@ def birth_from_input(
     if date_of_birth is not None:
         return date_of_birth, False
     if age is not None:
-        return rules.date_of_birth_from_age(age, local_today(db, actor.organisation_id)), True
+        today = branch_today(db, actor.organisation_id, actor.active_branch_id)
+        return rules.date_of_birth_from_age(age, today), True
     return None, False
 
 
@@ -288,7 +313,7 @@ def _documents(db: Session, actor: Actor, patient_id: int) -> list[dict[str, Any
 
 def details(db: Session, actor: Actor, patient_id: int) -> dict[str, Any]:
     p = get_visible(db, actor, patient_id)
-    today = local_today(db, actor.organisation_id)
+    today = branch_today(db, actor.organisation_id, p.branch_id)
 
     def name_of(model: Any, value: int | None) -> str | None:
         return _names(db, model, [value]).get(value) if value is not None else None
@@ -438,3 +463,470 @@ def options(db: Session, actor: Actor) -> dict[str, Any]:
         "departments": departments,
         "page_size": page_size(db, actor),
     }
+
+
+# --- Registration, edit, visits, charges and the OP slip (F-06-T2; PRD #44 req. 4 to 8) ----------
+#
+# Writes run in the caller's transaction (``run_once`` or the route commits) inside a savepoint, so a
+# refused save gives back the patient and OP numbers it took (inv#17). Uniqueness of the numbers is
+# checked in code before the row is written, so PostgreSQL's own message (which can quote the value)
+# is not reached; a race past the check still answers a clean 409.
+
+PATIENT_SERIES = "patient"
+VISIT_SERIES = "visit"
+SLIP_PRINT = "consultation_bill"  # the OP ticket / consultation bill paper size (§10.1.1)
+CONSULTATION = "consultation"  # the locked visit type (F-04)
+DUPLICATE_SAVED = "patient_saved_despite_duplicate"
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# The order in which missing required fields are named (REQ-REG-008, VR-005 to VR-011).
+REQUIRED = (
+    ("full_name", "Name"),
+    ("mobile", "Mobile"),
+    ("gender_id", "Gender"),
+    ("date_of_birth", "Age or date of birth"),
+)
+_MASTER_FIELDS: dict[str, Any] = {
+    "gender_id": Gender,
+    "country_id": Country,
+    "enquiry_source_id": EnquirySource,
+    "referral_agent_id": ReferralAgent,
+}
+_TEXT_FIELDS = ("title", "full_name", "email", "address", "notes", "referred_by")
+
+
+def _required(field: str, label: str) -> AppError:
+    return AppError(f"{label} is required.", code="required", status_code=422, field=field)
+
+
+def _invalid(message: str, field: str, code: str = "invalid_value") -> AppError:
+    return AppError(message, code=code, status_code=422, field=field)
+
+
+def active_clinic_branch(db: Session, actor: Actor) -> Branch:
+    """The actor's active branch, which must be a clinic: outside-location patients and visits are
+    F-19's (REQ-LOC-007)."""
+    if actor.active_branch_id is None:
+        raise AppError("Choose a branch first.", code="branch_required", status_code=422)
+    branch = db.scalar(
+        select(Branch).where(
+            Branch.id == actor.active_branch_id,
+            Branch.organisation_id == actor.organisation_id,
+            Branch.is_active.is_(True),
+        )
+    )
+    if branch is None:
+        raise NotFound("Record not found.")
+    if branch.kind != CLINIC:
+        raise Conflict(
+            "Patients and visits of an outside location are not registered here.", code="outside_location"
+        )
+    return branch
+
+
+def _active_master(db: Session, actor: Actor, model: Any, row_id: int) -> bool:
+    return (
+        db.scalar(
+            select(model.id).where(
+                model.id == row_id,
+                model.organisation_id == actor.organisation_id,
+                model.is_active.is_(True),
+            )
+        )
+        is not None
+    )
+
+
+def _clean(db: Session, actor: Actor, given: dict[str, Any], today: date) -> dict[str, Any]:
+    """The column values of the patient fields given: text trimmed (blank is empty), phones
+    normalised (VR-006), an age turned into an estimated date of birth, master values checked."""
+    values: dict[str, Any] = {}
+    for field in _TEXT_FIELDS:
+        if field in given:
+            text = given[field]
+            values[field] = text.strip() or None if isinstance(text, str) else None
+    for field, code in (("mobile", "invalid_mobile"), ("alternate_phone", "invalid_phone")):
+        if field not in given:
+            continue
+        raw = given[field]
+        if raw is None or not raw.strip():
+            values[field] = None
+            continue
+        normalised = rules.normalise_mobile(raw)
+        if normalised is None:
+            raise _invalid("Enter a 10-digit mobile number, or + and the country code.", field, code)
+        values[field] = normalised
+    if values.get("email") is not None and not _EMAIL.match(values["email"]):
+        raise _invalid("Enter a valid email address.", "email", "invalid_email")
+    if given.get("age") is not None and given.get("date_of_birth") is None:
+        values["date_of_birth"] = rules.date_of_birth_from_age(given["age"], today)
+        values["dob_is_estimated"] = True
+    elif "date_of_birth" in given:
+        born = given["date_of_birth"]
+        if born is not None and born > today:
+            raise _invalid("A date of birth cannot be in the future.", "date_of_birth")
+        values["date_of_birth"] = born
+        values["dob_is_estimated"] = False
+    for field, model in _MASTER_FIELDS.items():
+        if field in given:
+            row_id = given[field]
+            if row_id is not None and not _active_master(db, actor, model, row_id):
+                raise _invalid("Choose a value from the list.", field)
+            values[field] = row_id
+    return values
+
+
+def _check_required(values: dict[str, Any]) -> None:
+    for field, label in REQUIRED:
+        if values.get(field) is None:
+            raise _required(field, label)
+
+
+def _possible_duplicates(items: list[dict[str, Any]]) -> Conflict:
+    return Conflict(
+        "Possible duplicates of this patient were found. Choose one of them, or confirm that the "
+        "patient is new.",
+        code="possible_duplicates",
+        details={"items": items},
+    )
+
+
+def _flush(db: Session, conflict: AppError) -> None:
+    """Flush; a uniqueness race past the checks answers ``conflict``, never the database's text."""
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise conflict from None
+        raise _invalid("A value is not valid for this record.", "") from None
+
+
+def _number_in_use(label: str, code: str) -> Conflict:
+    return Conflict(
+        f"The next number of the {label} series is already in use. An administrator raises the next "
+        f"number in Settings › Numbering.",
+        code=code,
+    )
+
+
+# --- Opening a visit (PRD req. 7; REQ-REG-007, BR-REG-008) ---------------------------------------
+
+
+@dataclass(frozen=True)
+class VisitPlan:
+    doctor: Doctor
+    department_id: int | None
+    appointment_type_id: int | None
+
+
+def _doctor_at(db: Session, actor: Actor, branch: Branch, doctor_id: int, field: str) -> Doctor:
+    """An active doctor of the organisation with an active link to ``branch``."""
+    doctor = db.scalar(
+        select(Doctor)
+        .join(DoctorBranch, DoctorBranch.doctor_id == Doctor.id)
+        .where(
+            Doctor.id == doctor_id,
+            Doctor.organisation_id == actor.organisation_id,
+            Doctor.is_active.is_(True),
+            DoctorBranch.branch_id == branch.id,
+            DoctorBranch.organisation_id == actor.organisation_id,
+            DoctorBranch.is_active.is_(True),
+        )
+    )
+    if doctor is None:
+        raise _invalid("This doctor does not work at this branch.", field, "doctor_not_at_branch")
+    return doctor
+
+
+def _branch_department(db: Session, actor: Actor, branch: Branch, department_id: int) -> bool:
+    return (
+        db.scalar(
+            select(Department.id).where(
+                Department.id == department_id,
+                Department.organisation_id == actor.organisation_id,
+                Department.branch_id == branch.id,
+                Department.is_active.is_(True),
+            )
+        )
+        is not None
+    )
+
+
+def plan_visit(db: Session, actor: Actor, branch: Branch, body: VisitIn, *, prefix: str = "") -> VisitPlan:
+    """Check the visit's doctor, department and visit type at ``branch`` before anything is written."""
+    if body.doctor_id is None:
+        raise _required(f"{prefix}doctor_id", "Doctor")
+    doctor = _doctor_at(db, actor, branch, body.doctor_id, f"{prefix}doctor_id")
+    if body.department_id is not None:
+        if not _branch_department(db, actor, branch, body.department_id):
+            raise _invalid("Choose a department of this branch.", f"{prefix}department_id")
+        department_id: int | None = body.department_id
+    elif doctor.department_id is not None and _branch_department(db, actor, branch, doctor.department_id):
+        department_id = doctor.department_id
+    else:
+        department_id = None
+    if body.appointment_type_id is not None:
+        if not _active_master(db, actor, AppointmentType, body.appointment_type_id):
+            raise _invalid("Choose a visit type from the list.", f"{prefix}appointment_type_id")
+        type_id: int | None = body.appointment_type_id
+    else:
+        type_id = db.scalar(
+            select(AppointmentType.id).where(
+                AppointmentType.organisation_id == actor.organisation_id,
+                AppointmentType.system_code == CONSULTATION,
+                AppointmentType.is_active.is_(True),
+            )
+        )
+    return VisitPlan(doctor, department_id, type_id)
+
+
+def _local_day(at: datetime, zone: str) -> date:
+    moment = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+    return moment.astimezone(ZoneInfo(zone)).date()
+
+
+def charges_for(
+    db: Session, actor: Actor, branch: Branch, patient_id: int | None, doctor: Doctor, now: datetime
+) -> rules.Charges:
+    """The charges due for a visit of the patient with ``doctor`` now (``rules.charges_due``, the one
+    authority for the preview and the visit). The patient's earlier visits with that doctor are read
+    across the organisation's branches: the patient is already visible to the actor, and only the
+    derived amounts leave the server."""
+    earlier: list[rules.EarlierVisit] = []
+    if patient_id is not None:
+        rows = db.execute(
+            select(Visit.visited_at, Visit.consultation_fee_due, Visit.registration_fee_due).where(
+                Visit.organisation_id == actor.organisation_id,
+                Visit.patient_id == patient_id,
+                Visit.doctor_id == doctor.id,
+                Visit.is_active.is_(True),
+            )
+        ).all()
+        earlier = [rules.EarlierVisit(_local_day(at, branch.time_zone), c, r) for at, c, r in rows]
+    fees = rules.DoctorFees(
+        consultation_fee=doctor.consultation_fee,
+        free_consultation_days=doctor.free_consultation_days,
+        registration_fee=doctor.registration_fee,
+        registration_validity_days=doctor.registration_validity_days,
+    )
+    return rules.charges_due(fees, earlier, _local_day(now, branch.time_zone))
+
+
+def _write_visit(db: Session, actor: Actor, branch: Branch, patient: Patient, plan: VisitPlan) -> Visit:
+    now = datetime.now(UTC)
+    charges = charges_for(db, actor, branch, patient.id, plan.doctor, now)
+    number = next_number(
+        db, organisation_id=actor.organisation_id, branch_id=branch.id, key=VISIT_SERIES, at=now
+    )
+    taken = numbering.SERIES[VISIT_SERIES].label
+    conflict = _number_in_use(taken, "visit_number_in_use")
+    if db.scalar(select(Visit.id).where(Visit.branch_id == branch.id, Visit.visit_number == number)):
+        raise conflict
+    visit = Visit(
+        organisation_id=actor.organisation_id,
+        branch_id=branch.id,
+        patient_id=patient.id,
+        visit_number=number,
+        visited_at=now,
+        doctor_id=plan.doctor.id,
+        department_id=plan.department_id,
+        appointment_type_id=plan.appointment_type_id,
+        consultation_fee_due=charges.consultation_fee_due,
+        consultation_fee_note=charges.consultation_fee_note,
+        registration_fee_due=charges.registration_fee_due,
+        registration_fee_note=charges.registration_fee_note,
+    )
+    db.add(visit)
+    _flush(db, conflict)
+    return visit
+
+
+def _visit_out(visit: Visit) -> dict[str, Any]:
+    return {
+        "id": visit.id,
+        "visit_number": visit.visit_number,
+        "visited_at": visit.visited_at,
+        "patient_id": visit.patient_id,
+        "branch_id": visit.branch_id,
+        "doctor_id": visit.doctor_id,
+        "department_id": visit.department_id,
+        "appointment_type_id": visit.appointment_type_id,
+        "consultation_fee_due": str(visit.consultation_fee_due),
+        "consultation_fee_note": visit.consultation_fee_note,
+        "registration_fee_due": str(visit.registration_fee_due),
+        "registration_fee_note": visit.registration_fee_note,
+        "version": visit.version,
+    }
+
+
+def _check_open(patient: Patient) -> None:
+    if patient.closed_into_id is not None:
+        raise Conflict("This patient was closed as a duplicate.", code="patient_closed")
+    if not patient.is_active:
+        raise Conflict("This patient is inactive.", code="patient_inactive")
+
+
+def open_visit(db: Session, actor: Actor, patient_id: int, body: VisitIn) -> dict[str, Any]:
+    """Open a visit for an existing patient at the active branch; 201 ``{visit, slip}``."""
+    branch = active_clinic_branch(db, actor)
+    patient = get_visible(db, actor, patient_id)
+    _check_open(patient)
+    plan = plan_visit(db, actor, branch, body)
+    with db.begin_nested():
+        visit = _write_visit(db, actor, branch, patient, plan)
+    return {"visit": _visit_out(visit), "slip": _slip(db, actor, visit, patient)}
+
+
+def charges_preview(db: Session, actor: Actor, body: ChargesIn) -> dict[str, Any]:
+    """The charges a visit would carry now, before saving (the screen never computes them)."""
+    branch = active_clinic_branch(db, actor)
+    patient = get_visible(db, actor, body.patient_id) if body.patient_id is not None else None
+    if body.doctor_id is None:
+        raise _required("doctor_id", "Doctor")
+    doctor = _doctor_at(db, actor, branch, body.doctor_id, "doctor_id")
+    charges = charges_for(db, actor, branch, patient.id if patient else None, doctor, datetime.now(UTC))
+    return {
+        "doctor_id": doctor.id,
+        "patient_id": patient.id if patient else None,
+        "consultation_fee_due": str(charges.consultation_fee_due),
+        "consultation_fee_note": charges.consultation_fee_note,
+        "registration_fee_due": str(charges.registration_fee_due),
+        "registration_fee_note": charges.registration_fee_note,
+    }
+
+
+# --- Registration (PRD req. 2, 4, 5, 7; AC-REG-01 to AC-REG-03) -----------------------------------
+
+
+def register(db: Session, actor: Actor, body: RegisterIn) -> dict[str, Any]:
+    """Register a patient and open the visit in one step; 201 ``{patient, visit, slip}``. Every
+    check runs before a number is taken; a refused save takes no number (inv#17)."""
+    branch = active_clinic_branch(db, actor)
+    today = branch_today(db, actor.organisation_id, branch.id)
+    values = _clean(db, actor, body.model_dump(exclude={"visit", "confirm_new"}), today)
+    _check_required(values)
+    plan = plan_visit(db, actor, branch, body.visit, prefix="visit.")
+    candidates = find_possible_duplicates(
+        db, actor, mobile=values["mobile"], full_name=values["full_name"],
+        date_of_birth=values["date_of_birth"], dob_is_estimated=values["dob_is_estimated"],
+    )  # fmt: skip
+    if candidates and not body.confirm_new:
+        raise _possible_duplicates(candidates)
+
+    with db.begin_nested():
+        number = next_number(
+            db, organisation_id=actor.organisation_id, branch_id=branch.id, key=PATIENT_SERIES
+        )
+        conflict = _number_in_use(numbering.SERIES[PATIENT_SERIES].label, "patient_number_in_use")
+        taken = db.scalar(
+            select(Patient.id).where(
+                Patient.organisation_id == actor.organisation_id, Patient.patient_number == number
+            )
+        )
+        if taken is not None:
+            raise conflict
+        patient = Patient(
+            organisation_id=actor.organisation_id,
+            branch_id=branch.id,
+            patient_number=number,
+            first_visit_date=today,
+            **values,
+        )
+        db.add(patient)
+        _flush(db, conflict)
+        if candidates:
+            record_event(
+                db,
+                DUPLICATE_SAVED,
+                organisation_id=actor.organisation_id,
+                user_id=actor.user_id,
+                branch_id=branch.id,
+                table_name="patient",
+                record_id=patient.id,
+                ip_address=actor.ip_address,
+                after={"candidate_patient_ids": [c["id"] for c in candidates]},
+            )
+        visit = _write_visit(db, actor, branch, patient, plan)
+    return {
+        "patient": details(db, actor, patient.id),
+        "visit": _visit_out(visit),
+        "slip": _slip(db, actor, visit, patient),
+    }
+
+
+# --- Edit (PRD req. 6; AC-REG-04) ----------------------------------------------------------------
+
+
+def edit(db: Session, actor: Actor, patient_id: int, body: PatientEditIn) -> dict[str, Any]:
+    """Change the fields sent, from the copy of ``version`` (inv#11); the audit hook keeps the
+    before and after values (inv#6). A closed duplicate cannot be edited."""
+    patient = get_visible(db, actor, patient_id)
+    if patient.closed_into_id is not None:
+        raise Conflict("This patient was closed as a duplicate.", code="patient_closed")
+    check_version(patient, body.version)
+    given = {f: getattr(body, f) for f in body.model_fields_set - {"version", "confirm_new"}}
+    values = _clean(db, actor, given, branch_today(db, actor.organisation_id, patient.branch_id))
+    _check_required({**{f: getattr(patient, f) for f, _ in REQUIRED}, **values})
+    mobile = values.get("mobile")
+    if "mobile" in values and mobile != patient.mobile:
+        candidates = find_possible_duplicates(
+            db, actor, mobile=mobile, full_name=None, date_of_birth=None, dob_is_estimated=False,
+            exclude_id=patient.id,
+        )  # fmt: skip
+        if candidates and not body.confirm_new:
+            raise _possible_duplicates(candidates)
+    with db.begin_nested():
+        for field, value in values.items():
+            setattr(patient, field, value)
+        db.flush()
+    return details(db, actor, patient.id)
+
+
+# --- OP slip (PRD req. 8) --------------------------------------------------------------------------
+
+
+def _slip(db: Session, actor: Actor, visit: Visit, patient: Patient) -> dict[str, Any]:
+    zone = db.scalar(select(Branch.time_zone).where(Branch.id == visit.branch_id)) or "UTC"
+    today = _local_day(datetime.now(UTC), zone)
+    header = print_header(db, organisation_id=actor.organisation_id, branch_id=visit.branch_id)
+
+    def name_of(model: Any, value: int | None) -> str | None:
+        return _names(db, model, [value]).get(value) if value is not None else None
+
+    return {
+        "header": asdict(header),
+        "paper_size": paper_size(db, actor.organisation_id, SLIP_PRINT),
+        "visit_id": visit.id,
+        "patient_id": patient.id,
+        "patient_number": patient.patient_number,
+        "title": patient.title,
+        "full_name": patient.full_name,
+        "age": rules.age_on(patient.date_of_birth, today),
+        "gender": name_of(Gender, patient.gender_id),
+        "mobile": patient.mobile,
+        "visit_number": visit.visit_number,
+        "visited_at": visit.visited_at,
+        "visit_date": _local_day(visit.visited_at, zone),
+        "doctor": name_of(Doctor, visit.doctor_id),
+        "department": name_of(Department, visit.department_id),
+        "visit_type": name_of(AppointmentType, visit.appointment_type_id),
+        "registration_fee_due": str(visit.registration_fee_due),
+        "registration_fee_note": visit.registration_fee_note,
+        "consultation_fee_due": str(visit.consultation_fee_due),
+        "consultation_fee_note": visit.consultation_fee_note,
+    }
+
+
+def slip(db: Session, actor: Actor, visit_id: int) -> dict[str, Any]:
+    """The OP slip data of a visit the actor can see (a clinic branch's, of a visible patient)."""
+    visit = db.scalar(
+        scoped(select(Visit), Visit, actor)
+        .join(Branch, Branch.id == Visit.branch_id)
+        .where(Visit.id == visit_id, Branch.kind == CLINIC)
+    )
+    if visit is None:
+        raise NotFound("Record not found.")
+    patient = db.scalar(clinic_patients(actor).where(Patient.id == visit.patient_id))
+    if patient is None:
+        raise NotFound("Record not found.")
+    return _slip(db, actor, visit, patient)
