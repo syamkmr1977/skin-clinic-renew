@@ -1,5 +1,19 @@
 # Ledger — #25
 
+<!-- dia-profile ledger -->
+```json
+{
+ "feature": 25,
+ "pr": 42,
+ "pushes": "unavailable",
+ "runnerMin": "unavailable",
+ "categoryMin": "unavailable",
+ "productionChanges": 5,
+ "perChangeMin": "unavailable"
+}
+```
+<!-- /dia-profile ledger -->
+
 | UTC time | kind | role | duration | note |
 |---|---|---|---|---|
 | 2026-12-16 11:01 | lane start | coordinator | — | task=30 |
