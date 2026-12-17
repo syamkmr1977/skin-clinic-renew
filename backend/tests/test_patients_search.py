@@ -612,7 +612,7 @@ def test_another_organisation_never_sees_the_patients(
         r = client.get(url, headers=other_admin)
         assert r.status_code == 404, (url, r.text)
         assert SECRET_NAME not in r.text
-    # The owner sees it.
+    # Its own organisation sees it.
     assert _numbers(_search(client, admin, "zephyrine")) == ["ORGA100171"]
 
 
