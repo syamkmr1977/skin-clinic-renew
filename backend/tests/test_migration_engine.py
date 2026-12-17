@@ -312,10 +312,16 @@ def test_command_runs_and_never_shows_the_connection_string(db, world, source, c
     run = db.scalars(select(MigrationRun)).one()
     assert run.status == "succeeded" and run.source_label == "Invented copy 1"
     stored = json.dumps([run.inventory, run.counts, run.issues, run.stop_reason, run.source_label])
-    audit = json.dumps(
-        [[a.after, a.before, a.description] for a in db.scalars(select(AuditLog))], default=str
+    audit_rows = list(db.scalars(select(AuditLog)))
+    audit = json.dumps([[a.after, a.before, a.description] for a in audit_rows], default=str)
+    # The run's own audit rows carry counts only; the loaded masters' rows are audited with their
+    # values like any master change (inv#6, F-05-T2), but never with the connection string.
+    run_audit = json.dumps(
+        [[a.after, a.before, a.description] for a in audit_rows if a.table_name == "migration_run"],
+        default=str,
     )
-    for where in ("\n".join(lines), caplog.text, stored, audit):
+    assert "SENTINEL-CONN-5521" not in audit
+    for where in ("\n".join(lines), caplog.text, stored, run_audit):
         assert "SENTINEL-CONN-5521" not in where
         assert "Invented Skin Studio" not in where  # counts only (REQ-MIG-110)
     assert any("tbl_Hospital" in line for line in lines)

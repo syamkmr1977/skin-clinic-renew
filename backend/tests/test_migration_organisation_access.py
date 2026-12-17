@@ -325,7 +325,7 @@ def _counts(db) -> dict[str, int]:
 def test_a_repeat_run_adds_nothing(db, world, source):
     first, _ = _run(db, world, source)
     assert first.status == "succeeded", first.stop_reason
-    assert first.counts["tables"]["Tbl_Doctor"].get("added") == 2
+    assert first.counts["tables"]["Tbl_Doctor"].get("added") == 4  # 2 doctors, 2 branch links
     before = _counts(db)
     second, _ = _run(db, world, source)
     assert second.status == "succeeded", second.stop_reason

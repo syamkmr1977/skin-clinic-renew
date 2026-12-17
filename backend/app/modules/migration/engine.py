@@ -19,7 +19,7 @@ reasons and log lines hold table and column names, legacy keys, new record ids a
 because the database's text can quote values.
 
 The contract later loaders (T2, T3, F-22) use: ``RunContext``, ``Section``, ``upsert_by_legacy``,
-``ensure_legacy_master``, ``archive_row`` and ``resolve``.
+``adopt``, ``ensure_legacy_master``, ``archive_row`` and ``resolve``.
 """
 
 import base64
@@ -203,6 +203,33 @@ def upsert_by_legacy(
         ctx.masters_changed = True
     ctx.count(legacy_table, outcome)
     return record, outcome
+
+
+def adopt(ctx: RunContext, record: Any, legacy_table: str, legacy_id: Any) -> None:
+    """Map an existing record, matched by a rule of its own (the run's organisation, a branch by its
+    code), to a source row, so ``upsert_by_legacy`` then finds and updates it instead of adding
+    one. Its legacy trace is set when it has none."""
+    key = _key(legacy_id)
+    target_table = record.__tablename__
+    if _map_row(ctx.db, ctx.organisation_id, legacy_table, key, target_table) is not None:
+        return
+    if getattr(record, "legacy_id", None) is None:
+        record.legacy_source, record.legacy_table, record.legacy_id = LEGACY_SOURCE, legacy_table, key
+    ctx.db.add(
+        MigrationMap(
+            organisation_id=ctx.organisation_id,
+            legacy_source=LEGACY_SOURCE,
+            legacy_table=legacy_table,
+            legacy_key=key,
+            target_table=target_table,
+            target_id=record.id,
+            first_run_id=ctx.run.id,
+            last_run_id=ctx.run.id,
+        )
+    )
+    ctx.db.flush()
+    ctx.masters_changed = True
+    ctx.count(legacy_table, "matched")
 
 
 def ensure_legacy_master(
