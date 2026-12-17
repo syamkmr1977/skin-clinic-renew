@@ -150,15 +150,17 @@ class SourceReader:
         return [(r[0], int(r[1])) for r in self._execute(self._build(sql))]
 
 
-# Tables and views this login may write, plus the schemas holding them on which it holds a write,
-# ALTER or CONTROL permission (review F1: grants on a schema or a table do not show at the database
-# level). Fixed text only: no value of the source is placed in it.
+# Tables and views this login may write, change or take over (INSERT, UPDATE, DELETE, ALTER, CONTROL
+# or TAKE OWNERSHIP), plus the schemas holding them on which it holds INSERT, UPDATE, DELETE, ALTER
+# or CONTROL (review F1: grants on a schema or a table do not show at the database level). Fixed
+# text only: no value of the source is placed in it.
 _OBJECT = "HAS_PERMS_BY_NAME(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME), 'OBJECT', "
 _SCHEMA = "HAS_PERMS_BY_NAME(QUOTENAME(s.TABLE_SCHEMA), 'SCHEMA', "
 _GRANTS_SQL = (
     "SELECT (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES t"  # noqa: S608 (module constants only)
     " WHERE t.TABLE_TYPE IN ('BASE TABLE', 'VIEW')"
-    f" AND ({_OBJECT}'INSERT') = 1 OR {_OBJECT}'UPDATE') = 1 OR {_OBJECT}'DELETE') = 1))"
+    f" AND ({_OBJECT}'INSERT') = 1 OR {_OBJECT}'UPDATE') = 1 OR {_OBJECT}'DELETE') = 1"
+    f" OR {_OBJECT}'ALTER') = 1 OR {_OBJECT}'CONTROL') = 1 OR {_OBJECT}'TAKE OWNERSHIP') = 1))"
     " + (SELECT COUNT(*) FROM (SELECT DISTINCT TABLE_SCHEMA FROM INFORMATION_SCHEMA.TABLES) s"
     f" WHERE {_SCHEMA}'INSERT') = 1 OR {_SCHEMA}'UPDATE') = 1 OR {_SCHEMA}'DELETE') = 1"
     f" OR {_SCHEMA}'ALTER') = 1 OR {_SCHEMA}'CONTROL') = 1)"
@@ -214,8 +216,9 @@ class OdbcReader(SourceReader):
     def check_read_only(self) -> bool:
         """The database is READ_ONLY, or this login can write nowhere in it: no INSERT, UPDATE,
         DELETE or ALTER on the database, no write role, and (since permissions granted lower down
-        do not show at the database level) no INSERT, UPDATE or DELETE on any table or view, nor
-        INSERT, UPDATE, DELETE, ALTER or CONTROL on a schema that holds one."""
+        do not show at the database level) no INSERT, UPDATE, DELETE, ALTER, CONTROL or TAKE OWNERSHIP
+        on any table or view, nor INSERT, UPDATE, DELETE, ALTER or CONTROL on a schema that holds
+        one."""
         (updateability,) = self._execute(
             self._build("SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), 'Updateability') AS nvarchar(20))")
         )[0]
