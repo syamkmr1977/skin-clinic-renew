@@ -632,3 +632,46 @@ def test_money_and_rates_are_exact(client, admin):
     assert r.status_code == 201, r.text
     assert r.json()["values"]["cgst_pct"] == "2.125"
     assert r.json()["values"]["igst_pct"] == "0.000"
+
+
+# --- Verify R1: integrity errors other than uniqueness are not "duplicate" ----------------------
+
+
+def test_flush_maps_check_violation_to_422_invalid_value(db, world):
+    from app.core.errors import AppError
+    from app.modules.masters import service
+    from app.modules.masters.models.billing import GstRate
+
+    db.add(GstRate(organisation_id=world.organisation.id, name="Invented 500", percent=Decimal("500")))
+    with pytest.raises(AppError) as caught:
+        service._flush(db)
+    assert caught.value.status_code == 422
+    assert caught.value.code == "invalid_value"
+    assert "500" not in caught.value.message
+
+
+def test_flush_unique_maps_check_violation_to_422_invalid_value(db, world):
+    from app.core.errors import AppError
+    from app.modules.masters import service
+    from app.modules.masters.models.billing import GstRate
+
+    db.add(GstRate(organisation_id=world.organisation.id, name="Invented 600", percent=Decimal("600")))
+    with pytest.raises(AppError) as caught:
+        service.flush_unique(db, "Each required detail needs its own label.", "duplicate_value", "items")
+    assert caught.value.status_code == 422
+    assert caught.value.code == "invalid_value"
+
+
+def test_flush_still_maps_unique_violation_to_409_duplicate_value(db, world):
+    from app.core.errors import AppError
+    from app.modules.masters import service
+    from app.modules.masters.models.billing import GstRate
+
+    org = world.organisation.id
+    db.add(GstRate(organisation_id=org, name="Invented 7", percent=Decimal("7")))
+    service._flush(db)
+    db.add(GstRate(organisation_id=org, name="Invented seven", percent=Decimal("7")))
+    with pytest.raises(AppError) as caught:
+        service._flush(db)
+    assert caught.value.status_code == 409
+    assert caught.value.code == "duplicate_value"
