@@ -99,7 +99,9 @@ def _complete(client, headers, db, world) -> None:
                 assert r.status_code == 200, r.text
     org = world.organisation.id
     peels = db.scalar(
-        select(TreatmentCategory).where(TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels")
+        select(TreatmentCategory).where(
+            TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels"
+        )
     )
     money = db.scalar(
         select(TreatmentCategory).where(
@@ -170,7 +172,9 @@ def test_the_review_shows_counts_per_master(client, admin, db, world, source):
     assert masters["treatments"]["loaded"] >= 5
     last = review["last_run"]
     assert last["kind"] == "trial" and last["status"] == "succeeded"
-    assert last["tables"] and {"table", "read", "added", "updated", "unchanged", "issues"} <= set(last["tables"][0])
+    assert last["tables"] and {"table", "read", "added", "updated", "unchanged", "issues"} <= set(
+        last["tables"][0]
+    )
 
 
 def test_the_review_lists_inactive_values_with_the_reason(client, admin, db, world, source):
@@ -205,7 +209,9 @@ def test_the_review_lists_the_added_fields_the_clinic_must_fill(client, admin, d
     row.treatment_category_id = peels.id
     db.flush()
     again = _review(client, admin)["to_fill"]
-    assert not any(t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in again)
+    assert not any(
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in again
+    )
 
 
 def test_the_review_lists_the_seeded_lists_and_the_value_map_summary(client, admin, db, world, source):
@@ -239,7 +245,11 @@ def test_a_value_map_change_is_saved_with_the_version_and_marks_it_reviewed(clie
     cash = _item(client, admin, "payment_mode", "cash")
     r = _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]})
     assert r.status_code == 200, r.text
-    assert r.json()["target_id"] == card.id and r.json()["reviewed"] and r.json()["version"] == cash["version"] + 1
+    assert (
+        r.json()["target_id"] == card.id
+        and r.json()["reviewed"]
+        and r.json()["version"] == cash["version"] + 1
+    )
     row = db.get(MigrationValueMap, cash["id"])
     db.refresh(row)
     assert row.target_id == card.id and row.reviewed_at is not None
@@ -255,7 +265,10 @@ def test_a_value_map_change_with_an_outdated_version_answers_409_and_changes_not
     _run(db, world, source)
     card = db.scalar(select(PaymentMode).where(PaymentMode.name == "CARD"))
     cash = _item(client, admin, "payment_mode", "cash")
-    assert _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]}).status_code == 200
+    assert (
+        _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]}).status_code
+        == 200
+    )
     stale = _patch(client, admin, cash["id"], {"not_a_value": True, "version": cash["version"]})
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "stale_record"
     row = db.get(MigrationValueMap, cash["id"])
@@ -271,7 +284,9 @@ def test_a_value_map_target_must_be_a_value_of_the_kind_in_this_organisation(
     _run(db, world, source)
     cash = _item(client, admin, "payment_mode", "cash")
     foreign = db.scalar(
-        select(PaymentMode).where(PaymentMode.organisation_id == other_world.organisation.id, PaymentMode.system_code == "cash")
+        select(PaymentMode).where(
+            PaymentMode.organisation_id == other_world.organisation.id, PaymentMode.system_code == "cash"
+        )
     )
     r = _patch(client, admin, cash["id"], {"target_id": foreign.id, "version": cash["version"]})
     assert r.status_code == 404
@@ -283,7 +298,9 @@ def test_a_value_map_target_must_be_a_value_of_the_kind_in_this_organisation(
     db.flush()
     r = _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]})
     assert r.status_code == 422
-    r = _patch(client, admin, cash["id"], {"target_id": card.id, "not_a_value": True, "version": cash["version"]})
+    r = _patch(
+        client, admin, cash["id"], {"target_id": card.id, "not_a_value": True, "version": cash["version"]}
+    )
     assert r.status_code == 422
     r = _patch(client, admin, cash["id"], {"version": cash["version"]})
     assert r.status_code == 422
@@ -354,9 +371,14 @@ def test_a_value_map_change_clears_the_sign_off(client, admin, db, world, source
     _signed_off(client, admin, db, world, source)
     card = db.scalar(select(PaymentMode).where(PaymentMode.name == "CARD"))
     cash = _item(client, admin, "payment_mode", "cash")
-    assert _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]}).status_code == 200
+    assert (
+        _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]}).status_code
+        == 200
+    )
     assert _active_signoffs(db, world) == []
-    cleared = db.scalar(select(MasterReviewSignoff).where(MasterReviewSignoff.organisation_id == world.organisation.id))
+    cleared = db.scalar(
+        select(MasterReviewSignoff).where(MasterReviewSignoff.organisation_id == world.organisation.id)
+    )
     assert cleared.cleared_at is not None and cleared.cleared_by_user_id == world.users["admin"].id
     signoff = _review(client, admin)["signoff"]
     assert signoff["state"] == "cleared" and signoff["cleared_at"] and signoff["signed_by"]
@@ -364,19 +386,27 @@ def test_a_value_map_change_clears_the_sign_off(client, admin, db, world, source
 
 def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db, world, source, tmp_path):
     _signed_off(client, admin, db, world, source)
-    changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [{"enqsourceid": 3, "enqsourcename": "Invented Radio"}]
+    changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
+        {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
+    ]
     path = fake_source.build(tmp_path / "changed.db", rows={"tbl_Enqsource": changed})
     run = _run(db, world, path)
     assert run.masters_changed
     assert _active_signoffs(db, world) == []
-    cleared = db.scalar(select(MasterReviewSignoff).where(MasterReviewSignoff.organisation_id == world.organisation.id))
+    cleared = db.scalar(
+        select(MasterReviewSignoff).where(MasterReviewSignoff.organisation_id == world.organisation.id)
+    )
     assert cleared.cleared_by_run_id == run.id
     assert _review(client, admin)["signoff"]["state"] == "cleared"
 
 
-def test_a_dry_run_and_a_run_that_changes_nothing_keep_the_sign_off(client, admin, db, world, source, tmp_path):
+def test_a_dry_run_and_a_run_that_changes_nothing_keep_the_sign_off(
+    client, admin, db, world, source, tmp_path
+):
     run_id = _signed_off(client, admin, db, world, source)
-    changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [{"enqsourceid": 3, "enqsourcename": "Invented Radio"}]
+    changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
+        {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
+    ]
     path = fake_source.build(tmp_path / "changed.db", rows={"tbl_Enqsource": changed})
     assert _run(db, world, path, kind="dry").status == "rolled_back"
     assert len(_active_signoffs(db, world)) == 1
@@ -406,7 +436,11 @@ def test_a_manager_reads_but_cannot_change_or_sign(client, manager, admin, db, w
     assert _active_signoffs(db, world) == []
     after = db.get(MigrationValueMap, cash["id"])
     db.refresh(after)
-    assert (after.target_id, after.version, after.reviewed_at) == (before.target_id, before.version, before.reviewed_at)
+    assert (after.target_id, after.version, after.reviewed_at) == (
+        before.target_id,
+        before.version,
+        before.reviewed_at,
+    )
 
 
 def test_without_migration_view_no_route_answers(client, db, world, source):
@@ -414,12 +448,19 @@ def test_without_migration_view_no_route_answers(client, db, world, source):
     desk = sign_in(client, world.users[f"desk_{world.branches[0].code}"].username)
     for url in (f"{API}/runs", f"{API}/runs/{run.id}", f"{API}/review", f"{API}/value-maps?kind=gender"):
         assert client.get(url, headers=desk).status_code == 403, url
-    assert client.patch(f"{API}/value-maps/1", json={"not_a_value": True, "version": 1}, headers=desk).status_code == 403
+    assert (
+        client.patch(
+            f"{API}/value-maps/1", json={"not_a_value": True, "version": 1}, headers=desk
+        ).status_code
+        == 403
+    )
     assert _sign(client, desk, run.id).status_code == 403
     assert client.get(f"{API}/review").status_code == 401
 
 
-def test_ids_of_another_organisation_answer_404_and_change_nothing(client, admin, db, world, other_world, tmp_path):
+def test_ids_of_another_organisation_answer_404_and_change_nothing(
+    client, admin, db, world, other_world, tmp_path
+):
     foreign_admin = other_world.users["admin"]
     other_path = fake_source.build(tmp_path / "other.db")
     run = engine.run_migration(
@@ -431,7 +472,8 @@ def test_ids_of_another_organisation_answer_404_and_change_nothing(client, admin
     )
     foreign_map = db.scalar(
         select(MigrationValueMap).where(
-            MigrationValueMap.organisation_id == other_world.organisation.id, MigrationValueMap.kind == "payment_mode"
+            MigrationValueMap.organisation_id == other_world.organisation.id,
+            MigrationValueMap.kind == "payment_mode",
         )
     )
     snapshot = (foreign_map.target_id, foreign_map.version, foreign_map.reviewed_at, foreign_map.not_a_value)
@@ -442,7 +484,12 @@ def test_ids_of_another_organisation_answer_404_and_change_nothing(client, admin
     assert r.status_code == 404
     assert _sign(client, admin, run.id).status_code == 404
     db.refresh(foreign_map)
-    assert (foreign_map.target_id, foreign_map.version, foreign_map.reviewed_at, foreign_map.not_a_value) == snapshot
+    assert (
+        foreign_map.target_id,
+        foreign_map.version,
+        foreign_map.reviewed_at,
+        foreign_map.not_a_value,
+    ) == snapshot
     assert _active_signoffs(db, other_world) == []
     review = _review(client, admin)
     assert review["last_run"] is None and review["masters"] == []
@@ -450,7 +497,10 @@ def test_ids_of_another_organisation_answer_404_and_change_nothing(client, admin
 
 def test_responses_carry_no_secret_and_no_patient_text(client, admin, db, world, source):
     run = _run(db, world, source)
-    texts = [client.get(f"{API}/runs/{run.id}", headers=admin).text, client.get(f"{API}/runs", headers=admin).text]
+    texts = [
+        client.get(f"{API}/runs/{run.id}", headers=admin).text,
+        client.get(f"{API}/runs", headers=admin).text,
+    ]
     texts.append(client.get(f"{API}/review", headers=admin).text)
     for kind in _review(client, admin)["value_maps"]:
         texts.append(client.get(f"{API}/value-maps", params={"kind": kind["kind"]}, headers=admin).text)
