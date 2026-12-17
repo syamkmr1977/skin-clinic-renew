@@ -340,3 +340,55 @@ def test_a_dry_run_keeps_no_master(db, world, source):
         == []
     )
     assert db.scalars(select(MigrationRun).where(MigrationRun.id == run.id)).one().counts["value_maps"]
+
+
+def _treatment(db, world, tid) -> ProcedureMaster:
+    return _one(
+        db.scalars(
+            select(ProcedureMaster).where(
+                ProcedureMaster.organisation_id == world.organisation.id,
+                ProcedureMaster.legacy_table == "tbl_Treatment",
+                ProcedureMaster.legacy_id == str(tid),
+            )
+        ).all()
+    )
+
+
+def _review(db, world, row, target_id) -> None:
+    row.target_id, row.reviewed_at, row.reviewed_by = target_id, datetime.now(UTC), world.users["admin"].id
+    db.flush()
+
+
+def test_a_reviewed_treatment_category_map_is_applied_on_the_next_run(db, world, source):
+    _run(db, world, source)
+    laser = _treatment(db, world, 1)
+    peels = _named(db, world, TreatmentCategory, "Peels")
+    assert laser.treatment_category_id != peels.id
+    _review(db, world, _maps(db, world, "treatment_category")["invented upper lip laser"], peels.id)
+    _run(db, world, source)
+    db.refresh(laser)
+    assert laser.treatment_category_id == peels.id
+    # A map the clinic fills for a treatment with no proposal is applied too.
+    mystery = _treatment(db, world, 5)
+    tests = _named(db, world, TreatmentCategory, "Tests")
+    _review(db, world, _maps(db, world, "treatment_category")["invented mystery service"], tests.id)
+    _run(db, world, source)
+    db.refresh(mystery)
+    assert mystery.treatment_category_id == tests.id
+
+
+def test_a_treatment_category_set_by_hand_is_kept_over_a_reviewed_map(db, world, source):
+    _run(db, world, source)
+    laser = _treatment(db, world, 1)
+    facials = _named(db, world, TreatmentCategory, "Facials")
+    laser.treatment_category_id = facials.id  # the clinic chose it on Admin › Masters
+    db.flush()
+    _review(
+        db,
+        world,
+        _maps(db, world, "treatment_category")["invented upper lip laser"],
+        _named(db, world, TreatmentCategory, "Peels").id,
+    )
+    _run(db, world, source)
+    db.refresh(laser)
+    assert laser.treatment_category_id == facials.id

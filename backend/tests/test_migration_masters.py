@@ -513,3 +513,14 @@ def test_validate_row_allows_inactive_references_only_when_asked(db, world):
     assert [e.code for e in errors] == ["inactive_reference"]
     _, errors = validate_row(db, actor, MASTERS["medicines"], data, masters=MASTERS, allow_inactive_refs=True)
     assert errors == []
+
+
+def test_an_administrators_reactivation_of_a_material_is_kept(db, world, source):
+    _run(db, world, source)
+    gauze = _by_legacy(db, world, Medicine, "tbl_Material", 1)
+    assert not gauze.is_active
+    gauze.is_active = True  # an administrator brought it back into use
+    db.flush()
+    _run(db, world, source)
+    db.refresh(gauze)
+    assert gauze.is_active
