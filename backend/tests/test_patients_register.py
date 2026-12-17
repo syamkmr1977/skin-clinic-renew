@@ -930,3 +930,22 @@ def test_an_edit_takes_the_mobile_lock_only_when_the_mobile_changes(client, engi
     assert r.status_code == 200, r.text
     assert _first(seen, r"pg_advisory_xact_lock") < _first(seen, _DUPLICATE_BY_MOBILE)
     assert _advisory_locks(db) == 1
+
+
+def test_a_database_refusal_other_than_a_clash_answers_422_with_no_field(db, world, doctor):
+    """A check the database refuses (here a negative charge) answers 422 ``invalid_value`` whose field
+    is null, the error shape's "no field", never an empty string (Verify R3; review #46 F5)."""
+    from app.core.errors import AppError, Conflict
+
+    p = _patient(db, world.branches[0], "ZQX0034", "Invented Check Person", "+919000023401")
+    db.add(
+        Visit(
+            organisation_id=p.organisation_id, branch_id=p.branch_id, patient_id=p.id,
+            visit_number="ZQ-34", visited_at=datetime.now(UTC), doctor_id=doctor.id,
+            consultation_fee_due=Decimal("-1.00"),
+        )
+    )  # fmt: skip
+    with pytest.raises(AppError) as caught:
+        service._flush(db, Conflict("clash", code="visit_number_in_use"))
+    assert (caught.value.status_code, caught.value.code) == (422, "invalid_value")
+    assert caught.value.field is None
