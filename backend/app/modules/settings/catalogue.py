@@ -115,6 +115,9 @@ _ENTRIES: list[SettingDef] = [
          choices=("warn", "off"), **_later("F-06")),
     _org("registration.intake_checklist_version", "registration", "Reception intake checklist version",
          "Checklist version used at reception.", "int", 1, minimum=1, maximum=1000, **_later("F-07")),
+    _org("registration.close_duplicates", "registration", "Close duplicate patients",
+         "Close a duplicate patient record into the kept one (the current application has no such "
+         "action). Records closed earlier can still be reopened when this is off.", "bool", True),
     _org("patients.page_size", "registration", "Patients per page",
          "Patients listed at a time in the search on Reception › Register and Patients, and visits "
          "at a time in a patient's past visits.", "int", 20, minimum=5, maximum=100),

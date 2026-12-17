@@ -1,6 +1,7 @@
 """Patients: search, the duplicate check and the read side (F-06-T1; PRD #44 req. 1, 2, 3, 9, 12),
 registration, edit, opening a visit, the charges preview and the OP slip (F-06-T2; PRD #44 req. 4
-to 8; tech spec #44 §Architecture).
+to 8), closing a duplicate into the kept patient and reopening it (F-06-T3; PRD #44 req. 10;
+REQ-REG-009) (tech spec #44 §Architecture).
 
 Every query goes through ``scoped`` (inv#2) and keeps only patients of clinic branches: patients of
 outside locations are F-19's and are never searched, matched or read here (REQ-LOC-007). Search and
@@ -33,7 +34,7 @@ from app.modules.masters.service import active_options
 from app.modules.org.models import Branch, Department
 from app.modules.patients import rules
 from app.modules.patients.models import Patient, PatientDocument, PatientLedger, Visit
-from app.modules.patients.schemas import ChargesIn, PatientEditIn, RegisterIn, VisitIn
+from app.modules.patients.schemas import ChargesIn, CloseIn, PatientEditIn, RegisterIn, ReopenIn, VisitIn
 from app.modules.settings import numbering
 from app.modules.settings.numbering import next_number
 from app.modules.settings.printing import paper_size, print_header
@@ -353,6 +354,7 @@ def details(db: Session, actor: Actor, patient_id: int) -> dict[str, Any]:
         if p.closed_into_id is not None
         else None,
         "closed_at": p.closed_at,
+        "closed_by": p.closed_by,
         "closed_reason": p.closed_reason,
         "closed_records": [
             {"id": c.id, "patient_number": c.patient_number, "full_name": c.full_name} for c in closed_records
@@ -462,6 +464,7 @@ def options(db: Session, actor: Actor) -> dict[str, Any]:
         "doctors": doctors,
         "departments": departments,
         "page_size": page_size(db, actor),
+        "close_duplicates": close_duplicates_on(db, actor.organisation_id),
     }
 
 
@@ -930,3 +933,121 @@ def slip(db: Session, actor: Actor, visit_id: int) -> dict[str, Any]:
     if patient is None:
         raise NotFound("Record not found.")
     return _slip(db, actor, visit, patient)
+
+
+# --- Closing a duplicate and reopening it (F-06-T3; PRD #44 req. 10; REQ-REG-009) -----------------
+#
+# Nothing is deleted or moved (inv#5): visits, documents and the ledger stay on the closed record,
+# which stays readable by id and leaves search, duplicate candidates and the default list (the
+# queries above keep ``closed_into_id IS NULL``). Both rows are locked before the checks, so two
+# closes racing each other cannot form a chain of closed records.
+
+CLOSE_SWITCH = "registration.close_duplicates"
+CLOSED_EVENT = "patient_closed_as_duplicate"
+REOPENED_EVENT = "patient_reopened"
+
+
+def close_duplicates_on(db: Session, organisation_id: int) -> bool:
+    """The Settings switch (the current application has no such action)."""
+    return bool(get_setting(CLOSE_SWITCH, organisation_id=organisation_id, db=db))
+
+
+def _locked(db: Session, actor: Actor, ids: set[int]) -> dict[int, Patient]:
+    """Visible clinic patients by id, read afresh and locked for this transaction in id order."""
+    rows = db.scalars(
+        clinic_patients(actor)
+        .where(Patient.id.in_(ids))
+        .order_by(Patient.id)
+        .with_for_update(of=Patient)
+        .execution_options(populate_existing=True)
+    ).all()
+    return {p.id: p for p in rows}
+
+
+def _event(db: Session, actor: Actor, action: str, patient: Patient, after: dict[str, Any]) -> None:
+    """The close or reopen event: ids only, never a name or the reason's text."""
+    record_event(
+        db,
+        action,
+        organisation_id=actor.organisation_id,
+        user_id=actor.user_id,
+        branch_id=patient.branch_id,
+        table_name="patient",
+        record_id=patient.id,
+        ip_address=actor.ip_address,
+        after=after,
+    )
+
+
+def close(db: Session, actor: Actor, patient_id: int, body: CloseIn) -> dict[str, Any]:
+    """Close the patient as a duplicate of ``kept_patient_id`` (409 when the switch is off, the
+    record is already closed or has records closed into it, or the kept patient is the same record,
+    closed, inactive or not found among the actor's clinic patients)."""
+    if not close_duplicates_on(db, actor.organisation_id):
+        raise Conflict(
+            "Closing duplicate patients is switched off in Settings.", code="close_duplicates_disabled"
+        )
+    kept_id = body.kept_patient_id
+    rows = _locked(db, actor, {patient_id} if kept_id is None else {patient_id, kept_id})
+    patient = rows.get(patient_id)
+    if patient is None:
+        raise NotFound("Record not found.")
+    if patient.closed_into_id is not None:
+        raise Conflict("This patient was closed as a duplicate.", code="patient_closed")
+    check_version(patient, body.version)
+    if kept_id is None:
+        raise _required("kept_patient_id", "The patient to keep")
+    reason = (body.reason or "").strip()
+    if not reason:
+        raise _required("reason", "Reason")
+    if kept_id == patient.id:
+        raise Conflict("A patient cannot be closed into itself.", code="same_patient")
+    kept = rows.get(kept_id)
+    if kept is None:
+        raise Conflict("The patient to keep was not found.", code="kept_patient_not_found")
+    if kept.closed_into_id is not None:
+        raise Conflict(
+            "The patient to keep was itself closed as a duplicate. Choose the patient it was closed into.",
+            code="kept_patient_closed",
+        )
+    if not kept.is_active:
+        raise Conflict("The patient to keep is inactive.", code="kept_patient_inactive")
+    has_duplicates = db.scalar(
+        select(Patient.id)
+        .where(Patient.organisation_id == actor.organisation_id, Patient.closed_into_id == patient.id)
+        .limit(1)
+    )
+    if has_duplicates is not None:
+        raise Conflict(
+            "Other records were closed into this patient. Reopen them, or close them into the patient "
+            "to keep, first.",
+            code="patient_has_duplicates",
+        )
+    with db.begin_nested():
+        patient.closed_into_id = kept.id
+        patient.closed_at = datetime.now(UTC)
+        patient.closed_by = actor.user_id
+        patient.closed_reason = reason
+        db.flush()
+        _event(db, actor, CLOSED_EVENT, patient, {"kept_patient_id": kept.id})
+    return details(db, actor, patient.id)
+
+
+def reopen(db: Session, actor: Actor, patient_id: int, body: ReopenIn) -> dict[str, Any]:
+    """Reverse a close: the four close columns are cleared. Allowed when the switch is off, so a
+    record closed earlier can always be reversed."""
+    patient = _locked(db, actor, {patient_id}).get(patient_id)
+    if patient is None:
+        raise NotFound("Record not found.")
+    if patient.closed_into_id is None:
+        raise Conflict("This patient is not closed as a duplicate.", code="patient_not_closed")
+    check_version(patient, body.version)
+    kept_id = patient.closed_into_id
+    with db.begin_nested():
+        patient.closed_into_id = None
+        patient.closed_at = None
+        patient.closed_by = None
+        patient.closed_reason = None
+        db.flush()
+        _event(db, actor, REOPENED_EVENT, patient, {"closed_into_id": kept_id})
+    return details(db, actor, patient.id)

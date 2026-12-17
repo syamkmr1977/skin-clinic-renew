@@ -1,4 +1,4 @@
-"""Request shapes of the patients API (F-06-T1, F-06-T2). Search and duplicate-check text travel in
+"""Request shapes of the patients API (F-06-T1, F-06-T2, F-06-T3). Search and duplicate-check text travel in
 these bodies, never in a URL (tech spec #44 §Security). Every free-text field refuses control
 characters with 422 naming the field, without repeating the value (review #45 F1)."""
 
@@ -8,8 +8,9 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from app.core.ids import MAX_ID, MIN_ID
 from app.models.base import NAME_LEN
-from app.modules.patients.models import TITLE_LEN
+from app.modules.patients.models import REASON_LEN, TITLE_LEN
 from app.modules.patients.rules import MAX_AGE
 
 # Technical guards on the size of one request, not business values.
@@ -115,3 +116,23 @@ class ChargesIn(BaseModel):
 
     doctor_id: int | None = None
     patient_id: int | None = None
+
+
+# --- Closing a duplicate and reopening it (F-06-T3; REQ-REG-009) ----------------------------------
+
+
+class CloseIn(BaseModel):
+    """Close the patient into ``kept_patient_id``. The kept patient and the reason are required and
+    checked by the service, so the message names the field; ``version`` is the copy loaded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kept_patient_id: int | None = Field(default=None, ge=MIN_ID, le=MAX_ID)
+    reason: PlainText | None = Field(default=None, max_length=REASON_LEN)
+    version: int | None = None
+
+
+class ReopenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int | None = None

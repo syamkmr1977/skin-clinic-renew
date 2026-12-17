@@ -33,6 +33,12 @@ NOTE_LEN = 30
 REASON_LEN = 200
 # The ledger entry kinds F-06 knows; F-11 widens the check if it posts entries here.
 LEDGER_KINDS = ("opening_balance",)
+# The four close columns are set and cleared together (F-06-T3, REQ-REG-009).
+CLOSED_TOGETHER = (
+    "(closed_into_id IS NULL AND closed_at IS NULL AND closed_by IS NULL AND closed_reason IS NULL)"
+    " OR (closed_into_id IS NOT NULL AND closed_at IS NOT NULL AND closed_by IS NOT NULL"
+    " AND closed_reason IS NOT NULL)"
+)
 
 
 def _fk(table: str) -> ForeignKey:
@@ -78,11 +84,8 @@ class Patient(CoreColumns, BranchScoped, LegacyTrace, Base):
         "patient",
         "Source: Tbl_Patient (A.2 9.14.1); legacy_id <- id; addedby -> created_by; status -> is_active",
         CheckConstraint("closed_into_id <> id", name="not_closed_into_itself"),
-        CheckConstraint(
-            "(closed_into_id IS NULL AND closed_at IS NULL AND closed_by IS NULL AND closed_reason IS NULL)"
-            " OR (closed_into_id IS NOT NULL AND closed_at IS NOT NULL)",
-            name="closed_together",
-        ),
+        # A closed patient always records into whom, when, who closed it and why (review #45 F2).
+        CheckConstraint(CLOSED_TOGETHER, name="closed_together"),
     )
 
 
