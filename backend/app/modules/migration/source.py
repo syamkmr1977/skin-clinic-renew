@@ -9,10 +9,14 @@ and no value is ever placed in the SQL text. Anything else is refused (``ReaderR
 - ``OdbcReader``: Microsoft SQL Server through pyodbc, imported only inside it
   (``requirements-migration.txt``), so the API, CI and the tests never import it. The connection
   string comes from the ``migrate`` command (``MIGRATION_SOURCE_ODBC``); it is never logged,
-  stored or echoed in an error.
+  stored or echoed in an error. ``check_read_only`` accepts a READ_ONLY database, or a login whose
+  every permission and role in the source database and at server scope is on a read-only
+  allow-list (``write_refusal``); it fails closed. Grants in other databases of the instance and
+  linked servers are outside the check and left to the operating instruction (README).
 - ``SqliteReader``: a ``sqlite3`` file, for the invented source of the tests only.
 """
 
+import re
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
@@ -52,6 +56,8 @@ class SourceReader:
         self.selects: list[tuple[str, tuple[str, ...]]] = []
         self._tables: dict[str, int] | None = None
         self._columns: dict[str, list[str]] = {}
+        # Why ``check_read_only`` refused: scope and permission names only, never a securable.
+        self.refusal: str | None = None
 
     # Catalogue statements, one per source kind.
     def _tables_sql(self) -> str:
@@ -150,21 +156,106 @@ class SourceReader:
         return [(r[0], int(r[1])) for r in self._execute(self._build(sql))]
 
 
-# Tables and views this login may write, change or take over (INSERT, UPDATE, DELETE, ALTER, CONTROL
-# or TAKE OWNERSHIP), plus the schemas holding them on which it holds INSERT, UPDATE, DELETE, ALTER
-# or CONTROL (review F1: grants on a schema or a table do not show at the database level). Fixed
-# text only: no value of the source is placed in it.
-_OBJECT = "HAS_PERMS_BY_NAME(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME), 'OBJECT', "
-_SCHEMA = "HAS_PERMS_BY_NAME(QUOTENAME(s.TABLE_SCHEMA), 'SCHEMA', "
-_GRANTS_SQL = (
-    "SELECT (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES t"  # noqa: S608 (module constants only)
-    " WHERE t.TABLE_TYPE IN ('BASE TABLE', 'VIEW')"
-    f" AND ({_OBJECT}'INSERT') = 1 OR {_OBJECT}'UPDATE') = 1 OR {_OBJECT}'DELETE') = 1"
-    f" OR {_OBJECT}'ALTER') = 1 OR {_OBJECT}'CONTROL') = 1 OR {_OBJECT}'TAKE OWNERSHIP') = 1))"
-    " + (SELECT COUNT(*) FROM (SELECT DISTINCT TABLE_SCHEMA FROM INFORMATION_SCHEMA.TABLES) s"
-    f" WHERE {_SCHEMA}'INSERT') = 1 OR {_SCHEMA}'UPDATE') = 1 OR {_SCHEMA}'DELETE') = 1"
-    f" OR {_SCHEMA}'ALTER') = 1 OR {_SCHEMA}'CONTROL') = 1)"
+# --- Is the source writable by this login? (PRD #36 req. 1; review F1; TL record O1) -------------
+#
+# "Writable" means any capability other than reading that the login holds in the source database
+# (data, schema, permissions, principals) or at server scope, directly, through a role, by
+# ownership, by implication or by an impersonation grant. One fixed statement collects the
+# (scope, permission) pairs the login holds; Python compares them with an allow-list of read-only
+# permissions and refuses anything else, including permissions a later SQL Server adds:
+# - effective permissions (sys.fn_my_permissions, which already folds in role membership,
+#   ownership, server-level implication and column grants) at SERVER and DATABASE level, on every
+#   schema and on every user object of any type;
+# - explicit GRANT / GRANT WITH GRANT on every other securable class (users, roles, logins, ...),
+#   database-level through sys.user_token and server-level through sys.login_token;
+# - ownership of a database role or application role (an owner can add members);
+# - role membership, of which only public, db_datareader and db_denydatawriter are allowed.
+# The check fails closed: no visible DATABASE CONNECT row, a row without a name, or an error.
+#
+# Boundary: grants the login holds in OTHER databases of the instance (master, msdb), linked
+# servers, CLR and cross-database ownership chaining are outside this check; the operating
+# instruction (a separate READ_ONLY copy read through a login with db_datareader only, README)
+# covers them. A READ_ONLY database is accepted without this statement (tech spec #36, req. 1).
+PERMISSIONS_SQL = (
+    "SELECT 'SERVER' AS scope, p.permission_name FROM fn_my_permissions(NULL, 'SERVER') p"
+    " UNION SELECT 'DATABASE', p.permission_name FROM fn_my_permissions(NULL, 'DATABASE') p"
+    " UNION SELECT 'SCHEMA', p.permission_name FROM sys.schemas s"
+    " CROSS APPLY fn_my_permissions(QUOTENAME(s.name), 'SCHEMA') p"
+    " UNION SELECT 'OBJECT', p.permission_name FROM sys.objects o"
+    " CROSS APPLY fn_my_permissions(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name),"
+    " 'OBJECT') p WHERE o.is_ms_shipped = 0 AND o.parent_object_id = 0"
+    " UNION SELECT 'GRANT ' + dp.class_desc, dp.permission_name FROM sys.database_permissions dp"
+    " JOIN sys.user_token ut ON ut.principal_id = dp.grantee_principal_id WHERE dp.state IN ('G', 'W')"
+    " UNION SELECT 'GRANT ' + sp.class_desc, sp.permission_name FROM sys.server_permissions sp"
+    " JOIN sys.login_token lt ON lt.principal_id = sp.grantee_principal_id WHERE sp.state IN ('G', 'W')"
+    " UNION SELECT 'OWNER', 'OWNERSHIP' FROM sys.database_principals r WHERE r.type IN ('R', 'A')"
+    " AND r.owning_principal_id IN (SELECT principal_id FROM sys.user_token)"
+    " UNION SELECT 'ROLE', ut.name FROM sys.user_token ut WHERE ut.type = 'ROLE'"
+    " UNION SELECT 'SERVER ROLE', lt.name FROM sys.login_token lt WHERE lt.type = 'SERVER ROLE'"
 )
+
+# Read-only permissions; a security boundary, so a constant and not a setting.
+ALLOWED_PERMISSIONS = frozenset(
+    {
+        "CONNECT",
+        "CONNECT SQL",
+        "CONNECT ANY DATABASE",
+        "SELECT",
+        "SELECT ALL USER SECURABLES",
+        "SHOWPLAN",
+        "REFERENCES",
+    }
+)
+ALLOWED_PERMISSION_PREFIX = "VIEW "
+ALLOWED_ROLES = frozenset({"public", "db_datareader", "db_denydatawriter"})
+ROLE_SCOPES = frozenset({"ROLE", "SERVER ROLE"})
+# SQL Server's own fixed role names may be shown in a stop reason; a custom role name is not.
+FIXED_ROLES = frozenset(
+    {
+        "db_owner",
+        "db_datawriter",
+        "db_ddladmin",
+        "db_securityadmin",
+        "db_accessadmin",
+        "db_backupoperator",
+        "sysadmin",
+        "securityadmin",
+        "serveradmin",
+        "setupadmin",
+        "processadmin",
+        "diskadmin",
+        "dbcreator",
+        "bulkadmin",
+    }
+)
+_WORD = re.compile(r"[A-Z][A-Z_ ]{0,59}")
+
+
+def _shown(text: str) -> str:
+    """A scope or permission name as SQL Server spells them; anything else is not echoed."""
+    return text if _WORD.fullmatch(text) else "an unrecognised name"
+
+
+def write_refusal(rows: Sequence[tuple[Any, ...]]) -> str | None:
+    """Why the login is not read-only, from its (scope, permission) rows; None when it is."""
+    held: set[tuple[str, str]] = set()
+    for row in rows:
+        scope, name = (row[0], row[1]) if len(row) >= 2 else (None, None)
+        if scope is None or name is None:
+            return "a permission row without a name (the login's permissions are not fully visible)"
+        scope_text, name_text = str(scope).strip().upper(), str(name).strip()
+        if scope_text in ROLE_SCOPES:
+            if name_text.lower() not in ALLOWED_ROLES:
+                role = name_text if name_text.lower() in FIXED_ROLES else "a role"
+                return f"the login is a member of {role} at {scope_text} scope"
+            continue
+        permission = name_text.upper()
+        if permission not in ALLOWED_PERMISSIONS and not permission.startswith(ALLOWED_PERMISSION_PREFIX):
+            return f"the login holds {_shown(permission)} at {_shown(scope_text)} scope"
+        held.add((scope_text, permission))
+    if ("DATABASE", "CONNECT") not in held:
+        return "the login's DATABASE CONNECT permission is not visible, so its permissions cannot be checked"
+    return None
 
 
 class OdbcReader(SourceReader):
@@ -214,30 +305,21 @@ class OdbcReader(SourceReader):
             cursor.close()
 
     def check_read_only(self) -> bool:
-        """The database is READ_ONLY, or this login can write nowhere in it: no INSERT, UPDATE,
-        DELETE or ALTER on the database, no write role, and (since permissions granted lower down
-        do not show at the database level) no INSERT, UPDATE, DELETE, ALTER, CONTROL or TAKE OWNERSHIP
-        on any table or view, nor INSERT, UPDATE, DELETE, ALTER or CONTROL on a schema that holds
-        one."""
+        """The database is READ_ONLY (accepted without a permission statement), or every permission
+        and role the login holds is on the read-only allow-list (``write_refusal``). Fails closed:
+        an error reading the permissions refuses, with the error's class only."""
         (updateability,) = self._execute(
             self._build("SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), 'Updateability') AS nvarchar(20))")
         )[0]
         if str(updateability).upper() == "READ_ONLY":
             return True
-        (writable,) = self._execute(
-            self._build(
-                "SELECT COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'INSERT'), 0)"
-                " + COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'UPDATE'), 0)"
-                " + COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'DELETE'), 0)"
-                " + COALESCE(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'ALTER'), 0)"
-                " + COALESCE(IS_ROLEMEMBER('db_datawriter'), 0)"
-                " + COALESCE(IS_ROLEMEMBER('db_owner'), 0)"
-            )
-        )[0]
-        if int(writable or 0) != 0:
+        try:
+            rows = self._execute(self._build(PERMISSIONS_SQL))
+        except Exception as exc:  # the driver's text can quote names; only the class is kept
+            self.refusal = f"the login's permissions could not be read ({type(exc).__name__})"
             return False
-        (granted,) = self._execute(self._build(_GRANTS_SQL))[0]
-        return int(granted or 0) == 0
+        self.refusal = write_refusal(rows)
+        return self.refusal is None
 
     def close(self) -> None:
         try:

@@ -419,9 +419,10 @@ def _run_locked(
             except SourceUnavailable as exc:
                 raise RunStopped(str(exc)) from None
             if not reader.check_read_only():
+                because = f" ({reader.refusal})" if reader.refusal else ""
                 raise RunStopped(
-                    "The source is writable by this login: set the copy READ_ONLY or use a login "
-                    "with read permission only."
+                    f"The source is writable by this login{because}: set the copy READ_ONLY or use "
+                    "a login with read permission only."
                 )
             found = check_inventory(reader)
             run.inventory = found.as_json()
