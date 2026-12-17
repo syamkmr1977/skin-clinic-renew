@@ -51,8 +51,10 @@ def secret(note: str) -> Disposition:
 
 
 _CUTOVER = "file copied at cutover (F-22)"
-_BY = "created_by (through the user map)"
-_AT = "created_at (UTC)"
+# Who added a master row: kept in legacy_record only. The users are loaded after the masters
+# (REQ-MIG-109), so a master's created_by is the run's operator (review #39 F5).
+_BY = archived("added by: the user map is built after the masters")
+_AT = "created_at (local time to UTC; 1 January 1900 empty)"
 
 COLUMNS: dict[str, dict[str, Disposition]] = {
     # 9.13.1
@@ -117,7 +119,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "conscomsn": mapped("doctor.consultation_commission_pct"),
         "procecomsn": mapped("doctor.procedure_commission_pct"),
         "photopath": archived(_CUTOVER),
-        "addedby": mapped(_BY),
+        "addedby": _BY,
         "addedon": mapped(_AT),
         "branchid": mapped("doctor_branch"),
     },
@@ -147,7 +149,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "cgstper": mapped("tax_rate.cgst_pct"),
         "sgstper": mapped("tax_rate.sgst_pct"),
         "status": mapped("tax_rate.is_active"),
-        "addedby": mapped(_BY),
+        "addedby": _BY,
         "addedon": mapped(_AT),
     },
     "Tbl_GSTper": {
@@ -165,15 +167,15 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "contactperson": mapped("referral_agent.contact_person"),
         "email": mapped("referral_agent.email"),
         "website": mapped("referral_agent.website"),
-        "compercent": mapped("referral_agent.commission_type"),
-        "amtper": mapped("referral_agent.commission_value"),
+        "compercent": mapped("referral_agent.commission_pct or commission_amount"),
+        "amtper": mapped("referral_agent.commission_type (percent or amount)"),
         "status": mapped("referral_agent.is_active"),
     },
     "tbl_CorporateDiscount": {
         "corporateid": mapped("corporate_discount.legacy_id"),
         "corporatename": mapped("corporate_discount.name"),
         "discountpercent": mapped("corporate_discount.percent"),
-        "doneby": mapped(_BY),
+        "doneby": _BY,
         "doneon": mapped(_AT),
         "status": mapped("corporate_discount.is_active"),
     },
@@ -187,7 +189,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "vital": mapped("clinical_field.label"),
         "uom": mapped("clinical_field.unit"),
         "status": mapped("clinical_field.is_active"),
-        "addedby": mapped(_BY),
+        "addedby": _BY,
     },
     "Tbl_Diagnosis": {
         "did": mapped("diagnosis_keyword.legacy_id"),
@@ -216,7 +218,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "billingamount": mapped("investigation.rate"),
         "normalvalue": mapped("investigation.reference_range"),
         "category": mapped("investigation.investigation_category_id"),
-        "doneby": mapped(_BY),
+        "doneby": _BY,
         "doneon": mapped(_AT),
         "status": mapped("investigation.is_active"),
     },
@@ -233,7 +235,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "Ruby_SalesMargin": mapped("medicine.sales_margin_pct"),
         "Ruby_PurchaseRate": mapped("medicine.last_purchase_rate"),
         "Ruby_Hsncode": mapped("medicine.hsn_code"),
-        "Ruby_Gstper": mapped("medicine.gst_rate_id"),
+        "Ruby_Gstper": mapped("medicine.gst_rate_id (the GST rate of that percentage)"),
         "Ruby_BarCode": mapped("medicine.barcode"),
         "Ruby_HiddenStatus": mapped("medicine.is_active"),
         "drugname": mapped("medicine.generic_name_id"),
@@ -241,7 +243,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "noofdays": mapped("medicine.default_days"),
         "notes": mapped("medicine.notes"),
         "shelfno": mapped("medicine.shelf_id"),
-        "Ruby_DoneBy": mapped(_BY),
+        "Ruby_DoneBy": _BY,
         "Ruby_TimeStamp": mapped(_AT),
     },
     "Tbl_ItemRate": {
@@ -251,25 +253,25 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
     "Tbl_TradingCategory": {
         "Ruby_TradingCategoryCode": mapped("item_category.legacy_id"),
         "Ruby_TradingCategoryName": mapped("item_category.name"),
-        "Ruby_DoneBy": mapped(_BY),
+        "Ruby_DoneBy": _BY,
         "Ruby_TimeStamp": mapped(_AT),
     },
     "Tbl_Brand": {
         "Ruby_BrandCode": mapped("item_brand.legacy_id"),
         "Ruby_BrandName": mapped("item_brand.name"),
-        "Ruby_DoneBy": mapped(_BY),
+        "Ruby_DoneBy": _BY,
         "Ruby_TimeStamp": mapped(_AT),
     },
     "Tbl_Uom": {
         "Ruby_UomCode": mapped("unit.legacy_id"),
         "Ruby_UomName": mapped("unit.name"),
-        "Ruby_DoneBy": mapped(_BY),
+        "Ruby_DoneBy": _BY,
         "Ruby_TimeStamp": mapped(_AT),
     },
     "Tbl_Shelf": {
         "id": mapped("shelf.legacy_id"),
         "shelfno": mapped("shelf.name"),
-        "addedby": mapped(_BY),
+        "addedby": _BY,
         "addedon": mapped(_AT),
         "status": mapped("shelf.is_active"),
     },
@@ -288,7 +290,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "matuom": mapped("medicine.sale_unit_id"),
         "matrate": mapped("medicine.last_purchase_rate"),
         "matbrand": mapped("medicine.item_brand_id"),
-        "matdate": archived(),
+        "matdate": archived("a 2016 date of the consumables list"),
         "status": mapped("medicine.is_active (loaded inactive)"),
         "avqty": archived("a 2016 quantity, not linked to any stock (A.1)"),
     },
@@ -314,7 +316,7 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
         "Ruby_CustomerStatus": mapped("supplier.is_also_customer"),
         "Ruby_CustomerCode": mapped("supplier.customer_code"),
         "outstandingamt": archived("compared with the supplier ledger in F-22"),
-        "Ruby_DoneBy": mapped(_BY),
+        "Ruby_DoneBy": _BY,
         "Ruby_TimeStamp": mapped(_AT),
     },
     "Tbl_Place": {

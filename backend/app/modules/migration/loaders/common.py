@@ -3,11 +3,16 @@
 - ``read_rows``: the rows of an A.1 table with their legacy key, column names in lower case; a
   ``secret`` column only when the caller asks (the final run's users loader);
 - ``validated``: a row checked by F-04's ``validate_row`` for its ``MasterDef``, the single authority
-  for what a master allows. A row that breaks a rule is never dropped: the offending value is left
-  empty (it stays in ``legacy_record``), a required name that is empty becomes ``(missing name)``, a
-  name that would break a unique index gets the legacy key appended, each is listed as an issue
-  (rule code and field, never the value) and the row is loaded inactive (REQ-MD-003);
-- ``main_branch``: the branch of the first ``tbl_Hospital`` row, home of the departments.
+  for what a master allows, with references to inactive rows allowed (legacy masters are loaded
+  inactive). A row that breaks a rule is never dropped: the offending value is left empty (it stays
+  in ``legacy_record``), a required name that is empty becomes ``(missing name)``, a value that would
+  break a unique index gets the legacy key appended, a required value that cannot be kept takes the
+  loader's stated fallback, each is listed as an issue (rule code and field, never the value) and
+  the row is loaded inactive (REQ-MD-003);
+- ``main_branch``: the branch of the first ``tbl_Hospital`` row, home of the departments;
+- ``source_active``, ``created_at`` and ``linked``: the status, the creation time (local time to
+  UTC, 1 January 1900 empty, an unreadable date listed) and a code that points to another master
+  (an inactive legacy master when it is missing, REQ-MIG-106).
 """
 
 from collections.abc import Iterator
@@ -16,13 +21,14 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.request_context import Actor
-from app.models.base import NAME_LEN
+from app.models.base import CODE_LEN, NAME_LEN
 from app.modules.masters.catalogue import MASTERS
 from app.modules.masters.framework import MasterDef, validate_row
 from app.modules.migration import columns as colreg
 from app.modules.migration import convert
-from app.modules.migration.engine import RunContext, resolve
+from app.modules.migration.engine import RunContext, ensure_legacy_master, resolve
 from app.modules.org.models import Branch
+from app.modules.settings.service import get_setting
 
 MISSING = "(missing {field})"
 HOSPITAL = "tbl_Hospital"
@@ -105,14 +111,22 @@ def validated(
     current: Any,
     table: str,
     key: str,
+    fallbacks: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """The values to store and whether the row meets every rule of the master."""
+    """The values to store and whether the row meets every rule of the master. A new row first
+    takes what the master derives (``prepare``, for example a treatment's category defaults).
+    ``fallbacks`` gives a required field that cannot keep its value the value it is loaded with
+    (inactive and listed)."""
     mdef: MasterDef = MASTERS[master]
     db: Session = ctx.db
     data = dict(data)
+    if current is None and mdef.prepare is not None:
+        mdef.prepare(db, actor(ctx), data)
     ok = True
-    for _ in range(3):
-        cleaned, errors = validate_row(db, actor(ctx), mdef, data, current=current, masters=MASTERS)
+    for _ in range(4):
+        cleaned, errors = validate_row(
+            db, actor(ctx), mdef, data, current=current, masters=MASTERS, allow_inactive_refs=True
+        )
         if not errors:
             return cleaned, ok
         ok = False
@@ -121,14 +135,77 @@ def validated(
             name = error.field
             if name is None:
                 continue
+            fdef = mdef.field_map.get(name)
             if name == mdef.display and error.code == "required":
                 data[name] = MISSING.format(field=name)
-            elif name == mdef.display and error.code == "duplicate_value":
-                suffix = f" ({key})"
-                data[name] = str(data[name])[: NAME_LEN - len(suffix)] + suffix
+            elif error.code == "duplicate_value" and fdef is not None and isinstance(data.get(name), str):
+                suffix = f" ({key})" if name == mdef.display else f"-{key}"
+                limit = fdef.max_length or (CODE_LEN if fdef.type == "code" else NAME_LEN)
+                data[name] = str(data[name])[: max(limit - len(suffix), 1)] + suffix
+            elif fallbacks is not None and name in fallbacks:
+                data[name] = fallbacks[name]
             else:
                 data[name] = None
     raise ValueError(f"{table} row {key} could not be made valid for {master}.")
+
+
+def current_of(ctx: RunContext, model: Any, table: str, key: str) -> Any:
+    """The record a source row became in an earlier run, or None."""
+    found = resolve(ctx, table, key, model.__tablename__)
+    return ctx.db.get(model, found) if found is not None else None
+
+
+def time_zone(ctx: RunContext) -> str:
+    """The time zone of the source's local times: the main branch's, else the organisation's."""
+    branch = main_branch(ctx)
+    if branch is not None and branch.time_zone:
+        return branch.time_zone
+    return str(get_setting("org.time_zone", organisation_id=ctx.organisation_id, db=ctx.db))
+
+
+def created_at(ctx: RunContext, table: str, key: str, value: Any, zone: str) -> dict[str, Any]:
+    """``created_at`` from a source creation time; nothing when it is empty, the 1 January 1900
+    placeholder or unreadable (listed), so the load time is kept."""
+    found = converted(ctx, table, key, "created_at", lambda v: convert.local_to_utc(v, zone), value)
+    return {} if found is None else {"created_at": found}
+
+
+def source_active(ctx: RunContext, table: str, key: str, value: Any) -> bool:
+    """A source status: empty is active; a status that cannot be read is listed and inactive."""
+    if convert.text(value) is None:
+        return True
+    try:
+        found = convert.flag(value)
+    except convert.Unparsed as exc:
+        ctx.issue(table, key, str(exc), field="is_active")
+        return False
+    return found is not False
+
+
+def linked(
+    ctx: RunContext,
+    table: str,
+    key: str,
+    field: str,
+    model: Any,
+    legacy_table: str,
+    code: Any,
+    values: dict[str, Any] | None = None,
+) -> int | None:
+    """The record a source code points to (by its legacy key); when it is missing, an inactive
+    legacy master built from what the referencing row holds (``values``, else a name made from the
+    code), listed. Empty or 0 means no link."""
+    found = convert.text(code)
+    if found is None or found == "0":
+        return None
+    if len(found) > 64:
+        ctx.issue(table, key, "too_long", field=field)
+        return None
+    target = resolve(ctx, legacy_table, found, model.__tablename__)
+    if target is not None:
+        return target
+    snapshot = values if values is not None else {"name": f"(legacy {found})"[:NAME_LEN]}
+    return int(ensure_legacy_master(ctx, model, legacy_table, found, snapshot).id)
 
 
 def active_values(current: Any, ok: bool) -> dict[str, Any]:

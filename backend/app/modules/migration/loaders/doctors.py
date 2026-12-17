@@ -3,7 +3,8 @@ tech spec #36 §Architecture, masters table).
 
 - ``Tbl_Doctor``: checked by F-04's ``validate_row`` for the doctors master (a rule-breaking value is
   left empty and the doctor loaded inactive and listed); its department through the department
-  map; its ``branchid`` becomes a ``doctor_branch`` link.
+  map; its ``branchid`` becomes a ``doctor_branch`` link; ``addedon`` is its creation time (UTC;
+  ``addedby`` stays in ``legacy_record``: the users are loaded after the doctors).
 - ``Tbl_AppointmentSettings``: one weekly timing per row, the weekday by name and the time part of
   the start and end only (the stored date is a placeholder). A timing whose weekday or times cannot
   be read, or whose start is not before its end, cannot be stored: it is listed and stays in
@@ -24,8 +25,10 @@ from app.modules.migration.loaders.common import (
     active_values,
     branch_of,
     converted,
+    created_at,
     main_branch,
     read_rows,
+    time_zone,
     validated,
 )
 
@@ -46,6 +49,7 @@ DOCTOR_FIELDS: tuple[tuple[str, str, Any], ...] = (
 
 
 def load_doctors(ctx: RunContext) -> None:
+    zone = time_zone(ctx)
     for key, row in read_rows(ctx, DOCTOR):
         data = {
             field: converted(ctx, DOCTOR, key, field, fn, row.get(col)) for col, field, fn in DOCTOR_FIELDS
@@ -60,7 +64,10 @@ def load_doctors(ctx: RunContext) -> None:
         current_id = resolve(ctx, DOCTOR, key, "doctor")
         current = ctx.db.get(Doctor, current_id) if current_id is not None else None
         values, ok = validated(ctx, "doctors", data, current=current, table=DOCTOR, key=key)
-        doctor, _ = upsert_by_legacy(ctx, Doctor, DOCTOR, key, {**values, **active_values(current, ok)})
+        stamped = created_at(ctx, DOCTOR, key, row.get("addedon"), zone)
+        doctor, _ = upsert_by_legacy(
+            ctx, Doctor, DOCTOR, key, {**values, **stamped, **active_values(current, ok)}
+        )
         branch_id = branch_of(ctx, row.get("branchid"))
         if branch_id is None:
             ctx.issue(DOCTOR, key, "unknown_reference", field="branch_id", target_table="doctor_branch")

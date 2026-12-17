@@ -180,6 +180,13 @@ _ENTRIES: list[SettingDef] = [
     _org("billing.cess_on_new_bills", "billing", "Cess on new bills",
          "New bills carry cess; migrated bills keep theirs.", "bool", False, permission=BILLING,
          **_later("F-11")),
+    # The GST percentages a GST rate may have (F-05, tech spec #36 Open architecture decision 6):
+    # current and earlier slabs, so historical item rates are not flagged; the clinic narrows it.
+    # A migrated GST rate outside the list is loaded inactive and listed (REQ-MD-003).
+    _org("masters.valid_gst_rates", "billing", "Valid GST rates (%)",
+         "GST percentages a GST rate may have; a migrated rate outside the list is loaded inactive "
+         "and listed for the clinic.", "list",
+         ["0", "0.1", "0.25", "1.5", "3", "5", "12", "18", "28", "40"], permission=BILLING),
     _org("billing.opening_cash_entry", "billing", "Opening cash for the day",
          "Opening cash is entered at the start of the day.", "bool", True, permission=BILLING,
          **_later("F-11")),
