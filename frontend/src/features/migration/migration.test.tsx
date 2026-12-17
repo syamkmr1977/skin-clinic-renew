@@ -32,7 +32,7 @@ const REVIEW = {
     {
       key: 'treatments', title: 'Procedures and pricing', admin_key: 'treatments', loaded: 5, active: 5, inactive: 0, needs_attention: 1,
       added_fields: [
-        { field: 'treatment_category_id', label: 'Treatment category', required: true, missing: 1 },
+        { field: 'treatment_category_id', label: 'Category', required: true, missing: 1 },
         { field: 'consent_required', label: 'Consent required', required: false, missing: 0 },
       ],
     },
@@ -47,7 +47,7 @@ const REVIEW = {
       reasons: [{ rule: 'required', field: 'name' }] },
   ],
   to_fill: [
-    { master: 'treatments', field: 'treatment_category_id', label: 'Treatment category', record_id: 55, name: 'Invented Mystery Service', proposed: null },
+    { master: 'treatments', field: 'treatment_category_id', label: 'Category', record_id: 55, name: 'Invented Mystery Service', proposed: null },
   ],
   value_maps: [
     { kind: 'payment_mode', title: 'Payment modes', total: 3, without_target: 0, reviewed: 0 },
@@ -192,7 +192,7 @@ describe('cards', () => {
     await screen.findByRole('heading', { name: 'Fields to fill' })
     const fields = within(card('Fields to fill'))
     const added = fields.getByRole('table', { name: 'Added fields' })
-    const category = within(added).getByText('Treatment category').closest('tr') as HTMLElement
+    const category = within(added).getByText('Category').closest('tr') as HTMLElement
     expect(within(category).getByText('Before sign-off')).toBeInTheDocument()
     expect(within(category).getByText('1')).toBeInTheDocument()
     expect(within(added).getByText('Consent required').closest('tr')).toHaveTextContent('To confirm')

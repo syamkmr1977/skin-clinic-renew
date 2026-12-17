@@ -258,11 +258,13 @@ def _consent_to_confirm(db: Session, actor: Actor) -> list[Any]:
 
 ADDED_FIELDS: dict[str, tuple[AddedField, ...]] = {
     "treatments": (
+        AddedField("treatment_category_id", "Category", True, _category_missing, _category_proposal),
         AddedField(
-            "treatment_category_id", "Treatment category", True, _category_missing, _category_proposal
-        ),
-        AddedField(
-            "is_clinical", "Counts as a treatment", True, _money_entries, lambda db, actor, record: "Off"
+            "is_clinical",
+            "Clinical (off for money entries)",
+            True,
+            _money_entries,
+            lambda db, actor, record: "Off",
         ),
         AddedField("consent_required", "Consent required", False, _consent_to_confirm, lambda *_: "Yes"),
     )
