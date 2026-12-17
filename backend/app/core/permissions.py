@@ -50,6 +50,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "masters",
         "View and maintain the pharmacy masters; view the GST rates and places they use",
     ),
+    # F-05: the migration (Master PRD §3.1 lists it under the Organisation admin).
+    "migration.view": ("migration", "View migration runs and the master review"),
+    "migration.manage": (
+        "migration",
+        "Change value maps, sign the master review off, and be the operator of a migration run",
+    ),
 }
 
 # module -> title shown above its permissions in the matrix editor.
@@ -58,6 +64,7 @@ MODULE_TITLES: dict[str, str] = {
     "audit": "Activity history",
     "files": "Files",
     "masters": "Masters",
+    "migration": "Migration",
 }
 
 # code -> the seeded roles (app.modules.access.defaults.SEEDED_ROLES) that get it by default
@@ -82,6 +89,8 @@ DEFAULT_ROLES: dict[str, tuple[str, ...]] = {
     "masters.view": ("admin", "manager"),
     "masters.manage": ("admin",),
     "masters.pharmacy.manage": ("admin", "pharmacist"),
+    "migration.view": ("admin", "manager"),
+    "migration.manage": ("admin",),
 }
 
 ACCESS_ATTR = "__access_rule__"
