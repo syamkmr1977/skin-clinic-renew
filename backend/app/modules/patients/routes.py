@@ -1,10 +1,12 @@
 """Patients API: search, the duplicate check and the read side (F-06-T1); registration, edit, opening
-a visit, the charges preview and the OP slip (F-06-T2) (tech spec #44 §Contracts, routes).
+a visit, the charges preview and the OP slip (F-06-T2); closing a duplicate and reopening it
+(F-06-T3) (tech spec #44 §Contracts, routes).
 
 Every route declares one access rule (inv#3): ``patients.view`` to search and read (OP slips
 included), ``patients.manage`` to register, edit, open visits, preview charges and run the
-duplicate check. Creates take an ``Idempotency-Key`` (inv#11); edits a ``version``. A patient, visit or
-document of another organisation, branch or an outside location answers 404 (inv#2). Search text
+duplicate check, ``patients.close_duplicate`` to close a duplicate and reopen it. Creates take an
+``Idempotency-Key`` (inv#11); edits, closes and reopens a ``version``. A patient, visit or document
+of another organisation, branch or an outside location answers 404 (inv#2). Search text
 and the duplicate-check values travel in POST bodies, never in URLs, so names and mobiles do not
 reach the access logs.
 """
@@ -24,9 +26,11 @@ from app.modules.patients import service
 from app.modules.patients.schemas import (
     MAX_PAGE,
     ChargesIn,
+    CloseIn,
     DuplicatesIn,
     PatientEditIn,
     RegisterIn,
+    ReopenIn,
     SearchIn,
     VisitIn,
 )
@@ -35,6 +39,7 @@ router = APIRouter(tags=["patients"])
 API_PREFIX = "/api/v1"
 VIEW = "patients.view"
 MANAGE = "patients.manage"
+CLOSE = "patients.close_duplicate"
 
 
 class LinkOut(BaseModel):
@@ -133,3 +138,21 @@ def charges_preview(
 @router.get("/visits/{visit_id}/slip")
 def slip(visit_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
     return service.slip(db, actor, visit_id)
+
+
+@router.post("/patients/{patient_id}/close")
+def close(
+    patient_id: int, body: CloseIn, actor: Actor = require(CLOSE), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    result = service.close(db, actor, patient_id, body)
+    db.commit()
+    return result
+
+
+@router.post("/patients/{patient_id}/reopen")
+def reopen(
+    patient_id: int, body: ReopenIn, actor: Actor = require(CLOSE), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    result = service.reopen(db, actor, patient_id, body)
+    db.commit()
+    return result

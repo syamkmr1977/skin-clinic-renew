@@ -64,6 +64,10 @@ _ACTION_TYPES = (
         "Patient saved despite possible duplicates",
         ("patient_saved_despite_duplicate",),
     ),
+    ActivityType(
+        "patient_closed_as_duplicate", "Patient closed as a duplicate", ("patient_closed_as_duplicate",)
+    ),
+    ActivityType("patient_reopened", "Patient reopened", ("patient_reopened",)),
 )
 
 # Master PRD §10.2.4 "User activity" types.
