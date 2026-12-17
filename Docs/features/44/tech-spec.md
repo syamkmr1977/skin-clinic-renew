@@ -49,9 +49,9 @@ templates only, `core/logging.py`).
 **Duplicate check (PRD req. 2, AC-REG-01, BR-REG-006).** `find_possible_duplicates(mobile, name,
 date_of_birth, dob_is_estimated)` over the organisation's open, active clinic-branch patients the
 actor can see:
-- *same mobile*: the normalised mobile is equal (skipped when the setting
-  `registration.mobile_duplicate_check` is `off`; F-06 turns that Later-stage setting into a built
-  one);
+- *same mobile*: the normalised mobile is equal. This check is always on (Product Owner decision
+  on #44, answering planning review S2): F-06 does not read `registration.mobile_duplicate_check`,
+  which stays a Later-stage setting, so there is no way to switch the same-mobile check off;
 - *similar name with the same date of birth*: candidates are read by date of birth (indexed): the
   same date when both dates are exact, the same birth year when either is estimated from an age.
   Names are then compared in Python by `rules.similar_names`: both names are normalised (lower
@@ -198,7 +198,7 @@ All names, numbers and mobiles on screens, in tests and in screenshots are inven
 | Outdated copies | `core/versioning.check_version` and the mapper `version` column | Edit, close, reopen |
 | Audit with before and after values | the session hook in `audit/service.py`; `record_event` for close, reopen and confirmed-despite-duplicate | inv#6; `audit/activity.TABLE_LABELS` and activity types get the new names |
 | Patient number and OP number | `settings/numbering.next_number`, `ensure_series` (lazy), Settings › Numbering screen | One new `SeriesDef("visit", ...)`; inv#17 |
-| Settings | `settings/catalogue.py`, `get_setting` | `registration.mobile_duplicate_check` turns built; two new entries; inv#16 |
+| Settings | `settings/catalogue.py`, `get_setting` | two new entries (`registration.mobile_duplicate_check` stays Later stage, not read); inv#16 |
 | Print header and paper size | `settings/printing.print_header`, `paper_size` | OP slip |
 | Private files | `files/service.issue_link`, `StoredFile` | Documents (inv#12) |
 | Doctors, genders, enquiry sources, referral agents, countries, document types, appointment types, departments | F-04 models and `masters/service.active_options` (no masters permission needed; F-06's route checks `patients.manage`) | `EXT-44-1` |
@@ -292,8 +292,9 @@ Source `Tbl_PatientDocument` (document fields; the file part is `stored_file`).
 in `numbering.SERIES`; it appears on Settings › Numbering. No data migration: series rows are created
 lazily by `ensure_series`.
 
-**Settings (catalogue, inv#16).** `registration.mobile_duplicate_check` (existing, Later stage
-F-06) becomes built. New: `registration.close_duplicates` (organisation, bool, default on, "Close a
+**Settings (catalogue, inv#16).** `registration.mobile_duplicate_check` is not read by F-06 and
+stays Later stage (the same-mobile check is always on: Product Owner decision on #44, review S2).
+New: `registration.close_duplicates` (organisation, bool, default on, "Close a
 duplicate patient record into the kept one"); `patients.page_size` (organisation, int, default 20,
 5 to 100, Registration area).
 
@@ -367,7 +368,7 @@ get direct tests; screens get component tests and one desktop browser journey.
 | Task | Focused tests (run while building) |
 |---|---|
 | T1 | `tests/test_patient_rules.py` (mobile normalisation, similar names including the stated examples, date of birth from age, charges rule table-driven); `tests/test_patients_search.py` (by name words, mobile digits, number prefix and suffix; closed, inactive and outside-location patients excluded; ordering; page size setting; search text not in the URL); model rules and data dictionary tests |
-| T2 | `tests/test_patients_register.py`: AC-REG-01 (same mobile listed, save refused until `confirm_new`; similar name with the same exact or estimated date of birth; setting `off`), AC-REG-02 (each required field named, nothing saved, no number taken), AC-REG-03 (a migrated patient with a legacy trace keeps its number; counter raised; the next new patient gets the next number; collision answers `patient_number_in_use` and saves nothing); visit opening (OP number from the series, doctor not at the branch refused, outside-location branch refused, default visit type); charges (first visit, free revisit inside and outside the window, registration validity, empty fees); repeated submission with the same key gives one patient and one visit; `tests/test_patients_edit.py`: AC-REG-04 (edited mobile shows old and new in `GET /admin/activity`), stale version 409, closed patient refused |
+| T2 | `tests/test_patients_register.py`: AC-REG-01 (same mobile listed, save refused until `confirm_new`; similar name with the same exact or estimated date of birth; the same-mobile check cannot be switched off), AC-REG-02 (each required field named, nothing saved, no number taken), AC-REG-03 (a migrated patient with a legacy trace keeps its number; counter raised; the next new patient gets the next number; collision answers `patient_number_in_use` and saves nothing); visit opening (OP number from the series, doctor not at the branch refused, outside-location branch refused, default visit type); charges (first visit, free revisit inside and outside the window, registration validity, empty fees); repeated submission with the same key gives one patient and one visit; `tests/test_patients_edit.py`: AC-REG-04 (edited mobile shows old and new in `GET /admin/activity`), stale version 409, closed patient refused |
 | T3 | `tests/test_patients_close.py` (close, readable by id, out of search and duplicates and default list, visible under the `closed` filter, new visit and edit refused, chain refused, reopen, audit events, switch off refuses, permission); `tests/test_isolation_patients.py` (every route of the module read from the route table must have an organisation case and a branch case; another organisation's and another branch's patient, visit, document and slip answer 404; an outside-location patient never appears in search or duplicates) |
 | T4 | Vitest `features/reception/*.test.tsx` (search, duplicate list, required-field messages, charges preview, slip, edit stale message, close dialog; loading, empty and error states); `look.test.ts`; Playwright `e2e/reception.spec.ts` at desktop width: register a new invented patient through the duplicate list, open the visit, print view; edit a mobile; close and reopen a duplicate; screenshots with `E2E_SCREENSHOTS` beside the prototype's Register and Patients screens |
 
@@ -472,7 +473,7 @@ patients and visits to close and isolate; T4 needs the whole API. Implementation
 |---|---|---|
 | 1. Who sees a patient: the branches of the registering branch only, or every clinic branch of the organisation? | Branch-scoped now: `patient.branch_id` is the registering branch and `scoped()` applies as for every branch-owned table (inv#2). Renew has one clinic branch (TVM); sharing patients across clinic branches is a later PRD change when a second branch opens. The alternative (organisation-wide patients, branch-scoped visits) needs a second scoping rule now for no current user. | |
 | 2. Search and similar-name matching: internal `ILIKE` with btree indexes and a deterministic word rule, or PostgreSQL `pg_trgm` now? | Internal now (see Build / Reuse / Buy): no extension or database privilege, a stated rule reviewers can check, ample speed at about 5,000 to 20,000 patients; adopt `pg_trgm` when search exceeds 300 ms at the 95th percentile or 100,000 patients. | |
-| 3. Registration fee and free revisit: counted per doctor (the fees, free days and validity live on the doctor) or per patient across doctors; and what an empty or 0 registration validity means | Per doctor: the earlier visit must be with the same doctor. Empty or 0 validity: the registration fee is charged at the patient's first visit to that doctor only (no expiry). Empty or 0 free revisit days: the consultation is always charged. The Product Owner confirms against the current application's practice; the rule lives in one function, so a different answer changes one place. | |
+| 3. Registration fee and free revisit: counted per doctor (the fees, free days and validity live on the doctor) or per patient across doctors; and what an empty or 0 registration validity means | Per doctor: the earlier visit must be with the same doctor. Empty or 0 validity: the registration fee is charged at the patient's first visit to that doctor only (no expiry). Empty or 0 free revisit days: the consultation is always charged. The Product Owner confirms against the current application's practice; the rule lives in one function, so a different answer changes one place. | | Accepted (Product Owner, 2026-12-17, answering planning review S1): counted per doctor; an empty or 0 registration validity means the registration fee is charged only at the patient's first visit to that doctor; empty or 0 free revisit days mean the consultation is always charged |
 | 4. Patient documents in F-06: read-only list and open, or also upload? | Read-only list and open now (the table, the signed link, the details panel), with upload left to F-17 (outside reports) and F-18 (profile). The PRD asks that documents be private files and lists no upload screen; F-22 loads the existing documents. Upload at registration would add a multipart route, a size and type check and a screen part (about 0.3 h). | |
 
 ## Design preflight
@@ -502,7 +503,7 @@ patients and visits to close and isolate; T4 needs the whole API. Implementation
 |---|---|
 | F-09-T01's planned `visit` table | REPLACE: built in F-06; the Master PRD version at Verify moves it |
 | `numbering` series `patient` (built-but-unwired) | REUSE / MODIFY: wired by registration; one series `visit` added |
-| Setting `registration.mobile_duplicate_check` (Later stage) | REUSE / MODIFY: becomes built |
+| Setting `registration.mobile_duplicate_check` (Later stage) | KEEP: not read by F-06; the same-mobile check is always on (Product Owner decision, review S2) |
 | Prototype duplicate rule `possibleDups` | RETIRE: replaced by BR-REG-006's rule |
 | Prototype OP-slip toast and visit-opening bill | REPLACE: printable slip now; bill in F-11 |
 
