@@ -6,6 +6,8 @@ import { GalleryPage } from '../features/dev/GalleryPage'
 import { initials } from '../lib/format'
 import { visibleMenu } from './layout/menu'
 import { Button } from './ui/Button'
+import { FilterBar } from './ui/FilterBar'
+import { PrintSheet } from './ui/PrintSheet'
 import { EmptyState, ErrorState, LoadingState } from './ui/States'
 import { TextField } from './ui/TextField'
 
@@ -199,5 +201,50 @@ describe('gallery: SubText narrow variant (F-04)', () => {
     const cell = screen.getByText('Narrow sub-line').parentElement as HTMLElement
     expect(cell).toHaveClass('whitespace-nowrap')
     expect(cell).not.toHaveClass('min-w-[180px]')
+  })
+})
+
+describe('gallery: components added in F-06', () => {
+  it('shows the print sheet on the gallery, with its paper size and a Print button', async () => {
+    const print = vi.fn()
+    vi.stubGlobal('print', print)
+    renderGallery()
+    expect(screen.getByRole('heading', { name: 'Print sheet' })).toBeInTheDocument()
+    const sheet = screen.getByRole('article', { name: 'Sample print sheet' })
+    expect(sheet).toHaveAttribute('data-paper', 'A5')
+    await userEvent.click(screen.getByRole('button', { name: 'Print the sample' }))
+    expect(print).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('print sheet wraps its content with a name and the paper size', () => {
+    render(
+      <PrintSheet label="Slip" paper="A4">
+        <p>Inside the sheet</p>
+      </PrintSheet>,
+    )
+    const sheet = screen.getByRole('article', { name: 'Slip' })
+    expect(sheet).toHaveAttribute('data-paper', 'A4')
+    expect(within(sheet).getByText('Inside the sheet')).toBeInTheDocument()
+  })
+
+  it('a filter chip without a count shows only its label', () => {
+    render(
+      <FilterBar
+        searchLabel="Search samples"
+        search=""
+        onSearch={() => undefined}
+        chips={[
+          { value: 'all', label: 'All', count: 12 },
+          { value: 'new', label: 'New this month' },
+        ]}
+        filter="all"
+        onFilter={() => undefined}
+        shown={12}
+        unit={['sample', 'samples']}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'All 12' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New this month' })).toBeInTheDocument()
   })
 })
