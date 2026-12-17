@@ -83,10 +83,13 @@ def _patch(client, headers, entry_id, body) -> Any:
     return client.patch(f"{API}/value-maps/{entry_id}", json=body, headers=headers)
 
 
-def _sign(client, headers, run_id, key=None) -> Any:
-    return client.post(
-        f"{API}/review/sign-off", json={"run_id": run_id}, headers={**headers, **(key or _key())}
-    )
+def _sign(client, headers, run_id, key=None, version="current") -> Any:
+    """Sign the review off with the review version the screen would send: the current one unless given."""
+    if version == "current":
+        loaded = client.get(f"{API}/review", headers=headers)
+        version = loaded.json().get("version", "unknown") if loaded.status_code == 200 else "unknown"
+    body = {"run_id": run_id} if version is None else {"run_id": run_id, "review_version": version}
+    return client.post(f"{API}/review/sign-off", json=body, headers={**headers, **(key or _key())})
 
 
 def _complete(client, headers, db, world) -> None:
@@ -351,7 +354,11 @@ def test_a_repeated_sign_off_with_the_same_key_is_recorded_once(client, admin, d
     assert other.status_code == 409 and other.json()["error"]["code"] == "already_signed_off"
     assert len(db.scalars(select(MasterReviewSignoff).where(MasterReviewSignoff.run_id == run.id)).all()) == 1
     # A sign-off needs a request id.
-    r = client.post(f"{API}/review/sign-off", json={"run_id": run.id}, headers=admin)
+    r = client.post(
+        f"{API}/review/sign-off",
+        json={"run_id": run.id, "review_version": _review(client, admin).get("version", "x")},
+        headers=admin,
+    )
     assert r.status_code == 400 and r.json()["error"]["code"] == "idempotency_key_required"
 
 
@@ -515,3 +522,54 @@ def test_responses_carry_no_secret_and_no_patient_text(client, admin, db, world,
     ):
         assert marker not in body, marker
     assert db.scalar(select(AppUser.id).where(AppUser.id == world.users["admin"].id)) is not None
+
+
+# --- F1: a sign-off from an outdated review ------------------------------------------------------------
+
+
+def test_a_sign_off_from_an_outdated_review_answers_409_and_signs_nothing(client, admin, db, world, source):
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    loaded = _review(client, admin).get("version")  # administrator A loads a complete review
+    card = db.scalar(select(PaymentMode).where(PaymentMode.name == "CARD"))
+    cash = _item(client, admin, "payment_mode", "cash")  # administrator B changes a value map
+    assert (
+        _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]}).status_code
+        == 200
+    )
+    stale = _sign(client, admin, run.id, version=loaded)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "stale_record"
+    assert _active_signoffs(db, world) == []
+    reloaded = _review(client, admin)
+    assert (
+        reloaded.get("version") is not None
+        and reloaded["version"] != loaded
+        and reloaded["signoff"]["complete"]
+    )
+    assert _sign(client, admin, run.id, version=reloaded.get("version")).status_code == 201
+
+
+def test_a_sign_off_without_the_review_version_answers_422(client, admin, db, world, source):
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    r = _sign(client, admin, run.id, version=None)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "version_required"
+    assert _active_signoffs(db, world) == []
+
+
+def test_the_review_version_changes_with_a_run_a_sign_off_and_a_clear(
+    client, admin, db, world, source, tmp_path
+):
+    run = _run(db, world, source)
+    seen = [_review(client, admin).get("version")]
+    assert _review(client, admin).get("version") == seen[0]  # reading changes nothing
+    _complete(client, admin, db, world)
+    seen.append(_review(client, admin).get("version"))
+    assert _sign(client, admin, run.id).status_code == 201
+    seen.append(_review(client, admin).get("version"))
+    changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
+        {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
+    ]
+    _run(db, world, fake_source.build(tmp_path / "changed.db", rows={"tbl_Enqsource": changed}))
+    seen.append(_review(client, admin).get("version"))  # a new run that cleared the sign-off
+    assert None not in seen and len(set(seen)) == len(seen)

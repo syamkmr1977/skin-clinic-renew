@@ -25,6 +25,7 @@ const SIGNOFF_OPEN = {
   signed_by: null, signed_at: null, cleared_at: null, cleared_by: null,
 }
 const REVIEW = {
+  version: 'rv-1',
   last_run: RUN,
   review_run_id: 7,
   masters: [
@@ -336,7 +337,7 @@ describe('sign-off', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign off' }))
     await waitFor(() => expect(callsTo(fetch, 'POST', '/admin/migration/review/sign-off')).toHaveLength(1))
     const call = callsTo(fetch, 'POST', '/admin/migration/review/sign-off')[0]!
-    expect(call.body).toEqual({ run_id: 7 })
+    expect(call.body).toEqual({ run_id: 7, review_version: 'rv-1' })
     expect(call.headers['Idempotency-Key']).toMatch(/\S{8,}/)
   })
 
@@ -351,6 +352,31 @@ describe('sign-off', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Sign off the master review' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign off' }))
     expect(await within(dialog).findByText(/The master review is not complete/)).toBeInTheDocument()
+  })
+
+  it('shows a reload message when the review is out of date, and reloads it', async () => {
+    let loads = 0
+    fakeFetch(
+      signedIn([VIEW, MANAGE]),
+      on('GET', '/auth/me', () => json(200, { ...ME, permissions: [VIEW, MANAGE] })),
+      on('GET', '/admin/migration/review', () => {
+        loads += 1
+        return json(200, { ...REVIEW, version: `rv-${loads}`, signoff: COMPLETE })
+      }),
+      on('GET', '/admin/migration/value-maps?kind=payment_mode', () => json(200, PAYMENT_MAPS)),
+      on('POST', '/admin/migration/review/sign-off', () =>
+        json(409, { error: { code: 'stale_record', message: 'This record was changed by someone else. Reload it and try again.' } }),
+      ),
+    )
+    renderApp(PATH)
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign off the review' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sign off the master review' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sign off' }))
+    expect(await within(dialog).findByText(/The review has changed since you opened it/)).toBeInTheDocument()
+    const before = loads
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reload the review' }))
+    await waitFor(() => expect(loads).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('closes the dialog with Escape and sends nothing', async () => {
