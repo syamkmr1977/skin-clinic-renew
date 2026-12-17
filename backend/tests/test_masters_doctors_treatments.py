@@ -452,6 +452,41 @@ def test_timings_need_a_branch_the_doctor_works_at(client, admin, world):
     assert r.status_code == 422 and r.json()["error"]["code"] == "branch_not_linked"
 
 
+def test_removing_a_branch_deactivates_the_doctors_timings_there(client, admin, db, world):
+    """Verify R4: a branch taken off a doctor takes its weekly timings with it, audited."""
+    from sqlalchemy import select
+
+    from app.modules.audit.models import AuditLog
+    from app.modules.masters.models.doctors import DoctorSchedule
+
+    b1, b2 = world.branches
+    doctor = _doctor(client, admin)
+    _set_branches(client, admin, doctor["id"], [b1.id, b2.id], version=doctor["version"])
+    assert _set_schedule(client, admin, doctor["id"], b1.id, [_row(0), _row(3)]).status_code == 200
+    assert _set_schedule(client, admin, doctor["id"], b2.id, [_row(1)]).status_code == 200
+
+    assert _set_branches(client, admin, doctor["id"], [b2.id]).status_code == 200
+    rows = db.scalars(select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor["id"])).all()
+    assert {(r.branch_id, r.weekday, r.is_active) for r in rows} == {
+        (b1.id, 0, False),
+        (b1.id, 3, False),
+        (b2.id, 1, True),
+    }
+    removed = [r.id for r in rows if r.branch_id == b1.id]
+    audited = db.scalars(
+        select(AuditLog).where(
+            AuditLog.table_name == "doctor_schedule", AuditLog.record_id.in_([str(i) for i in removed])
+        )
+    ).all()
+    assert {a.record_id for a in audited if a.action == "deactivate"} == {str(i) for i in removed}
+    # Choosing the branch again does not bring the old timings back.
+    assert _set_branches(client, admin, doctor["id"], [b1.id, b2.id]).status_code == 200
+    assert client.get(_schedule_url(doctor["id"], b1.id), headers=admin).json()["rows"] == []
+    assert [
+        r["weekday"] for r in client.get(_schedule_url(doctor["id"], b2.id), headers=admin).json()["rows"]
+    ] == [1]
+
+
 def test_branch_limited_admin_cannot_read_or_write_another_branchs_timings(
     client, admin, branch_admin, world
 ):
