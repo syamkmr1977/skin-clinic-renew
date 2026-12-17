@@ -115,6 +115,9 @@ _ENTRIES: list[SettingDef] = [
          choices=("warn", "off"), **_later("F-06")),
     _org("registration.intake_checklist_version", "registration", "Reception intake checklist version",
          "Checklist version used at reception.", "int", 1, minimum=1, maximum=1000, **_later("F-07")),
+    _org("patients.page_size", "registration", "Patients per page",
+         "Patients listed at a time in the search on Reception › Register and Patients, and visits "
+         "at a time in a patient's past visits.", "int", 20, minimum=5, maximum=100),
     # --- Appointments -----------------------------------------------------------------------------
     _org("appointments.slot_minutes", "appointments", "Slot length (minutes)",
          "Length of one appointment slot.", "int", 15, minimum=5, maximum=120, **_later("F-08")),

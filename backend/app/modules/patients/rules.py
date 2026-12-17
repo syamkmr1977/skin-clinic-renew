@@ -1,0 +1,112 @@
+"""Patient rules without a database (F-06-T1; tech spec #44 §Architecture, module layout).
+
+One semantic authority for each rule, unit-tested directly in tests/test_patient_rules.py:
+
+- ``normalise_mobile`` (VR-006): an Indian number (10 digits, optionally after ``+91``, ``91`` or
+  ``0``) becomes ``+91`` and the 10 digits; a number after ``+`` and another country code becomes
+  ``+`` and its 8 to 15 digits; anything else cannot be normalised (``None``).
+- ``normalise_name`` and ``similar_names`` (BR-REG-006, the written rule): lower case, letters and
+  spaces only, a leading title and one-letter initials removed; two names are similar when they
+  share a word of three or more letters, or when a word of one and a word of the other begin with
+  the same three letters.
+- ``date_of_birth_from_age`` and ``age_on`` (VR-008, A.2 ``dobvalidstatus``).
+- ``same_birth``: the same date when both dates are exact, the same year when either is estimated.
+"""
+
+import re
+from datetime import date
+
+INDIA_CODE = "91"
+INDIA_DIGITS = 10
+FOREIGN_MIN_DIGITS = 8
+FOREIGN_MAX_DIGITS = 15
+# Spacing a person types inside a phone number.
+_PHONE_SPACING = re.compile(r"[\s\-().]")
+# Titles removed from the start of a name before comparing (BR-REG-006; A.2 9.14.1).
+TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr"})
+SIMILAR_PREFIX = 3
+# A technical guard so a date of birth stays a real calendar date, not a business limit.
+MAX_AGE = 150
+
+
+def phone_digits(value: str | None) -> str | None:
+    """The digits of a typed phone number with its spacing removed, a leading ``+`` kept; ``None``
+    when anything else is in it."""
+    if value is None:
+        return None
+    text = _PHONE_SPACING.sub("", value)
+    plus = text.startswith("+")
+    digits = text[1:] if plus else text
+    if not digits.isascii() or not digits.isdigit():
+        return None
+    return ("+" if plus else "") + digits
+
+
+def normalise_mobile(value: str | None) -> str | None:
+    text = phone_digits(value)
+    if not text:
+        return None
+    if text.startswith("+"):
+        digits = text[1:]
+        if digits.startswith(INDIA_CODE):
+            return "+" + digits if len(digits) == len(INDIA_CODE) + INDIA_DIGITS else None
+        return "+" + digits if FOREIGN_MIN_DIGITS <= len(digits) <= FOREIGN_MAX_DIGITS else None
+    if len(text) == INDIA_DIGITS:
+        return "+" + INDIA_CODE + text
+    if len(text) == INDIA_DIGITS + len(INDIA_CODE) and text.startswith(INDIA_CODE):
+        return "+" + text
+    if len(text) == INDIA_DIGITS + 1 and text.startswith("0"):
+        return "+" + INDIA_CODE + text[1:]
+    return None
+
+
+def normalise_name(value: str | None) -> list[str]:
+    if not value:
+        return []
+    text = value.lower().replace("'", "").replace("’", "")
+    text = "".join(ch if ch.isalpha() else " " for ch in text)
+    words = text.split()
+    if words and words[0] in TITLES:
+        words = words[1:]
+    return [w for w in words if len(w) > 1]
+
+
+def similar_names(first: str | None, second: str | None) -> bool:
+    one = [w for w in normalise_name(first) if len(w) >= SIMILAR_PREFIX]
+    two = [w for w in normalise_name(second) if len(w) >= SIMILAR_PREFIX]
+    if set(one) & set(two):
+        return True
+    return bool({w[:SIMILAR_PREFIX] for w in one} & {w[:SIMILAR_PREFIX] for w in two})
+
+
+def _years_before(day: date, years: int) -> date:
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:  # 29 February in a year without it
+        return day.replace(year=day.year - years, day=28)
+
+
+def date_of_birth_from_age(age: int, today: date) -> date:
+    """Today less ``age`` years (stored with ``dob_is_estimated``)."""
+    if not 0 <= age <= MAX_AGE:
+        raise ValueError(f"An age must be between 0 and {MAX_AGE}.")
+    return _years_before(today, age)
+
+
+def age_on(date_of_birth: date | None, today: date) -> int | None:
+    if date_of_birth is None:
+        return None
+    years = today.year - date_of_birth.year
+    if _years_before(today, years) < date_of_birth:
+        years -= 1
+    return years
+
+
+def same_birth(
+    first: date | None, first_estimated: bool, second: date | None, second_estimated: bool
+) -> bool:
+    if first is None or second is None:
+        return False
+    if first_estimated or second_estimated:
+        return first.year == second.year
+    return first == second
