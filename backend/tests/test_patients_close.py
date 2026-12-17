@@ -444,6 +444,27 @@ def test_the_switch_off_refuses_close_but_not_reopen(client, db, world, admin, k
     assert _reopen(client, admin, third, 2).status_code == 200
 
 
+@pytest.mark.parametrize("switch", [True, False], ids=["switch-on", "switch-off"])
+def test_an_id_the_user_cannot_see_answers_404_whether_the_switch_is_on_or_off(
+    client, db, world, other_world, kept, duplicate, set_setting, switch
+):
+    """Visibility is checked before the switch: another organisation's or branch's patient, and an id
+    that does not exist, answer 404 in every state of the switch (Verify R4; review #47 F4; AC3)."""
+    second = Synthetic(db, seed=399).user(
+        world.organisation, "orga.admin.second", PASSWORD, roles=[world.roles["admin"]],
+        branches=[world.branches[1]],
+    )  # fmt: skip
+    for organisation in (world.organisation, other_world.organisation):
+        set_setting(SWITCH, switch, organisation_id=organisation.id)
+    for headers in (sign_in(client, other_world.users["admin"].username), sign_in(client, second.username)):
+        for target in (duplicate.id, 999_999_999):
+            r = _close(client, headers, target, kept)
+            assert r.status_code == 404 and _error(r) == "not_found", r.text
+    db.refresh(duplicate)
+    assert duplicate.closed_into_id is None
+    assert _events(db, CLOSED_EVENT, duplicate) == []
+
+
 def test_only_patients_close_duplicate_may_close_or_reopen(client, db, world, kept, duplicate):
     a1 = world.branches[0]
     closed = _patient(
