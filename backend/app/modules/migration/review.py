@@ -16,6 +16,8 @@ change made here clears it too (``clear_for_user``). A dry run and a run that ch
 it.
 """
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -557,7 +559,7 @@ def _signoff_state(
     return state
 
 
-def build_review(db: Session, actor: Actor) -> dict[str, Any]:
+def _payload(db: Session, actor: Actor) -> dict[str, Any]:
     last, covered = last_run(db, actor), review_run(db, actor)
     rows = _master_rows(db, actor, covered)
     open_counts = {
@@ -576,9 +578,43 @@ def build_review(db: Session, actor: Actor) -> dict[str, Any]:
     }
 
 
-def sign_off(db: Session, actor: Actor, run_id: int) -> dict[str, Any]:
+def review_version(db: Session, actor: Actor, payload: dict[str, Any]) -> str:
+    """A digest of everything the review shows: the payload and every value-map row with its
+    version and target. It changes with a value-map change, a new run, a sign-off or a clear, so a
+    sign-off sent from an outdated review is refused (inv#11)."""
+    entries = db.execute(
+        _value_maps(actor)
+        .with_only_columns(
+            MigrationValueMap.id,
+            MigrationValueMap.version,
+            MigrationValueMap.target_id,
+            MigrationValueMap.not_a_value,
+        )
+        .order_by(MigrationValueMap.id)
+    ).all()
+    material = json.dumps([payload, [list(e) for e in entries]], sort_keys=True, default=str)
+    return hashlib.sha256(material.encode()).hexdigest()[:32]
+
+
+def build_review(db: Session, actor: Actor) -> dict[str, Any]:
+    payload = _payload(db, actor)
+    return {**payload, "version": review_version(db, actor, payload)}
+
+
+def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
     """Record who signed the review off and when, for the latest completed trial or final run."""
     run = ensure_visible(db.get(MigrationRun, run_id), actor)
+    if not version:
+        raise AppError(
+            "The review version is missing. Reload the review and try again.",
+            code="version_required",
+            field="review_version",
+            status_code=422,
+        )
+    if version != build_review(db, actor)["version"]:
+        raise Conflict(
+            "The review changed since you opened it. Reload it and try again.", code="stale_record"
+        )
     covered = review_run(db, actor)
     if covered is None or covered.id != run.id:
         raise Conflict(

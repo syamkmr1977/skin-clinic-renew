@@ -54,6 +54,8 @@ export type Signoff = {
   cleared_by: 'run' | 'user' | null
 }
 export type Review = {
+  /** Changes whenever anything the review shows changes; sent with the sign-off. */
+  version: string
   last_run: RunSummary | null
   review_run_id: number | null
   masters: MasterCount[]

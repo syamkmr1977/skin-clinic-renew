@@ -37,6 +37,7 @@ class SignOff(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: int = Field(ge=1, le=MAX_ID)
+    review_version: str | None = Field(default=None, max_length=64)
 
 
 @router.get("/runs")
@@ -85,5 +86,5 @@ def sign_off(
         idempotency_key,
         "POST /admin/migration/review/sign-off",
         body.model_dump(mode="json"),
-        lambda: review.sign_off(db, actor, body.run_id),
+        lambda: review.sign_off(db, actor, body.run_id, body.review_version),
     )

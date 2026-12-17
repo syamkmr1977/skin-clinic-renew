@@ -139,26 +139,34 @@ function SignoffCard({ review, canSign }: { review: Review; canSign: boolean }) 
           </div>
         ) : null}
       </CardBody>
-      {asking && review.review_run_id !== null ? <SignoffDialog runId={review.review_run_id} onClose={() => setAsking(false)} /> : null}
+      {asking && review.review_run_id !== null ? <SignoffDialog runId={review.review_run_id} version={review.version} onClose={() => setAsking(false)} /> : null}
     </Card>
   )
 }
 
-function SignoffDialog({ runId, onClose }: { runId: number; onClose: () => void }) {
+function SignoffDialog({ runId, version, onClose }: { runId: number; version: string; onClose: () => void }) {
   const client = useQueryClient()
   const [requestId] = useState(newRequestId)
   const [error, setError] = useState<string | null>(null)
+  const [outdated, setOutdated] = useState(false)
   const sign = useMutation({
-    mutationFn: () => api<Signoff>('/admin/migration/review/sign-off', { json: { run_id: runId }, idempotencyKey: requestId }),
+    mutationFn: () => api<Signoff>('/admin/migration/review/sign-off', { json: { run_id: runId, review_version: version }, idempotencyKey: requestId }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: migrationKeys.review })
       onClose()
     },
     onError: (err) => {
-      setError(err instanceof ApiError ? err.message : String(err))
-      void client.invalidateQueries({ queryKey: migrationKeys.review })
+      if (err instanceof ApiError && err.status === 409 && err.code === 'stale_record') setOutdated(true)
+      else {
+        setError(err instanceof ApiError ? err.message : String(err))
+        void client.invalidateQueries({ queryKey: migrationKeys.review })
+      }
     },
   })
+  const reload = () => {
+    void client.invalidateQueries({ queryKey: migrationKeys.review })
+    onClose()
+  }
   return (
     <Dialog
       title="Sign off the master review"
@@ -166,14 +174,25 @@ function SignoffDialog({ runId, onClose }: { runId: number; onClose: () => void 
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={sign.isPending} onClick={() => sign.mutate()}>
-            Sign off
-          </Button>
+          {outdated ? (
+            <Button variant="primary" onClick={reload}>
+              Reload the review
+            </Button>
+          ) : (
+            <Button variant="primary" busy={sign.isPending} onClick={() => sign.mutate()}>
+              Sign off
+            </Button>
+          )}
         </>
       }
     >
       <div className="flex flex-col gap-3">
         {error ? <Note tone="error">{error}</Note> : null}
+        {outdated ? (
+          <Note tone="warn">
+            The review has changed since you opened it, so nothing was signed. Reload the review, check what changed and sign it off again.
+          </Note>
+        ) : null}
         <p className="m-0">
           You confirm that the masters, the added fields, the value maps and the seeded lists of run {runId} are checked. The sign-off records who you are and when. A later run
           that changes a master, or a change to a value map, clears it.

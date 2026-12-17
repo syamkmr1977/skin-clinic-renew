@@ -342,9 +342,9 @@ def test_sign_off_is_recorded_when_the_review_is_complete(client, admin, db, wor
 def test_a_repeated_sign_off_with_the_same_key_is_recorded_once(client, admin, db, world, source):
     run = _run(db, world, source)
     _complete(client, admin, db, world)
-    key = _key()
-    first = _sign(client, admin, run.id, key)
-    again = _sign(client, admin, run.id, key)
+    key, version = _key(), _review(client, admin)["version"]
+    first = _sign(client, admin, run.id, key, version)
+    again = _sign(client, admin, run.id, key, version)  # the same request, as a retry sends it
     assert first.status_code == again.status_code == 201
     assert again.headers.get("Idempotent-Replay") == "true" and again.json() == first.json()
     rows = db.scalars(select(MasterReviewSignoff).where(MasterReviewSignoff.run_id == run.id)).all()
