@@ -2,25 +2,31 @@
 #36 §Architecture req. 7 and 8).
 
 Roles (``tbl_Usertype``): one role per user type, code ``legacy_<id>``. Its permissions are copied
-once, when the role is created, from the seeded role the ``role_template`` value map gives for the
-user type (proposed by name: a seeded role's code or name, or a part of a name such as "Owner" of
-"Manager / Owner"). A user type that matches no seeded role gets no template: the role has no
-permissions and the user type is listed until the clinic maps it.
+once, from the seeded role the ``role_template`` value map gives for the user type, by the first run
+that finds a template for a role that has never held a grant (grants are deactivated, never deleted,
+so a role the copy or an administrator has touched is never copied into again; review F3). The map
+is proposed by name (a seeded role's code or name, or a part of a name such as "Owner" of
+"Manager / Owner") and the clinic may change it on the review before a later run. A role whose user
+type has no template has no permissions and is listed on every run until its permissions are
+applied.
 
 Users (``tbl_Login``): username, full name, status, last sign-in (local time of the branch, stored
 in UTC; a later sign-in in the new system is kept), employee flag and code, doctor link, the role of
 the user type and the branch. A username already in use gets the legacy key appended and the user
-is loaded inactive and listed.
+is loaded inactive and listed. A new user takes the source's status; an existing user is only ever
+deactivated by the source or a broken rule, never re-activated (review F2).
 
 Passwords (``tbl_Login.password``, a ``secret`` column):
 - a trial or dry run never selects the column; a new user has no usable password (null hash) and an
   existing hash is never touched;
 - the final run selects it, and each value is handed straight from the row to ``_password`` that
   hashes it (Argon2id); the readable value is never kept in the run context, an issue, a count,
-  ``legacy_record`` or a log. A hash that already matches the source password is kept, so a repeat
-  final run changes nothing. ``security.require_change_after_migration`` decides whether the user
-  must change it at the first sign-in. An empty source password leaves no usable password and is
-  listed by legacy key;
+  ``legacy_record`` or a log. Only a user without a password gets one: a password held in the new
+  system (from an earlier final run, the user's own change or an administrator) is never
+  overwritten or cleared, and when it differs from the source the user is listed
+  (``password_kept``; review F1). ``security.require_change_after_migration`` decides whether the
+  user must change it at the first sign-in. An empty source password for a user without one leaves
+  no usable password and is listed by legacy key;
 - a final run against a source without the column stops.
 """
 
@@ -38,6 +44,7 @@ from app.modules.migration import convert
 from app.modules.migration.engine import RunContext, RunStopped, Section, adopt, resolve, upsert_by_legacy
 from app.modules.migration.loaders.common import (
     MISSING,
+    active_values,
     branch_of,
     converted,
     main_branch,
@@ -106,11 +113,16 @@ def load_roles(ctx: RunContext) -> None:
                 adopt(ctx, existing, USERTYPE, key)
             else:
                 values["code"] = code
-        role, outcome = upsert_by_legacy(ctx, Role, USERTYPE, key, values)
+        role, _ = upsert_by_legacy(ctx, Role, USERTYPE, key, values)
         template_id = resolve_value(ctx, ROLE_TEMPLATE.code, row.get("utype"))
+        never_granted = (
+            ctx.db.scalar(select(RolePermission.id).where(RolePermission.role_id == role.id).limit(1)) is None
+        )
+        if not never_granted:
+            continue
         if template_id is None:
             ctx.issue(USERTYPE, key, "role_template_unmatched", target_table="role", target_id=role.id)
-        elif outcome == "added":
+        else:
             _copy_permissions(ctx, template_id, role.id)
 
 
@@ -126,14 +138,22 @@ def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> None:
     ctx.db.flush()
 
 
-def _password(plain: Any, current: AppUser | None, must_change: bool) -> tuple[dict[str, Any], bool]:
-    """The password fields for a source password, which is hashed here and never kept. Returns the
-    values and whether the source password was empty."""
-    if plain is None or str(plain) == "":
-        return {"password_hash": None, "must_change_password": False}, True
-    if current is not None and current.password_hash and verify_password(str(plain), current.password_hash):
-        return {}, False
-    return {"password_hash": hash_password(str(plain)), "must_change_password": must_change}, False
+def _password(plain: Any, current: AppUser | None, must_change: bool) -> tuple[dict[str, Any], str]:
+    """The password fields for a source password, which is hashed here and never kept.
+
+    The rule (review F1): the final run gives a password only to a user who has none. A user who
+    already holds one (from an earlier final run, a change at sign-in or an administrator) keeps
+    it: a repeat run never overwrites what was set in the new system. Returns the values and the
+    outcome: ``set``, ``unchanged`` (the hash still matches the source), ``kept`` (a password set
+    in the new system, listed) or ``empty`` (no password on either side, listed)."""
+    empty = plain is None or str(plain) == ""
+    if current is not None and current.password_hash:
+        if empty or not verify_password(str(plain), current.password_hash):
+            return {}, "unchanged" if empty else "kept"
+        return {}, "unchanged"
+    if empty:
+        return {"password_hash": None, "must_change_password": False}, "empty"
+    return {"password_hash": hash_password(str(plain)), "must_change_password": must_change}, "set"
 
 
 def _username(ctx: RunContext, key: str, value: Any, current_id: int | None) -> tuple[str, bool]:
@@ -193,9 +213,11 @@ def load_users(ctx: RunContext) -> None:
         current = ctx.db.get(AppUser, current_id) if current_id is not None else None
         secret_values: dict[str, Any] = {}
         if final:
-            secret_values, empty = _password(row.pop(PASSWORD, None), current, must_change)
-            if empty:
+            secret_values, outcome = _password(row.pop(PASSWORD, None), current, must_change)
+            if outcome == "empty":
                 ctx.issue(LOGIN, key, "empty_password", field="password_hash", target_table="app_user")
+            elif outcome == "kept":
+                ctx.issue(LOGIN, key, "password_kept", field="password_hash", target_table="app_user")
         branch_id = branch_of(ctx, row.get("branchid"))
         branch = ctx.db.get(Branch, branch_id) if branch_id is not None else fallback
         zone = (branch.time_zone if branch is not None else None) or default_zone
@@ -211,7 +233,9 @@ def load_users(ctx: RunContext) -> None:
         values: dict[str, Any] = {
             "username": username,
             "full_name": full_name or MISSING.format(field="name"),
-            "is_active": bool(status) and username_ok and full_name is not None,
+            # The source may deactivate a user, never re-activate one an administrator
+            # deactivated (review F2; as the masters' ``active_values``).
+            **active_values(current, bool(status) and username_ok and full_name is not None),
             "is_employee": bool(
                 converted(ctx, LOGIN, key, "is_employee", convert.flag, row.get("employeestatus"))
             ),
