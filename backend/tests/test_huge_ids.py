@@ -63,3 +63,24 @@ def test_a_huge_id_never_answers_a_server_error(method, url, app, world):
         if r.status_code == 404:
             assert r.json()["error"]["code"] in ("not_found", "unknown_reference")
             assert str(HUGE) not in r.text
+
+
+@pytest.mark.parametrize("child", ["branches", "user"])
+def test_a_huge_id_in_a_body_never_answers_a_server_error(child, app, world):
+    """A body id past the range is refused as a value, not a server error (Verify R5)."""
+    api = "/api/v1/admin/masters"
+    with TestClient(app, base_url="http://testserver", raise_server_exceptions=False) as client:
+        headers = sign_in(client, world.users["admin"].username)
+        made = client.post(
+            f"{api}/doctors",
+            headers={**headers, "Idempotency-Key": uuid.uuid4().hex},
+            json={"name": "Dr Invented Range"},
+        )
+        assert made.status_code == 201, made.text
+        doctor = made.json()
+        body = {"version": doctor["version"]}
+        body.update({"branch_ids": [HUGE]} if child == "branches" else {"user_id": HUGE})
+        r = client.put(f"{api}/doctors/{doctor['id']}/{child}", headers=headers, json=body)
+        assert r.status_code == 422, (r.status_code, r.text)
+        assert r.json()["error"]["code"] == "out_of_range"
+        assert str(HUGE) not in r.text
