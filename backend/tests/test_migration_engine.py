@@ -20,6 +20,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.masters.models import Gender
 from app.modules.migration import columns as colreg
 from app.modules.migration import engine, inventory
+from app.modules.migration import source as source_module
 from app.modules.migration.command import ENV_VAR, run_command
 from app.modules.migration.models import LegacyRecord, MigrationMap, MigrationRun, MigrationValueMap
 from app.modules.migration.source import OdbcReader, ReaderRefused, SourceUnavailable
@@ -391,43 +392,34 @@ class _StubCursor:
 
 
 class _StubConnection:
-    """Stands for a SQL Server login. ``writable``: write permission at the database level;
-    ``schema_grants`` / ``table_grants``: schemas or tables (and views) on which the login was
-    granted ``schema_permission`` / ``table_permission``. The grant count is answered only when the
-    reader's statement asks about that securable class with that permission."""
+    """Stands for a SQL Server login. The permission statement (recognised by ``fn_my_permissions``)
+    answers the configured ``(scope, permission_name)`` rows: what the login holds. Any other
+    statement the stub does not know answers 0, meaning "nothing granted". ``fail_permissions``
+    makes the permission statement raise with a driver-like text carrying a sentinel."""
 
-    def __init__(
-        self,
-        updateability="READ_WRITE",
-        writable=0,
-        schema_grants=0,
-        table_grants=0,
-        schema_permission="INSERT",
-        table_permission="INSERT",
-    ):
+    def __init__(self, updateability="READ_WRITE", permissions=None, fail_permissions=False):
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
-        self.updateability, self.writable = updateability, writable
-        self.schema_grants, self.table_grants = schema_grants, table_grants
-        self.schema_permission, self.table_permission = schema_permission, table_permission
+        self.updateability = updateability
+        self.permissions = list(READ_ONLY_LOGIN if permissions is None else permissions)
+        self.fail_permissions = fail_permissions
         self.committed = False
 
     def answer(self, sql):
-        if "'OBJECT'" in sql or "'SCHEMA'" in sql:
-            asks_table = f"'OBJECT', '{self.table_permission}')" in sql
-            asks_schema = f"'SCHEMA', '{self.schema_permission}')" in sql
-            granted = (self.table_grants if asks_table else 0) + (self.schema_grants if asks_schema else 0)
-            return [(granted,)]
-        if "INFORMATION_SCHEMA.TABLES" in sql:
+        if "fn_my_permissions" in sql:
+            if self.fail_permissions:
+                raise RuntimeError("driver error near SENTINEL-DRIVER-6610 for SENTINEL-CONN-5521")
+            return list(self.permissions)
+        if sql.startswith("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"):
             return [("tbl_Hospital",)]
         if sql.startswith("SELECT COUNT(*)"):
             return [(1,)]
-        if "INFORMATION_SCHEMA.COLUMNS" in sql:
+        if sql.startswith("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS"):
             return [("projectid",), ("projectname",)]
         if "Updateability" in sql:
             return [(self.updateability,)]
-        if "HAS_PERMS_BY_NAME" in sql:
-            return [(self.writable,)]
-        return [(1, "Invented")]
+        if sql.startswith("SELECT ["):
+            return [(1, "Invented")]
+        return [(0,)]
 
     def cursor(self):
         return _StubCursor(self)
@@ -442,6 +434,34 @@ class _StubConnection:
         pass
 
 
+# What a db_datareader login on a READ_WRITE copy holds: reads, views and connects only.
+READ_ONLY_LOGIN = [
+    ("SERVER", "CONNECT SQL"),
+    ("SERVER", "VIEW ANY DATABASE"),
+    ("DATABASE", "CONNECT"),
+    ("DATABASE", "SELECT"),
+    ("DATABASE", "SHOWPLAN"),
+    ("SCHEMA", "SELECT"),
+    ("SCHEMA", "VIEW DEFINITION"),
+    ("OBJECT", "SELECT"),
+    ("OBJECT", "REFERENCES"),
+    ("GRANT ENDPOINT", "CONNECT"),
+    ("GRANT DATABASE", "CONNECT"),
+    ("ROLE", "public"),
+    ("ROLE", "db_datareader"),
+    ("ROLE", "db_denydatawriter"),
+    ("SERVER ROLE", "public"),
+]
+
+
+def _odbc(stub):
+    return OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub)
+
+
+def _permission_statements(stub):
+    return [s for s, _ in stub.statements if "fn_my_permissions" in s]
+
+
 def test_odbc_reader_sql_text_and_read_only_check():
     calls = []
 
@@ -453,6 +473,7 @@ def test_odbc_reader_sql_text_and_read_only_check():
     reader = OdbcReader("Driver={Invented};Server=x", connect=connect)
     assert "ApplicationIntent=ReadOnly" in calls[0][0] and calls[0][1].get("readonly") is True
     assert reader.check_read_only() is True
+    assert _permission_statements(stub) == []  # a READ_ONLY copy sends no permission statement
     assert list(reader.rows("tbl_hospital", ["projectid", "projectname"])) == [
         {"projectid": 1, "projectname": "Invented"}
     ]
@@ -463,54 +484,119 @@ def test_odbc_reader_sql_text_and_read_only_check():
     reader.close()
     assert stub.committed is False
 
-    stub = _StubConnection(updateability="READ_WRITE", writable=1)
-    assert OdbcReader("Driver={Invented}", connect=connect).check_read_only() is False
-    # A read-write database is accepted only when the login can write nowhere: not at the
-    # database level, not on a schema, not on a table or view.
+
+def test_permission_allow_list_accepts_a_read_only_login_on_a_read_write_copy():
     stub = _StubConnection(updateability="READ_WRITE")
-    assert OdbcReader("Driver={Invented}", connect=connect).check_read_only() is True
-    grants = [s for s, _ in stub.statements if "'OBJECT'" in s]
-    assert len(grants) == 1 and "'SCHEMA'" in grants[0] and grants[0].startswith("SELECT ")
+    reader = _odbc(stub)
+    assert reader.check_read_only() is True
+    statements = _permission_statements(stub)
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement == source_module.PERMISSIONS_SQL
+    assert statement.startswith("SELECT ") and " WITH " not in f" {statement} "
+    params = [p for s, p in stub.statements if "fn_my_permissions" in s]
+    assert params == [()]
+    for part in (
+        "fn_my_permissions(NULL, 'SERVER')",
+        "fn_my_permissions(NULL, 'DATABASE')",
+        "sys.schemas",
+        "sys.objects",
+        "sys.database_permissions",
+        "sys.user_token",
+        "sys.server_permissions",
+        "sys.login_token",
+        "owning_principal_id",
+    ):
+        assert part in statement, part
+    assert "TABLE_TYPE" not in statement
 
 
-# Grants that let a login change or take over a table or view (review F1, correction 2): ALTER
-# (change its definition, disable its triggers), CONTROL (every permission on it) and TAKE OWNERSHIP
-# (become its owner, then write it), besides INSERT, UPDATE and DELETE.
-OBJECT_GRANTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")
-SCHEMA_GRANTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL")
+REFUSED_SCOPES = (
+    "SERVER",
+    "DATABASE",
+    "SCHEMA",
+    "OBJECT",
+    "GRANT USER",
+    "GRANT ROLE",
+    "GRANT LOGIN",
+    "OWNER",
+)
+REFUSED_PERMISSIONS = (
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "ALTER",
+    "CONTROL",
+    "TAKE OWNERSHIP",
+    "EXECUTE",
+    "IMPERSONATE",
+    "CREATE TABLE",
+    "ALTER ANY SCHEMA",
+    "ALTER ANY ROLE",
+    "ALTER ANY USER",
+    "BACKUP DATABASE",
+    "OWNERSHIP",
+    "SOME FUTURE PERMISSION",
+)
+REFUSED_ROLES = (
+    ("ROLE", "db_owner"),
+    ("ROLE", "db_datawriter"),
+    ("ROLE", "db_ddladmin"),
+    ("ROLE", "db_securityadmin"),
+    ("SERVER ROLE", "sysadmin"),
+    ("SERVER ROLE", "securityadmin"),
+)
 
 
 @pytest.mark.parametrize(
-    "grant",
-    [
-        {"schema_grants": 1},
-        {"table_grants": 1},
-        {"table_grants": 3, "schema_grants": 1},
-        *({"table_grants": 1, "table_permission": p} for p in OBJECT_GRANTS),
-        *({"schema_grants": 1, "schema_permission": p} for p in SCHEMA_GRANTS),
-    ],
+    "held",
+    [(scope, permission) for scope in REFUSED_SCOPES for permission in REFUSED_PERMISSIONS]
+    + list(REFUSED_ROLES),
 )
-def test_odbc_reader_refuses_a_login_with_schema_or_table_write_grants(grant):
-    stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
-    assert OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub).check_read_only() is False
-    # The database itself being READ_ONLY makes any grant harmless.
-    stub = _StubConnection(updateability="READ_ONLY", writable=0, **grant)
-    assert OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub).check_read_only() is True
+def test_every_permission_outside_the_allow_list_refuses_a_read_write_copy(held):
+    stub = _StubConnection(updateability="READ_WRITE", permissions=[*READ_ONLY_LOGIN, held])
+    reader = _odbc(stub)
+    assert reader.check_read_only() is False
+    assert held[0] in reader.refusal and held[1] in reader.refusal
+    # The database itself being READ_ONLY makes any grant harmless (frozen spec; no query sent).
+    stub = _StubConnection(updateability="READ_ONLY", permissions=[*READ_ONLY_LOGIN, held])
+    assert _odbc(stub).check_read_only() is True
+    assert _permission_statements(stub) == []
 
 
 @pytest.mark.parametrize(
-    "grant",
+    "held",
     [
-        {"schema_grants": 1},
-        {"table_grants": 1},
-        {"table_grants": 1, "table_permission": "ALTER"},
-        {"table_grants": 1, "table_permission": "CONTROL"},
-        {"table_grants": 1, "table_permission": "TAKE OWNERSHIP"},
+        pytest.param(("SCHEMA", "INSERT"), id="review1-schema-write-grant"),
+        pytest.param(("OBJECT", "INSERT"), id="review1-table-write-grant"),
+        pytest.param(("OBJECT", "ALTER"), id="review2-object-alter"),
+        pytest.param(("SCHEMA", "TAKE OWNERSHIP"), id="review3-schema-take-ownership"),
+        pytest.param(("DATABASE", "TAKE OWNERSHIP"), id="review3-database-take-ownership"),
+        pytest.param(("DATABASE", "SOME FUTURE PERMISSION"), id="invented-future-permission"),
+        pytest.param(("OBJECT", "UPDATE"), id="column-level-update"),
+        pytest.param(("OBJECT", "EXECUTE"), id="procedure-execute"),
     ],
 )
-def test_run_stops_against_a_source_with_schema_or_table_write_grants(db, world, grant):
-    stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
-    code, lines = run_command(
+def test_earlier_review_reproductions_refuse(held):
+    reader = _odbc(_StubConnection(updateability="READ_WRITE", permissions=[*READ_ONLY_LOGIN, held]))
+    assert reader.check_read_only() is False
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param([], id="nothing-visible"),
+        pytest.param([r for r in READ_ONLY_LOGIN if r != ("DATABASE", "CONNECT")], id="no-database-connect"),
+        pytest.param([*READ_ONLY_LOGIN, ("OBJECT", None)], id="null-permission"),
+        pytest.param([*READ_ONLY_LOGIN, (None, "SELECT")], id="null-scope"),
+    ],
+)
+def test_permission_check_fails_closed_on_what_it_cannot_see(rows):
+    assert _odbc(_StubConnection(updateability="READ_WRITE", permissions=rows)).check_read_only() is False
+
+
+def _command_with(db, world, stub):
+    return run_command(
         db,
         kind="trial",
         organisation_code=world.organisation.code,
@@ -518,12 +604,61 @@ def test_run_stops_against_a_source_with_schema_or_table_write_grants(db, world,
         environ={ENV_VAR: CONN},
         reader_factory=lambda conn: OdbcReader(conn, connect=lambda *a, **k: stub),
     )
+
+
+def test_a_permission_statement_error_stops_the_run_before_the_inventory(db, world, caplog):
+    caplog.set_level(logging.DEBUG)
+    stub = _StubConnection(updateability="READ_WRITE", fail_permissions=True)
+    code, lines = _command_with(db, world, stub)
+    assert code != 0
+    run = db.scalars(select(MigrationRun)).one()
+    assert run.status in ("stopped", "failed") and run.inventory is None
+    assert not any(s.startswith("SELECT COUNT") for s, _ in stub.statements)
+    shown = "\n".join(lines) + caplog.text + (run.stop_reason or "")
+    assert "SENTINEL-DRIVER-6610" not in shown and "SENTINEL-CONN-5521" not in shown
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        ("SERVER", "CONTROL SERVER"),
+        ("DATABASE", "TAKE OWNERSHIP"),
+        ("SCHEMA", "ALTER"),
+        ("OBJECT", "EXECUTE"),
+        ("GRANT USER", "IMPERSONATE"),
+        ("OWNER", "OWNERSHIP"),
+        ("ROLE", "db_ddladmin"),
+        ("SERVER ROLE", "sysadmin"),
+        ("DATABASE", "SOME FUTURE PERMISSION"),
+    ],
+)
+def test_run_stops_against_a_login_holding_anything_beyond_reading(db, world, held):
+    stub = _StubConnection(updateability="READ_WRITE", permissions=[*READ_ONLY_LOGIN, held])
+    code, lines = _command_with(db, world, stub)
     assert code != 0
     run = db.scalars(select(MigrationRun)).one()
     assert run.status == "stopped" and "writable" in run.stop_reason
+    assert held[0] in run.stop_reason and held[1] in run.stop_reason
     assert run.inventory is None
     assert db.scalar(select(func.count()).select_from(LegacyRecord)) == 0
-    assert not any("tbl_Hospital" in s and "COUNT" in s for s, _ in stub.statements)
+    assert not any(s.startswith("SELECT COUNT") for s, _ in stub.statements)
+
+
+def test_stop_reason_names_no_securable_connection_or_driver_text(db, world):
+    rows = [
+        *READ_ONLY_LOGIN,
+        ("ROLE", "Invented Clinic Writers 3391"),
+        ("OBJECT", "drop; Invented Text 3391"),
+    ]
+    stub = _StubConnection(updateability="READ_WRITE", permissions=rows)
+    reader = _odbc(stub)
+    assert reader.check_read_only() is False
+    assert "3391" not in reader.refusal
+    code, _ = _command_with(db, world, _StubConnection(updateability="READ_WRITE", permissions=rows))
+    run = db.scalars(select(MigrationRun)).one()
+    assert run.status == "stopped"
+    for text_ in ("3391", "SENTINEL-CONN-5521", "Invented"):
+        assert text_ not in run.stop_reason
 
 
 def test_unique_violation_is_reported_by_constraint_name_only(db, world, source, caplog):
