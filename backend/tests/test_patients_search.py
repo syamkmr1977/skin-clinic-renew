@@ -669,3 +669,34 @@ def test_no_name_or_mobile_reaches_the_log(client, db, world, admin, caplog, mon
     text = caplog.text + " ".join(str(r.args) for r in caplog.records)
     for secret in (SECRET_NAME, "Zephyrine", "Quillfeather", SECRET_MOBILE, "9000077123", "77123"):
         assert secret not in text, secret
+
+
+# --- Control characters in the typed text (review #45 F1; AC4) -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "body", "field"),
+    [
+        (SEARCH, {"q": "Zephyrine\u0000Quill"}, "q"),
+        (SEARCH, {"q": "Zephyrine\u0007Quill"}, "q"),
+        (SEARCH, {"q": "Zephyrine\nQuill"}, "q"),
+        (DUPLICATES, {"full_name": "Zephyrine\u0000Quill", "date_of_birth": "1980-01-01"}, "full_name"),
+        (DUPLICATES, {"mobile": "90000\u000077123"}, "mobile"),
+    ],
+)
+def test_control_characters_are_refused_before_any_query_and_never_logged(
+    app, world, caplog, monkeypatch, url, body, field
+):
+    for name in ("app.request", "app.errors"):
+        monkeypatch.setattr(logging.getLogger(name), "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    with TestClient(app, base_url="http://testserver", raise_server_exceptions=False) as client:
+        headers = sign_in(client, world.users["admin"].username)
+        r = client.post(url, json=body, headers=headers)
+    assert r.status_code == 422, r.text
+    error = r.json()["error"]
+    assert error["code"] == "validation_error" and error["field"] == field
+    assert "Zephyrine" not in r.text and "77123" not in r.text
+    text = caplog.text + " ".join(str(rec.args) for rec in caplog.records)
+    for secret in ("Zephyrine", "Quill", "77123"):
+        assert secret not in text, secret
