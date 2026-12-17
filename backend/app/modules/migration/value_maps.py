@@ -15,7 +15,10 @@ inner spaces collapsed, case-folded):
 - a row the clinic reviewed (``reviewed_at`` set) is never re-proposed; only its count is refreshed.
 
 ``resolve_value`` gives the loaders the target of an old value. The kinds themselves, with their
-F-02 and F-04 homes, are built with the loaders (T3).
+F-02 and F-04 homes, are declared with the loaders (``loaders/lists.py``; ``role_template`` in
+``loaders/access.py``). A source column the kind names but the source lacks is listed
+(``value_map_column_missing``), not a stop: the history tables' column names are drafted from
+A.2 and corrected at the first real trial.
 """
 
 from collections.abc import Callable
@@ -43,6 +46,17 @@ class ValueMapKind:
     # False: an old value that matches nothing is left without a target (``proposed_by`` none)
     # instead of becoming a new master value (for example ``role_template``).
     create_missing: bool = True
+    # Only the old values whose normalised text passes (for example the bill counters of
+    # ``Tbl_Codes``); default: every value.
+    include: Callable[[str], bool] | None = None
+    # Values that do not come from a column: (display text, rows, source), for example
+    # "Consumables" when the consumables bill table has rows.
+    extra: Callable[[RunContext], list[tuple[str, int, str]]] | None = None
+    # How a new master value is made from the old text (default: a row with that name).
+    create: Callable[[RunContext, str], Any] | None = None
+    # The value an old value that matches nothing maps to, when it is not created (for example
+    # "Other" for referral sources).
+    fallback: str | None = None
 
 
 def normalise(value: Any) -> str:
@@ -85,17 +99,27 @@ def _collect(ctx: RunContext, kind: ValueMapKind) -> dict[str, tuple[str, int, s
     variants: dict[str, list[tuple[int, bool, str]]] = {}
     totals: dict[str, int] = {}
     sources: dict[str, str] = {}
+    found: list[tuple[Any, int, str]] = []
     for table, column in kind.sources:
         if table.lower() not in present:
             continue
-        for value, count in ctx.reader.distinct(table, column):
-            key = normalise(value)
-            text = "" if value is None else str(value)
-            variants.setdefault(key, []).append((count, text == text.strip(), _display(value)))
-            totals[key] = totals.get(key, 0) + count
-            sources.setdefault(key, f"{table}.{column}")
+        if column.lower() not in {c.lower() for c in ctx.reader.columns(table)}:
+            # The column is drafted from A.1 and A.2 (tech spec #36 EXT-36-3): listed, not a stop.
+            ctx.issue(table, None, "value_map_column_missing", field=column)
+            continue
+        found += [(value, count, f"{table}.{column}") for value, count in ctx.reader.distinct(table, column)]
+    if kind.extra is not None:
+        found += kind.extra(ctx)  # noqa: S610 a ValueMapKind field, not Django
+    for value, count, source in found:
+        key = normalise(value)
+        if kind.include is not None and not kind.include(key):
+            continue
+        text = "" if value is None else str(value)
+        variants.setdefault(key, []).append((count, text == text.strip(), _display(value)))
+        totals[key] = totals.get(key, 0) + count
+        sources.setdefault(key, source)
     # The display text: the most frequent spelling, then one without surrounding spaces.
-    return {key: (max(found)[2], totals[key], sources[key]) for key, found in variants.items()}
+    return {key: (max(spellings)[2], totals[key], sources[key]) for key, spellings in variants.items()}
 
 
 def build_value_map(ctx: RunContext, kind: ValueMapKind) -> dict[str, int]:
@@ -160,10 +184,15 @@ def _propose(
         key, display = normalise(kind.empty_as), kind.empty_as
     if key in names:
         return names[key], False, "rule"
+    if kind.fallback is not None and normalise(kind.fallback) in names:
+        return names[normalise(kind.fallback)], False, "rule"
     if not kind.create_missing or not display or len(display) > NAME_LEN:
         return None, False, "none"
-    record = kind.target_model(organisation_id=ctx.organisation_id, name=display, is_active=True)
-    ctx.db.add(record)
+    if kind.create is not None:
+        record = kind.create(ctx, display)
+    else:
+        record = kind.target_model(organisation_id=ctx.organisation_id, name=display, is_active=True)
+        ctx.db.add(record)
     ctx.db.flush()
     names[key] = record.id
     return record.id, False, "created"

@@ -2,9 +2,10 @@
 
 ``SourceReader`` is the one way the migration reads a source. It offers only what a run needs:
 the table list with row counts, a table's columns, a table's rows for named columns, and the
-distinct values of one column with their counts. Every statement it sends is a ``SELECT`` it built
-itself (``_BuiltSelect``); identifiers come from the source's own catalogue and are bracket-quoted,
-and no value is ever placed in the SQL text. Anything else is refused (``ReaderRefused``).
+distinct values of one column (or of a few columns) with their counts. Every statement it sends
+is a ``SELECT`` it built itself (``_BuiltSelect``); identifiers come from the source's own catalogue
+and are bracket-quoted, and no value is ever placed in the SQL text. Anything else is refused
+(``ReaderRefused``).
 
 - ``OdbcReader``: Microsoft SQL Server through pyodbc, imported only inside it
   (``requirements-migration.txt``), so the API, CI and the tests never import it. The connection
@@ -154,6 +155,16 @@ class SourceReader:
         self.selects.append((name, (f"DISTINCT {col}",)))
         sql = f"SELECT {quote(col)}, COUNT(*) FROM {quote(name)} GROUP BY {quote(col)}"  # noqa: S608
         return [(r[0], int(r[1])) for r in self._execute(self._build(sql))]
+
+    def distinct_rows(self, table: str, columns: Sequence[str]) -> list[tuple[dict[str, Any], int]]:
+        """The distinct combinations of a few columns with the number of rows carrying each (the
+        deleted treatments named on old procedure lines; never whole rows)."""
+        name = self._table(table)
+        names = self._column_names(name, columns)
+        self.selects.append((name, tuple(f"DISTINCT {c}" for c in names)))
+        listed = ", ".join(quote(c) for c in names)
+        sql = f"SELECT {listed}, COUNT(*) FROM {quote(name)} GROUP BY {listed}"  # noqa: S608
+        return [(dict(zip(names, r[:-1], strict=True)), int(r[-1])) for r in self._execute(self._build(sql))]
 
 
 # --- Is the source writable by this login? (PRD #36 req. 1; review F1; TL record O1) -------------
