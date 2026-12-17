@@ -10,6 +10,7 @@ No stack traces or internal names reach the screen.
 """
 
 import logging
+import traceback
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -83,6 +84,37 @@ def error_body(
     return {"error": error}
 
 
+def _database_error_in(exc: BaseException) -> DBAPIError | None:
+    """The database error that raised ``exc`` or is chained to it, if any."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, DBAPIError):
+            return current
+        seen.add(id(current))
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return None
+
+
+def _log_unexpected(exc: Exception) -> None:
+    """Log a server fault. A database error is logged by its class, its SQLSTATE and where it was
+    raised, never by its text: the server's own message can quote a value (a unique violation's
+    DETAIL, a failed cast), and the parameters can carry a name or a mobile (Verify R2)."""
+    database = _database_error_in(exc)
+    if database is None:
+        log.exception("unexpected error", exc_info=exc)
+        return
+    orig = database.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    log.error(
+        "database error %s (%s), SQLSTATE %s\n%s",
+        type(database).__name__,
+        type(orig).__name__ if orig is not None else "-",
+        sqlstate or "-",
+        "".join(traceback.format_tb(database.__traceback__)),
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -126,7 +158,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
-        log.exception("unexpected error", exc_info=exc)
+        _log_unexpected(exc)
         return JSONResponse(
             error_body("server_error", "Something went wrong. Please try again."), status_code=500
         )
