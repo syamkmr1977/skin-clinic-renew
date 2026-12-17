@@ -62,7 +62,7 @@ export function PatientsPage() {
           <SubText
             narrow
             text={<Badge tone="grey">Duplicate</Badge>}
-            sub={p.closed_into ? `kept as ${p.closed_into.patient_number}` : 'Closed into a patient at another branch'}
+            sub={p.closed_into ? `kept as ${p.closed_into.patient_number}` : 'Closed as a duplicate of a record you cannot open here'}
           />
         ) : (
           <Badge tone="teal">Active</Badge>

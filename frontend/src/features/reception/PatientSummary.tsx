@@ -94,14 +94,15 @@ export function PatientSummary({ patientId, onOpen }: { patientId: number; onOpe
   )
 }
 
-/** Where a closed record points. A user who cannot see the kept patient's branch gets no link from
- *  the server, so the note says only that it was closed elsewhere (review #47 F3). */
+/** Where a closed record points. When the server sends no link the kept record is not open to this
+ *  user, for whatever reason (another branch, inactive, an outside location), so the note does not
+ *  guess one (review #47 F3, Verify R8). */
 function ClosedNote({ p }: { p: PatientDetails }) {
   return (
     <Note tone="info">
       {p.closed_into
         ? `Closed as a duplicate of ${p.closed_into.full_name} (${p.closed_into.patient_number}).`
-        : 'Closed as a duplicate of a patient at another branch.'}
+        : 'Closed as a duplicate of a record you cannot open here.'}
       {p.closed_reason ? ` Reason: ${p.closed_reason}.` : ''} It stays readable but takes no new visits or edits.
     </Note>
   )
