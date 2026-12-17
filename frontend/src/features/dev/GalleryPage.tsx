@@ -13,6 +13,7 @@ import { Icon } from '../../components/ui/Icon'
 import { Badge, BrandLockup, Emphasis, Footnote, FormTitle, Hint, Lead, Note, PageHeader } from '../../components/ui/Misc'
 import { Select } from '../../components/ui/Select'
 import { SettingRow, SettingText } from '../../components/ui/SettingRow'
+import { SideList } from '../../components/ui/SideList'
 import { Switch } from '../../components/ui/Switch'
 import { Tabs } from '../../components/ui/Tabs'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
@@ -213,6 +214,11 @@ export function GalleryPage() {
                 <td className={`${tdClass} text-center`}><GrantMark on /></td>
                 <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
               </HoverRow>
+              <HoverRow>
+                <td className={tdClass}><SubText narrow text="₹ 1,000.00" sub="Narrow sub-line" /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on /></td>
+              </HoverRow>
             </tbody>
           </table>
         </TableScroll>
@@ -302,6 +308,19 @@ export function GalleryPage() {
           </CardBody>
         </Card>
       </div>
+      <Card>
+        <CardHead title="Side list" />
+        <CardBody className="max-w-[320px]">
+          <SideList
+            label="Sample side list"
+            current="one"
+            groups={[
+              { title: 'First group', items: [{ key: 'one', label: 'Sample list one', count: 4, to: '/dev/ui' }, { key: 'two', label: 'Sample list two', count: 0, to: '/dev/ui' }] },
+              { title: 'Second group', items: [{ key: 'three', label: 'Sample list three', count: 12, to: '/dev/ui' }] },
+            ]}
+          />
+        </CardBody>
+      </Card>
       <Card>
         <CardHead title="Panel, banner and form text" />
         <CardBody className="flex flex-col gap-4">
