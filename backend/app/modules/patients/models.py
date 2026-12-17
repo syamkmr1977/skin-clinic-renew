@@ -171,6 +171,9 @@ Index(
     postgresql_where=text("entry_kind = 'opening_balance'"),
 )
 
+# Columns with no field in the current application are marked "(added)", as F-04's are (Verify R6).
+ADDED = "(added)"
+
 sources(
     Patient,
     patient_number="Tbl_Patient.pid",
@@ -191,6 +194,10 @@ sources(
     first_visit_date="Tbl_Patient.initialvisit",
     registered_at="Tbl_Patient.addedon",
     branch_id="Tbl_Patient.branchid",
+    closed_into_id=ADDED,
+    closed_at=ADDED,
+    closed_by=ADDED,
+    closed_reason=ADDED,
 )
 sources(
     Visit,
@@ -204,8 +211,18 @@ sources(
     consultation_fee_due="Tbl_Consultation.consultationcharge (the amount on the consultation bill)",
     registration_fee_due="Tbl_Consultation.regfees (the amount on the consultation bill)",
     branch_id="Tbl_Consultation.branchid",
+    appointment_type_id=ADDED,
+    consultation_fee_note=ADDED,
+    registration_fee_note=ADDED,
 )
-sources(PatientLedger, amount="Tbl_Patient.outstandingamt", patient_id="Tbl_Patient.id")
+sources(
+    PatientLedger,
+    amount="Tbl_Patient.outstandingamt",
+    patient_id="Tbl_Patient.id",
+    entry_date=ADDED,
+    entry_kind=ADDED,
+    note=ADDED,
+)
 # Appendix A.2 9.14.12 maps Tbl_PatientDocument to patient_document without naming its fields; F-22
 # names them when it builds the load.
 _DOCUMENT_FIELDS = "Tbl_PatientDocument (document fields, mapped by F-22)"
