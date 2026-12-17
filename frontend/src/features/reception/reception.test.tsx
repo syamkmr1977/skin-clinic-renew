@@ -456,6 +456,61 @@ describe('New visit dialog', () => {
   })
 })
 
+describe('after a visit is opened', () => {
+  it('refreshes the past visits panel and the last visit of the result row', async () => {
+    let opened = false
+    const NEW_VISIT = { ...VISITS.items[0]!, id: 502, visit_number: 'OP000013' }
+    receptionApi(
+      FULL,
+      on('GET', '/patients/101/visits?page=1', () => json(200, { ...VISITS, items: opened ? [NEW_VISIT, ...VISITS.items] : VISITS.items, total: opened ? 2 : 1 })),
+      on('POST', '/patients/search', () =>
+        json(200, page([opened ? { ...ONE, last_visit: { visited_at: '2026-12-17T05:00:00Z', doctor: 'Dr. Latest Doctor' } } : ONE])),
+      ),
+      on('POST', '/patients/101/visits', () => {
+        opened = true
+        return json(201, { visit: { id: 502 }, slip: SLIP })
+      }),
+    )
+    renderApp('/reception/register')
+    await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
+    const panel = await screen.findByRole('region', { name: 'Patient details' })
+    const before = await within(panel).findByRole('table', { name: 'Past visits' })
+    expect(before).not.toHaveTextContent('OP000013')
+    await userEvent.click(within(panel).getByRole('button', { name: 'New visit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New visit · Test Patient One' })
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^Doctor/), 'Dr. Test Doctor')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Open visit' }))
+    await screen.findByRole('dialog', { name: 'OP slip' })
+    await waitFor(() => expect(within(panel).getByRole('table', { name: 'Past visits' })).toHaveTextContent('OP000013'))
+    const row = within(await results()).getByText('Test Patient One').closest('tr') as HTMLElement
+    await waitFor(() => expect(row).toHaveTextContent('Dr. Latest Doctor'))
+  })
+
+  it('refreshes the Last visit column of the Patients list after a visit is opened from its details dialog', async () => {
+    let opened = false
+    receptionApi(
+      FULL,
+      on('POST', '/patients/search', () =>
+        json(200, page([opened ? { ...ONE, last_visit: { visited_at: '2026-12-17T05:00:00Z', doctor: 'Dr. Latest Doctor' } } : ONE])),
+      ),
+      on('POST', '/patients/101/visits', () => {
+        opened = true
+        return json(201, { visit: { id: 502 }, slip: SLIP })
+      }),
+    )
+    renderApp('/reception/patients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
+    const details = await screen.findByRole('dialog', { name: 'Details · Test Patient One' })
+    await userEvent.click(await within(details).findByRole('button', { name: 'New visit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New visit · Test Patient One' })
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^Doctor/), 'Dr. Test Doctor')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Open visit' }))
+    await userEvent.click(await within(await screen.findByRole('dialog', { name: 'OP slip' })).findByRole('button', { name: 'Done' }))
+    const table = await screen.findByRole('table', { name: 'Patients' })
+    await waitFor(() => expect(table).toHaveTextContent('Dr. Latest Doctor'))
+  })
+})
+
 describe('OP slip', () => {
   async function slipOpen() {
     receptionApi(FULL, on('POST', '/patients/101/visits', () => json(201, { visit: { id: 502 }, slip: SLIP })))
