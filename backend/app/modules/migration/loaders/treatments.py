@@ -3,9 +3,12 @@ REQ-MIG-106; DM-Q-04; tech spec #36 §Architecture, masters table).
 
 - ``tbl_Treatment``: the treatment master, the code kept as ``tid``. ``type`` (Medical or Cosmetic)
   is the clinical type and names the tax rate of that type (9.13.7); it is not the category.
-- The category is an added field: a new treatment (or one that still has none) takes the
-  ``treatment_category`` value map's target, proposed by keyword; a category the clinic set is
-  never overwritten. A new treatment takes its category's defaults (F-04 ``prepare``).
+- The category is an added field set from the ``treatment_category`` value map (proposed by
+  keyword, reviewed by the clinic). The category a run set is recorded in ``migration_map``
+  (``CATEGORY_SET``), so a later run applies a changed map to a treatment whose category is still
+  the run's, and never overwrites a category the clinic set on Admin › Masters (review #40 F1). A
+  new treatment takes its category's defaults (F-04 ``prepare``); a later change of category by
+  the map changes the category only, not the consent and photo fields already on the treatment.
 - ``tcost`` is the current rate, effective from the run date. Rates are added, never edited: a
   repeat run whose source rate differs from the rate in force adds a rate from the run date (a rate
   added the same day is corrected instead).
@@ -27,7 +30,14 @@ from app.modules.masters.models.billing import TaxRate
 from app.modules.masters.models.treatments import CLINICAL_TYPES, ProcedureMaster, ProcedureRate
 from app.modules.masters.treatments import rate_on
 from app.modules.migration import convert
-from app.modules.migration.engine import RunContext, Section, ensure_legacy_master, resolve, upsert_by_legacy
+from app.modules.migration.engine import (
+    LEGACY_SOURCE,
+    RunContext,
+    Section,
+    ensure_legacy_master,
+    resolve,
+    upsert_by_legacy,
+)
 from app.modules.migration.loaders.common import (
     active_values,
     converted,
@@ -35,11 +45,14 @@ from app.modules.migration.loaders.common import (
     read_rows,
     validated,
 )
+from app.modules.migration.models import MigrationMap
 from app.modules.migration.value_maps import normalise, resolve_value
 
 TREATMENT = "tbl_Treatment"
 LINES = "Tbl_OPTreatment"
 LINE_COLUMNS = ("tid", "tname", "type", "hsncode", "rate")
+# migration_map rows recording the category a run set on each treatment (legacy key: tid).
+CATEGORY_SET = "tbl_Treatment#category"
 _AMOUNT = FieldDef("amount", "Amount", "money", required=True, minimum=Decimal(0))
 
 
@@ -83,6 +96,56 @@ def _data(
         "hsn_sac": convert.text(row.get("hsncode")),
         "duration_minutes": None if duration == 0 else duration,  # 0 in the source: not set
     }
+
+
+def _set_by_run(ctx: RunContext, key: str) -> MigrationMap | None:
+    return ctx.db.scalar(
+        select(MigrationMap).where(
+            MigrationMap.organisation_id == ctx.organisation_id,
+            MigrationMap.legacy_source == LEGACY_SOURCE,
+            MigrationMap.legacy_table == CATEGORY_SET,
+            MigrationMap.legacy_key == key,
+            MigrationMap.target_table == "treatment_category",
+        )
+    )
+
+
+def _category(ctx: RunContext, key: str, row: dict[str, Any], current: Any) -> int | None:
+    """The category to set from the ``treatment_category`` map, or None to leave it. The map's
+    target is applied to a new treatment, to one with no category that no run categorised, and to
+    one whose category is still the one a run set (so a change the clinic makes to the map on the
+    review reaches the treatment). A category the clinic set on Admin › Masters (different from the
+    one a run set, or set where no run set one) is never overwritten."""
+    target = resolve_value(ctx, "treatment_category", row.get("tname"))
+    if target is None or current is None:
+        return target
+    recorded = _set_by_run(ctx, key)
+    if recorded is None:
+        return target if current.treatment_category_id is None else None
+    if current.treatment_category_id != recorded.target_id:
+        return None
+    return target if target != current.treatment_category_id else None
+
+
+def _record_category(ctx: RunContext, key: str, category_id: int) -> None:
+    """Remember which category this run set (``migration_map``, legacy table ``CATEGORY_SET``)."""
+    recorded = _set_by_run(ctx, key)
+    if recorded is None:
+        ctx.db.add(
+            MigrationMap(
+                organisation_id=ctx.organisation_id,
+                legacy_source=LEGACY_SOURCE,
+                legacy_table=CATEGORY_SET,
+                legacy_key=key,
+                target_table="treatment_category",
+                target_id=category_id,
+                first_run_id=ctx.run.id,
+                last_run_id=ctx.run.id,
+            )
+        )
+    elif recorded.target_id != category_id:
+        recorded.target_id, recorded.last_run_id = category_id, ctx.run.id
+    ctx.db.flush()
 
 
 def _load_rate(ctx: RunContext, key: str, procedure_id: int, amount: Decimal, today: date) -> None:
@@ -131,10 +194,9 @@ def load_treatments(ctx: RunContext) -> None:
     for key, row in read_rows(ctx, TREATMENT):
         data = _data(ctx, TREATMENT, key, row, taxes)
         current = current_of(ctx, ProcedureMaster, TREATMENT, key)
-        if current is None or current.treatment_category_id is None:
-            category = resolve_value(ctx, "treatment_category", row.get("tname"))
-            if category is not None:
-                data["treatment_category_id"] = category
+        category = _category(ctx, key, row, current)
+        if category is not None:
+            data["treatment_category_id"] = category
         values, ok = validated(
             ctx, "treatments", data, current=current, table=TREATMENT, key=key, fallbacks=fallbacks
         )
@@ -144,6 +206,8 @@ def load_treatments(ctx: RunContext) -> None:
         treatment, _ = upsert_by_legacy(
             ctx, ProcedureMaster, TREATMENT, key, {**values, **active_values(current, ok)}
         )
+        if category is not None and treatment.treatment_category_id == category:
+            _record_category(ctx, key, category)
         if amount is not None:
             _load_rate(ctx, key, treatment.id, amount, today)
     _load_deleted(ctx, today, taxes, fallbacks)

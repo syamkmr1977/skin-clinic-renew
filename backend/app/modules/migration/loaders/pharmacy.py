@@ -261,9 +261,12 @@ def load_materials(ctx: RunContext) -> None:
         current = current_of(ctx, Medicine, MATERIAL, key)
         if current is not None:
             del data["kind"]
-        values, _ = validated(ctx, "medicines", data, current=current, table=MATERIAL, key=key)
-        # Not linked to any sale or purchase (A.1): always inactive, so nothing is lost.
-        upsert_by_legacy(ctx, Medicine, MATERIAL, key, {**values, "is_active": False})
+        values, ok = validated(ctx, "medicines", data, current=current, table=MATERIAL, key=key)
+        # Not linked to any sale or purchase (A.1): created inactive, so nothing is lost. A later
+        # run deactivates it only for a broken rule, so an administrator's reactivation is kept
+        # (review #40 F3; ``active_values(current, False)`` would deactivate it on every run).
+        active = {"is_active": False} if current is None else active_values(current, ok)
+        upsert_by_legacy(ctx, Medicine, MATERIAL, key, {**values, **active})
 
 
 def load_places(ctx: RunContext) -> None:
