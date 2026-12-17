@@ -313,7 +313,7 @@ describe('Register: the new patient form', () => {
     })
     expect(call!.body.confirm_new).toBeFalsy()
     expect(call!.headers['Idempotency-Key']).toMatch(/\S{8,}/)
-    await userEvent.click(within(slip).getByRole('button', { name: 'Close' }))
+    await userEvent.click(within(slip).getByRole('button', { name: 'Done' }))
     expect(screen.getByLabelText(/^Full name/)).toHaveValue('')
     expect(await screen.findByText(/Patient RA-000101 saved and visit OP000013 opened/)).toBeInTheDocument()
   })

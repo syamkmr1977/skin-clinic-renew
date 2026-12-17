@@ -7,6 +7,7 @@ import { initials } from '../lib/format'
 import { visibleMenu } from './layout/menu'
 import { Button } from './ui/Button'
 import { FilterBar } from './ui/FilterBar'
+import { Note } from './ui/Misc'
 import { PrintSheet } from './ui/PrintSheet'
 import { EmptyState, ErrorState, LoadingState } from './ui/States'
 import { TextField } from './ui/TextField'
@@ -246,5 +247,30 @@ describe('gallery: components added in F-06', () => {
     )
     expect(screen.getByRole('button', { name: 'All 12' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'New this month' })).toBeInTheDocument()
+  })
+})
+
+describe('gallery: labelled values, amounts and the summary box (F-06)', () => {
+  it('shows labelled values, amount rows, a summary box and a labelled note', () => {
+    renderGallery()
+    expect(screen.getByRole('heading', { name: 'Labelled values, amounts and summary box' })).toBeInTheDocument()
+    const values = screen.getByRole('group', { name: 'Sample summary' })
+    expect(within(values).getByText('Sample label')).toBeInTheDocument()
+    expect(within(values).getByText('Sample value')).toBeInTheDocument()
+    // An empty value reads as a dash, never as a blank.
+    expect(within(values).getByText('Empty value').nextElementSibling).toHaveTextContent('—')
+    expect(within(values).getByText('Sample charge').nextElementSibling).toHaveTextContent('₹ 500.00')
+    expect(screen.getByRole('group', { name: 'Sample labelled note' })).toHaveTextContent('A note that names its group')
+  })
+
+  it('a note with a label is a named group; without one it is a plain note', () => {
+    render(
+      <>
+        <Note label="Named note">With a name</Note>
+        <Note tone="info">Without a name</Note>
+      </>,
+    )
+    expect(screen.getByRole('group', { name: 'Named note' })).toHaveTextContent('With a name')
+    expect(screen.getAllByRole('group')).toHaveLength(1)
   })
 })
