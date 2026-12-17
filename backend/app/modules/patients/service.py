@@ -241,6 +241,13 @@ def find_possible_duplicates(
     return rows
 
 
+def branch_today(
+    db: Session, organisation_id: int, branch_id: int | None, *, now: datetime | None = None
+) -> date:
+    """Stub (F-06-T2): today at the branch."""
+    return local_today(db, organisation_id)
+
+
 def birth_from_input(
     db: Session, actor: Actor, *, date_of_birth: date | None, age: int | None
 ) -> tuple[date | None, bool]:

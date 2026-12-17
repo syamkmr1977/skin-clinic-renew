@@ -14,7 +14,10 @@ One semantic authority for each rule, unit-tested directly in tests/test_patient
 """
 
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 INDIA_CODE = "91"
 INDIA_DIGITS = 10
@@ -110,3 +113,36 @@ def same_birth(
     if first_estimated or second_estimated:
         return first.year == second.year
     return first == second
+
+
+# --- Charges due at a visit (F-06-T2; stub, filled in by the implementation) ----------------------
+
+FREE_REVISIT = "free_revisit"
+REGISTRATION_VALID = "registration_valid"
+
+
+@dataclass(frozen=True)
+class DoctorFees:
+    consultation_fee: Decimal | None
+    free_consultation_days: int | None
+    registration_fee: Decimal | None
+    registration_validity_days: int | None
+
+
+@dataclass(frozen=True)
+class EarlierVisit:
+    day: date
+    consultation_fee_due: Decimal
+    registration_fee_due: Decimal
+
+
+@dataclass(frozen=True)
+class Charges:
+    consultation_fee_due: Decimal
+    consultation_fee_note: str | None
+    registration_fee_due: Decimal
+    registration_fee_note: str | None
+
+
+def charges_due(fees: DoctorFees, earlier: Sequence[EarlierVisit], today: date) -> Charges:
+    return Charges(Decimal("0"), None, Decimal("0"), None)
