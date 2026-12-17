@@ -2,8 +2,8 @@
 req. 12; REQ-LOC-007; tech spec #44 §Contracts routes "every one has an organisation and a branch
 isolation case", §Security; inv#2, inv#3).
 
-The routes are read from the application's route table: every route of the module (``/patients``,
-``/visits``, ``/reception``) must have a case in ``CASES`` below, so a new route without one fails
+The routes are read from the application's route table: every route of the patients module's router,
+as mounted in the application, must have a case in ``CASES`` below, so a new route without one fails
 ``test_every_patients_route_has_an_isolation_case``. Each case runs twice: as the administrator of
 another organisation, and as an administrator of this organisation limited to the other branch.
 Both hold every permission, so only scoping keeps them out: another organisation's or branch's
@@ -36,7 +36,6 @@ from app.modules.patients.models import Patient, PatientDocument, Visit
 from tests.conftest import PASSWORD, sign_in
 
 API = "/api/v1"
-PREFIXES = (f"{API}/patients", f"{API}/visits", f"{API}/reception")
 
 # Values stored only on this organisation's first branch; none may reach an intruder's response.
 SECRET_NAME = "Quorvalda Penhallow"
@@ -338,12 +337,19 @@ CASES: dict[tuple[str, str], Callable[[Scene], None]] = {
 
 
 def _module_routes() -> set[tuple[str, str]]:
-    """(method, full path) of every route of the patients module, read from the route table."""
+    """(method, full path) of every route of the patients module's own router, read from the
+    application's route table, whatever its path (Verify R5)."""
+    from app.modules.patients.routes import router
+
+    own = {route.endpoint for route in router.routes if isinstance(route, APIRoute)}
     found: set[tuple[str, str]] = set()
+    mounted = set()
     for ctx in iter_route_contexts(create_app().routes):
         route = ctx.original_route
-        if isinstance(route, APIRoute) and ctx.path.startswith(PREFIXES):
+        if isinstance(route, APIRoute) and route.endpoint in own:
+            mounted.add(route.endpoint)
             found.update((method, ctx.path) for method in route.methods)
+    assert mounted == own, "a route of the patients router is not mounted in the application"
     return found
 
 
