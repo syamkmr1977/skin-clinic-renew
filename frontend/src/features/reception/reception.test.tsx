@@ -589,7 +589,9 @@ describe('Reception › Patients', () => {
     expect(dup.closest('tr')).toHaveTextContent('kept as RA-000101')
     // A close across branches: the kept patient is not visible to this user (review #47 F3).
     const far = screen.getByText('Test Patient Far').closest('tr') as HTMLElement
-    expect(far).toHaveTextContent(/closed into a patient at another branch/i)
+    // Neutral wording: the screen cannot know why the kept record is not shown (Verify R8).
+    expect(far).toHaveTextContent(/closed as a duplicate of a record you cannot open here/i)
+    expect(far).not.toHaveTextContent(/another branch/i)
     expect(far).not.toHaveTextContent('RA-000101')
     expect(within(far).queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     expect(within(far).getByRole('button', { name: 'Reopen Test Patient Far' })).toBeInTheDocument()
@@ -657,12 +659,13 @@ describe('Reception › Patients', () => {
     expect(await within(dialog).findByText('1 Test Lane')).toBeInTheDocument()
   })
 
-  it('says that a record was closed at another branch when its details have no link', async () => {
+  it('says neutrally that the kept record cannot be opened here when the details have no link (Verify R8)', async () => {
     receptionApi(ADMIN, on('GET', '/patients/101', () => json(200, { ...CLOSED, closed_into: null })))
     renderApp('/reception/patients')
     await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
     const dialog = await screen.findByRole('dialog', { name: 'Details · Test Patient One' })
-    expect(await within(dialog).findByText(/closed as a duplicate of a patient at another branch/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/closed as a duplicate of a record you cannot open here/i)).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/another branch/i)
     expect(within(dialog).queryByRole('button', { name: 'New visit' })).not.toBeInTheDocument()
   })
 })
