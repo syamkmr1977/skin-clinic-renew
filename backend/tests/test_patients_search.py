@@ -314,6 +314,7 @@ def test_search_leaves_out_closed_inactive_and_outside_location_patients(client,
     _patient(
         db, a1, "ORGA100042", "Invented Keepme Closed", "+919000041042",
         closed_into_id=kept.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     _patient(db, a1, "ORGA100043", "Invented Keepme Inactive", "+919000041043", is_active=False)
     camp = _outside_branch(db, world)
@@ -334,6 +335,7 @@ def test_the_filters_new_in_30_days_and_closed(client, db, world, admin):
     _patient(
         db, a1, "ORGA100053", "Invented Filter Closed", "+919000051053",
         closed_into_id=kept.id, closed_at=now, closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     assert set(_numbers(_search(client, admin, "filter"))) == {"ORGA100051", "ORGA100052"}
     assert _numbers(_search(client, admin, "filter", filter="new_30_days")) == ["ORGA100051"]
@@ -437,7 +439,8 @@ def test_closed_inactive_and_outside_location_patients_are_not_duplicates(client
     kept = _patient(db, a1, "ORGA100121", "Invented Dupcheck Kept", "+919000121001")
     _patient(
         db, a1, "ORGA100122", "Invented Dupcheck Closed", "+919000121002",
-        closed_into_id=kept.id, closed_at=datetime.now(UTC),
+        closed_into_id=kept.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     _patient(db, a1, "ORGA100123", "Invented Dupcheck Off", "+919000121003", is_active=False)
     camp = _outside_branch(db, world)
@@ -496,6 +499,7 @@ def test_patient_details_with_opening_balance_closed_link_and_documents(client, 
     closed = _patient(
         db, a1, "ORGA100142", "Invented Details Closed", "+919000141142",
         closed_into_id=kept.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     db.add(
         PatientLedger(

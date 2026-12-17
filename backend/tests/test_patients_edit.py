@@ -155,6 +155,7 @@ def test_a_closed_patient_cannot_be_edited(client, db, world, admin, person):
     closed = _patient(
         db, world.branches[0], "ZQE0004", "Invented Closed Edit", "+919000030004",
         closed_into_id=person.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     r = _patch(client, admin, closed, {"version": closed.version, "full_name": "Invented Changed"})
     assert r.status_code == 409 and r.json()["error"]["code"] == "patient_closed", r.text

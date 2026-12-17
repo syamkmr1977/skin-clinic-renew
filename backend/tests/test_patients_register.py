@@ -720,6 +720,7 @@ def test_a_closed_or_inactive_patient_gets_no_new_visit(client, db, world, admin
     closed = _patient(
         db, a1, "ZQX0014", "Invented Closed", "+919000021302",
         closed_into_id=kept.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
+        closed_by=world.users["admin"].id,
     )  # fmt: skip
     inactive = _patient(db, a1, "ZQX0015", "Invented Inactive", "+919000021303", is_active=False)
     r = client.post(
@@ -812,7 +813,7 @@ def test_another_branch_cannot_use_or_read_these_records(client, db, world, doct
     assert r.status_code == 404, r.text
     assert client.get(f"{API}/visits/{v.id}/slip", headers=there).status_code == 404
     r = client.post(CHARGES, json={"doctor_id": doctor.id, "patient_id": p.id}, headers=there)
-    assert r.status_code in (404, 422), r.text
+    assert r.status_code == 404, r.text
     assert _counts(db) == (1, 1)
 
 
