@@ -41,6 +41,9 @@ SPEC_DEFAULTS = {
     "masters.view": {"admin", "manager"},
     "masters.manage": {"admin"},
     "masters.pharmacy.manage": {"admin", "pharmacist"},
+    # F-05 (Master PRD §3.1: migration under the Organisation admin; tech spec #36 Permissions).
+    "migration.view": {"admin", "manager"},
+    "migration.manage": {"admin"},
 }
 SEEDED = {
     "admin": "Organisation admin",

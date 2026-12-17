@@ -1,0 +1,176 @@
+"""Value maps: free-text lists of the source become masters (F-05-T05 mechanism; PRD #36 req. 7;
+REQ-MD-005; tech spec #36 §Architecture req. 7).
+
+A ``ValueMapKind`` names the source columns that hold one list as free text and the master it
+becomes. ``build_value_map`` reads only the distinct values of those columns with their counts
+(never whole rows), and keeps one ``migration_value_map`` row per normalised old value (trimmed,
+inner spaces collapsed, case-folded):
+
+- a value marked ``not_a_value`` (for example ``NIL`` for payment modes) maps to nothing;
+- otherwise it is proposed to the existing value of the same normalised name, or to the locked value
+  whose default name it equals (``system_code``, F-04), and else a new master value is created from
+  the old text ("built from the distinct values found");
+- an empty value maps to ``empty_as`` when the kind names one; with no usable text it is left
+  without a target for the clinic (``proposed_by`` ``none``);
+- a row the clinic reviewed (``reviewed_at`` set) is never re-proposed; only its count is refreshed.
+
+``resolve_value`` gives the loaders the target of an old value. The kinds themselves, with their
+F-02 and F-04 homes, are built with the loaders (T3).
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+
+from app.models.base import NAME_LEN
+from app.modules.masters.catalogue import MASTERS
+from app.modules.migration.engine import RunContext
+from app.modules.migration.models import MigrationValueMap
+
+
+@dataclass(frozen=True)
+class ValueMapKind:
+    code: str  # one of models.VALUE_MAP_KINDS
+    sources: tuple[tuple[str, str], ...]  # (source table, column)
+    target_model: Any  # a master with ``name`` (and optionally ``system_code``)
+    not_a_value: frozenset[str] = frozenset()  # normalised old values that map to nothing
+    empty_as: str | None = None  # the value an empty old value maps to
+
+
+def normalise(value: Any) -> str:
+    return "" if value is None else " ".join(str(value).split()).casefold()
+
+
+def _display(value: Any) -> str:
+    return "" if value is None else " ".join(str(value).split())
+
+
+def _locked_names(model: Any) -> dict[str, str]:
+    """Normalised default name -> system code of the model's locked values (F-04 catalogue)."""
+    for mdef in MASTERS.values():
+        if mdef.model is model:
+            return {normalise(name): code for code, name in mdef.system_values}
+    return {}
+
+
+def _names(ctx: RunContext, model: Any) -> dict[str, int]:
+    """Normalised name -> id of every value of the organisation, locked values also by their
+    default name."""
+    columns = [model.id, model.name]
+    if hasattr(model, "system_code"):
+        columns.append(model.system_code)
+    rows = ctx.db.execute(select(*columns).where(model.organisation_id == ctx.organisation_id)).all()
+    names: dict[str, int] = {}
+    by_code = {code: key for key, code in _locked_names(model).items()}
+    for row in rows:
+        row_id, name = row[0], row[1]
+        system_code = row[2] if len(row) > 2 else None
+        names.setdefault(normalise(name), row_id)
+        if system_code in by_code:
+            names.setdefault(by_code[system_code], row_id)
+    return names
+
+
+def _collect(ctx: RunContext, kind: ValueMapKind) -> dict[str, tuple[str, int, str]]:
+    """Normalised value -> (display text, rows carrying it, first source), from distinct reads."""
+    present = {t.lower() for t in ctx.reader.tables()}
+    variants: dict[str, list[tuple[int, bool, str]]] = {}
+    totals: dict[str, int] = {}
+    sources: dict[str, str] = {}
+    for table, column in kind.sources:
+        if table.lower() not in present:
+            continue
+        for value, count in ctx.reader.distinct(table, column):
+            key = normalise(value)
+            text = "" if value is None else str(value)
+            variants.setdefault(key, []).append((count, text == text.strip(), _display(value)))
+            totals[key] = totals.get(key, 0) + count
+            sources.setdefault(key, f"{table}.{column}")
+    # The display text: the most frequent spelling, then one without surrounding spaces.
+    return {key: (max(found)[2], totals[key], sources[key]) for key, found in variants.items()}
+
+
+def build_value_map(ctx: RunContext, kind: ValueMapKind) -> dict[str, int]:
+    """Collect, propose and store the value map of ``kind``; returns its counts."""
+    db, model = ctx.db, kind.target_model
+    names = _names(ctx, model)
+    found = _collect(ctx, kind)
+    counts: dict[str, int] = {"values": len(found)}
+
+    def tally(what: str) -> None:
+        counts[what] = counts.get(what, 0) + 1
+
+    for key, (display, row_count, source) in sorted(found.items()):
+        row = db.scalar(
+            select(MigrationValueMap).where(
+                MigrationValueMap.organisation_id == ctx.organisation_id,
+                MigrationValueMap.kind == kind.code,
+                MigrationValueMap.old_value_key == key,
+            )
+        )
+        if row is not None and row.reviewed_at is not None:
+            row.row_count = row_count
+            tally("unchanged")
+            continue
+        target_id, not_a_value, proposed_by = _propose(ctx, kind, key, display, names)
+        if row is None:
+            db.add(
+                MigrationValueMap(
+                    organisation_id=ctx.organisation_id,
+                    kind=kind.code,
+                    source=source,
+                    old_value=display,
+                    old_value_key=key,
+                    row_count=row_count,
+                    target_table=model.__tablename__,
+                    target_id=target_id,
+                    not_a_value=not_a_value,
+                    proposed_by=proposed_by,
+                )
+            )
+            tally({"rule": "proposed", "created": "created", "none": "unmapped"}[proposed_by])
+            ctx.masters_changed = True
+        elif (row.target_id, row.not_a_value) != (target_id, not_a_value):
+            row.target_id, row.not_a_value, row.proposed_by = target_id, not_a_value, proposed_by
+            row.row_count = row_count
+            tally("updated")
+            ctx.masters_changed = True
+        else:
+            row.row_count = row_count
+            tally("unchanged")
+    db.flush()
+    ctx.counts.setdefault("value_maps", {})[kind.code] = counts
+    return counts
+
+
+def _propose(
+    ctx: RunContext, kind: ValueMapKind, key: str, display: str, names: dict[str, int]
+) -> tuple[int | None, bool, str]:
+    if key in kind.not_a_value:
+        return None, True, "rule"
+    if key == "" and kind.empty_as:
+        key, display = normalise(kind.empty_as), kind.empty_as
+    if key in names:
+        return names[key], False, "rule"
+    if not display or len(display) > NAME_LEN:
+        return None, False, "none"
+    record = kind.target_model(organisation_id=ctx.organisation_id, name=display, is_active=True)
+    ctx.db.add(record)
+    ctx.db.flush()
+    names[key] = record.id
+    return record.id, False, "created"
+
+
+def resolve_value(ctx: RunContext, kind: str, old_value: Any) -> int | None:
+    """The master value an old value maps to; None for "not a value" or an unmapped value."""
+    row = ctx.db.scalar(
+        select(MigrationValueMap).where(
+            MigrationValueMap.organisation_id == ctx.organisation_id,
+            MigrationValueMap.kind == kind,
+            MigrationValueMap.old_value_key == normalise(old_value),
+        )
+    )
+    if row is None or row.not_a_value:
+        return None
+    return row.target_id
