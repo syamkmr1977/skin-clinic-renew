@@ -278,13 +278,13 @@ function RequiredDetails({ treatmentId, version, onVersion, canManage }: { treat
           {
             key: 'label',
             header: 'Label',
-            cell: (r) => <TextField label={`Label, ${n(r.i)}`} hideLabel disabled={!canManage} maxLength={150} value={r.label} onChange={(e) => change(r.i, { label: e.target.value })} />,
+            cell: (r) => <TextField label={`Label, ${n(r.i)}`} hideLabel className="min-w-[200px]" disabled={!canManage} maxLength={150} value={r.label} onChange={(e) => change(r.i, { label: e.target.value })} />,
           },
           {
             key: 'type',
             header: 'Type',
             cell: (r) => (
-              <Select label={`Type, ${n(r.i)}`} hideLabel disabled={!canManage} value={r.detail_type} onChange={(e) => change(r.i, { detail_type: e.target.value })} options={DETAIL_TYPES} />
+              <Select label={`Type, ${n(r.i)}`} hideLabel className="min-w-[130px]" disabled={!canManage} value={r.detail_type} onChange={(e) => change(r.i, { detail_type: e.target.value })} options={DETAIL_TYPES} />
             ),
           },
           {

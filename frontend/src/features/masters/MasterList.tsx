@@ -23,6 +23,7 @@ import {
   plainNumber,
   useCatalogue,
   useNames,
+  usedCount,
   usedText,
   type DoctorBranches,
   type MasterMeta,
@@ -134,7 +135,7 @@ function useColumns(meta: MasterMeta, items: MasterRow[]): Column<MasterRow>[] {
           const i = items.indexOf(r)
           const current = rates[i]?.data?.current
           const rate = rates[i]?.isPending ? '…' : current ? money(current.amount) : 'No rate'
-          return <SubText text={rate} sub={refName('tax-rates', v(r, 'tax_rate_id'))} />
+          return <SubText narrow text={rate} sub={refName('tax-rates', v(r, 'tax_rate_id'))} />
         },
       },
       {
@@ -142,7 +143,7 @@ function useColumns(meta: MasterMeta, items: MasterRow[]): Column<MasterRow>[] {
         header: 'Duration',
         cell: (r) => {
           const sessions = Number(v(r, 'default_sessions') ?? 1)
-          return <SubText text={v(r, 'duration_minutes') ? `${String(v(r, 'duration_minutes'))} min` : '—'} sub={`${sessions} session${sessions === 1 ? '' : 's'}`} />
+          return <SubText narrow text={v(r, 'duration_minutes') ? `${String(v(r, 'duration_minutes'))} min` : '—'} sub={`${sessions} session${sessions === 1 ? '' : 's'}`} />
         },
       },
       { key: 'room', header: 'Room', cell: (r) => String(v(r, 'room') ?? '—') },
@@ -154,6 +155,7 @@ function useColumns(meta: MasterMeta, items: MasterRow[]): Column<MasterRow>[] {
           const months = v(r, 'package_validity_months')
           return (
             <SubText
+              narrow
               text={pay === true ? 'Pay first' : pay === false ? 'Bill after' : 'As the setting'}
               sub={months ? `package valid ${String(months)} months` : undefined}
             />
@@ -164,8 +166,8 @@ function useColumns(meta: MasterMeta, items: MasterRow[]): Column<MasterRow>[] {
         key: 'status',
         header: 'Status',
         cell: (r) => {
-          const n = r.used ?? 0
-          return <SubText text={statusBadge(r)} sub={n ? `used ${n} time${n === 1 ? '' : 's'}` : 'not used yet'} />
+          const n = usedCount(r.used_in)
+          return <SubText narrow text={statusBadge(r)} sub={n ? `used ${n} time${n === 1 ? '' : 's'}` : 'not used yet'} />
         },
       },
     ]

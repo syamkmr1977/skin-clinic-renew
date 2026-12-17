@@ -198,9 +198,18 @@ const TABLE_WORDS: Record<string, [string, string]> = {
   branch: ['branch', 'branches'],
 }
 
+/** A master's own child rows (a procedure's rates and required details, a doctor's branches and
+ *  timings): part of the record, not a use of it, so "Used in" leaves them out. */
+const OWN_ROWS = new Set(['procedure_rate', 'procedure_requirement', 'doctor_branch', 'doctor_schedule'])
+
+/** The number of records that use a value, without its own child rows. */
+export function usedCount(usedIn: UsedIn[] | undefined): number {
+  return (usedIn ?? []).filter((u) => !OWN_ROWS.has(u.table)).reduce((n, u) => n + u.count, 0)
+}
+
 /** "Used in": the total, in the words of the one table that uses it, else as records. */
 export function usedText(usedIn: UsedIn[] | undefined): string | null {
-  const list = (usedIn ?? []).filter((u) => u.count > 0)
+  const list = (usedIn ?? []).filter((u) => u.count > 0 && !OWN_ROWS.has(u.table))
   const total = list.reduce((n, u) => n + u.count, 0)
   if (total === 0) return null
   const words = list.length === 1 ? TABLE_WORDS[list[0]!.table] : undefined

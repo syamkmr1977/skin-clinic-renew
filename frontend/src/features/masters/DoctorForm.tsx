@@ -115,7 +115,7 @@ function Branches({ doctorId, version, onVersion, canManage }: Part) {
   })
   return (
     <section className="flex flex-col gap-3" aria-label="Where the doctor consults">
-      <h3>Consults at</h3>
+      <h3>Branches</h3>
       {query.isPending ? (
         <LoadingState label="Loading branches…" />
       ) : query.isError ? (
@@ -228,10 +228,10 @@ function BranchTimings({ doctorId, branchId, version, onVersion, canManage }: Pa
   if (query.isError) return <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />
   const n = (i: number) => `row ${i + 1}`
   const time = (i: number, name: keyof TimingDraft, label: string) => (
-    <TextField label={`${label}, ${n(i)}`} hideLabel type="time" disabled={!canManage} value={list[i]![name]} onChange={(e) => change(i, name, e.target.value)} />
+    <TextField label={`${label}, ${n(i)}`} hideLabel type="time" className="min-w-[130px]" disabled={!canManage} value={list[i]![name]} onChange={(e) => change(i, name, e.target.value)} />
   )
   const date = (i: number, name: keyof TimingDraft, label: string) => (
-    <TextField label={`${label}, ${n(i)}`} hideLabel type="date" disabled={!canManage} value={list[i]![name]} onChange={(e) => change(i, name, e.target.value)} />
+    <TextField label={`${label}, ${n(i)}`} hideLabel type="date" className="min-w-[150px]" disabled={!canManage} value={list[i]![name]} onChange={(e) => change(i, name, e.target.value)} />
   )
   const indexed = list.map((r, i) => ({ ...r, i }))
   return (
@@ -251,6 +251,7 @@ function BranchTimings({ doctorId, branchId, version, onVersion, canManage }: Pa
               <Select
                 label={`Day, ${n(r.i)}`}
                 hideLabel
+                className="min-w-[140px]"
                 disabled={!canManage}
                 value={r.weekday}
                 onChange={(e) => change(r.i, 'weekday', e.target.value)}
@@ -267,6 +268,7 @@ function BranchTimings({ doctorId, branchId, version, onVersion, canManage }: Pa
               <TextField
                 label={`Slot minutes, ${n(r.i)}`}
                 hideLabel
+                className="min-w-[80px]"
                 inputMode="numeric"
                 placeholder="Setting"
                 disabled={!canManage}
@@ -340,7 +342,7 @@ function LinkedUser({ doctorId, version, onVersion, canManage }: Part) {
   const locked = query.data.has_hidden_user
   return (
     <section className="flex flex-col gap-3" aria-label="Linked user">
-      <h3>Linked user</h3>
+      <h3>User account</h3>
       {save.isError ? <Note tone="error">{errorText(save.error)}</Note> : null}
       {done ? <Note tone="ok">User link saved.</Note> : null}
       {locked ? <Note tone="info">This doctor is linked to a user outside your branches: an administrator of every branch can change the link.</Note> : null}

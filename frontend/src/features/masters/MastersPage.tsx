@@ -49,7 +49,7 @@ export function MastersPage() {
             onChange={(e) => void navigate(`/admin/masters?m=${e.target.value}`)}
             options={list.map((m) => ({ value: m.key, label: `${m.title} (${m.counts.active})` }))}
           />
-          <div className="grid items-start gap-[18px] xl:grid-cols-[300px_minmax(0,1fr)]">
+          <div className="grid items-start gap-[18px] xl:grid-cols-[260px_minmax(0,1fr)]">
             <Card className="hidden xl:block">
               <CardBody className="px-2.5 py-3">
                 <SideList label="Masters" groups={groupsOf(list)} current={current.key} />

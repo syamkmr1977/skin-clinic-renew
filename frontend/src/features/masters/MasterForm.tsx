@@ -9,7 +9,7 @@ import { TextArea, TextField } from '../../components/ui/TextField'
 import { api, ApiError, newRequestId } from '../../lib/api'
 import { useAuth } from '../../lib/authContext'
 import { useDepartmentsOf } from '../admin/adminApi'
-import { useCatalogue, useOptions, type FieldMeta, type MasterMeta, type MasterRecord, type MasterRow, type RefOut, type Values } from './mastersApi'
+import { plainNumber, useCatalogue, useOptions, type FieldMeta, type MasterMeta, type MasterRecord, type MasterRow, type RefOut, type Values } from './mastersApi'
 
 // The generic master form (F-04-T5; PRD #25 req. 10; tech spec #25 §Screens): every field is drawn
 // from the catalogue's field list, so the screen and the server read one declaration. The server
@@ -39,6 +39,7 @@ function toDraft(field: FieldMeta, value: unknown, creating: boolean): unknown {
     return ''
   }
   if (field.type === 'time') return String(value).slice(0, 5)
+  if (field.type === 'rate' || field.type === 'quantity') return plainNumber(value)
   return String(value)
 }
 

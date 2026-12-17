@@ -214,6 +214,11 @@ export function GalleryPage() {
                 <td className={`${tdClass} text-center`}><GrantMark on /></td>
                 <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
               </HoverRow>
+              <HoverRow>
+                <td className={tdClass}><SubText narrow text="₹ 1,000.00" sub="Narrow sub-line" /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on={false} /></td>
+                <td className={`${tdClass} text-center`}><GrantMark on /></td>
+              </HoverRow>
             </tbody>
           </table>
         </TableScroll>

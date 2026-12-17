@@ -192,3 +192,12 @@ describe('gallery: components added in F-04', () => {
     expect(within(nav).getByRole('link', { name: /Sample list two\s*0/ })).not.toHaveAttribute('aria-current')
   })
 })
+
+describe('gallery: SubText narrow variant (F-04)', () => {
+  it('shows a narrow sub-line cell without the minimum width', () => {
+    renderGallery()
+    const cell = screen.getByText('Narrow sub-line').parentElement as HTMLElement
+    expect(cell).toHaveClass('whitespace-nowrap')
+    expect(cell).not.toHaveClass('min-w-[180px]')
+  })
+})

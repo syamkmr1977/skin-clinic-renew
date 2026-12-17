@@ -101,7 +101,8 @@ const TREATMENT_VALUES = {
   code: 'T1', name: 'Sample peel', description: null, treatment_category_id: 61, clinical_type: 'cosmetic', tax_rate_id: 71,
   duration_minutes: 30, default_sessions: 6, payment_before_queue: null, package_validity_months: 12, room: 'Room A',
 }
-const TREATMENT_ROWS = [row(8, TREATMENT_VALUES)]
+// The procedure's own rate rows are part of it, not a use of it: "Used in" leaves them out.
+const TREATMENT_ROWS = [row(8, TREATMENT_VALUES, { used_in: [{ table: 'procedure_rate', count: 2 }] })]
 const RATES = {
   items: [
     { id: 92, version: 1, amount: '4000.00', effective_from: '2099-01-01', is_active: true, may_withdraw: true },
