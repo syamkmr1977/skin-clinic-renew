@@ -36,3 +36,7 @@
 | 2026-12-17 03:20 | review agent | reviewer | 2.1 min | task=34 tokens=123405 verdict=PASS comment=7793857347 |
 | 2026-12-17 03:21 | integrate | coordinator | 37 min | task=34 feature head 228dbd394c09215dfb78565046aa22b0f4ff25fd; elapsed lane start to integration 37 min (approved P50 1.25 h / P90 2.25 h); agent compute 35.8 min (approved P50 1 h / P90 1.75 h). Feature forecast after this last task: agent compute about 5.1 h (accepted 5.5 h, P90 7.25 h), elapsed about 8.4 h (accepted 9.0 h, P90 10.5 h): within the accepted forecasts, no stop |
 | 2026-12-17 05:39 | verify push | coordinator | — | bf5de8a4b66224ffba94dcd359a9abeefdc87164 canonical documents (codebase state, architecture summary, glossary, invariants 19-20), Master PRD 0.1.6 |
+| 2026-12-17 06:44 | repair agent | implementation | 49.0 min | Verify repairs R1-R8 with Feature-close checks (45.6 min) and R9 (3.4 min); tokens about 220,000 |
+| 2026-12-17 06:44 | review agent | reviewer | 5.8 min | Verify repairs, f04-verify-rev-1, tokens=103142, verdict PASS (4 non-blocking defects, to #43 or noted) |
+| 2026-12-17 06:44 | documents agent | implementation | 4.0 min | canonical documents and Master PRD 0.1.6, tokens=128509 |
+| 2026-12-17 06:44 | verify push | coordinator | — | 0a257ac3008b355e636d775eb3a62d0750829d43 merge of the Verify repairs (head 5e90454: R1-R9); full backend suite at 5e90454 729 passed (coordinator, run alone) |
