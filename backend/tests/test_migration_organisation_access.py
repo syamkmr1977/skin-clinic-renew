@@ -448,3 +448,104 @@ def test_a_final_run_without_the_password_column_stops(db, world, tmp_path):
         db.scalar(select(func.count()).select_from(AppUser).where(AppUser.legacy_table == "tbl_Login")) == 0
     )
     assert db.scalar(select(Organisation.legacy_id).where(Organisation.id == world.organisation.id)) is None
+
+
+# --- Review corrections (task #39 review F1 to F3) -----------------------------------------------
+
+
+def test_a_repeat_final_run_never_overwrites_a_password_set_in_the_new_system(db, world, source, client):
+    _run(db, world, source, kind="final")
+    user = _user(db, "invented.user")
+    user.password_hash, user.must_change_password = hash_password("Invented-new-1"), False
+    desk = _user(db, "invented.desk")  # empty source password: an administrator gives one
+    desk.password_hash = hash_password("Invented-new-2")
+    db.flush()
+    kept, desk_kept = user.password_hash, desk.password_hash
+    second, _ = _run(db, world, source, kind="final")
+    assert second.status == "succeeded", second.stop_reason
+    db.refresh(user)
+    db.refresh(desk)
+    # Compared as booleans, so a failure never prints a hash.
+    assert (user.password_hash == kept, user.must_change_password) == (True, False)
+    assert (desk.password_hash == desk_kept) is True
+    assert [(i["table"], i["legacy_id"]) for i in _issues(second, "password_kept")] == [("tbl_Login", "7")]
+    assert _issues(second, "empty_password") == []
+    sign_in(client, "invented.user", "Invented-new-1")
+    r = client.post(
+        "/api/v1/auth/login", json={"login": "invented.user", "password": fake_source.PASSWORD_SENTINEL}
+    )
+    assert r.status_code == 401
+
+
+def test_a_repeat_run_never_reactivates_a_user_an_administrator_deactivated(db, world, tmp_path, source):
+    _run(db, world, source)
+    user = _user(db, "invented.user")
+    user.is_active = False
+    db.flush()
+    second, _ = _run(db, world, source)
+    assert second.status == "succeeded"
+    db.refresh(user)
+    assert user.is_active is False
+    # The source may still deactivate a user.
+    doctor_user = _user(db, "invented.doctor")
+    assert doctor_user.is_active is True
+    login = [
+        {**row, "status": "Inactive"} if row["uid"] == 8 else row for row in fake_source.ROWS["tbl_Login"]
+    ]
+    path = fake_source.build(tmp_path / "inactive.db", rows={"tbl_Login": login})
+    third, _ = _run(db, world, path)
+    assert third.status == "succeeded"
+    db.refresh(doctor_user)
+    assert doctor_user.is_active is False
+
+
+def _legacy_role(db, key) -> Role:
+    return _one(
+        db.scalars(select(Role).where(Role.legacy_table == "tbl_Usertype", Role.legacy_id == key)).all()
+    )
+
+
+def test_a_role_template_mapped_after_a_trial_is_applied_once(db, world, source):
+    first, _ = _run(db, world, source)
+    assert [i["legacy_id"] for i in _issues(first, "role_template_unmatched")] == ["3"]
+    desk_role = _legacy_role(db, "3")
+    assert _role_codes(db, desk_role.id) == set()
+    # A later run still lists it while no template is chosen.
+    second, _ = _run(db, world, source)
+    assert [i["legacy_id"] for i in _issues(second, "role_template_unmatched")] == ["3"]
+    # The clinic maps it on the review; the next run gives the role the template's permissions.
+    maps = {
+        m.old_value: m
+        for m in db.scalars(select(MigrationValueMap).where(MigrationValueMap.kind == "role_template"))
+    }
+    reception = world.roles["reception"]
+    maps["Invented Desk Role"].target_id = reception.id
+    maps["Invented Desk Role"].reviewed_by = world.users["admin"].id
+    maps["Invented Desk Role"].reviewed_at = datetime.now(UTC)
+    db.flush()
+    third, _ = _run(db, world, source)
+    assert third.status == "succeeded", third.stop_reason
+    assert _issues(third, "role_template_unmatched") == []
+    assert _role_codes(db, desk_role.id) == _role_codes(db, reception.id) != set()
+    # Copied once: a grant an administrator removes, or a template changed later, is not re-copied.
+    admin_role = _legacy_role(db, "1")
+    grants = db.scalars(select(RolePermission).where(RolePermission.role_id == desk_role.id)).all()
+    grants[0].is_active = False
+    maps["Admin"].target_id = reception.id
+    maps["Admin"].reviewed_at = datetime.now(UTC)
+    db.flush()
+    admin_codes = _active_codes(db, admin_role.id)
+    desk_codes = _active_codes(db, desk_role.id)
+    _run(db, world, source)
+    assert _active_codes(db, desk_role.id) == desk_codes
+    assert _active_codes(db, admin_role.id) == admin_codes
+
+
+def _active_codes(db, role_id) -> set[str]:
+    return set(
+        db.scalars(
+            select(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id == role_id, RolePermission.is_active.is_(True))
+        )
+    )
