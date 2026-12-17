@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -8,7 +8,7 @@ import { api, ApiError } from '../../lib/api'
 import { useRequestId } from './idempotency'
 import { ChargesPreview, VisitFields } from './VisitFields'
 import { useVisitChoice, visitBody, visitFieldOf, type VisitErrors } from './visitChoice'
-import { useReceptionOptions, type Options, type PatientRef, type Slip } from './receptionApi'
+import { keys, useReceptionOptions, type Options, type PatientRef, type Slip } from './receptionApi'
 
 // New visit for an existing patient (prototype action newVisit; PRD #44 req. 7): doctor, department
 // and visit type, the charges due from the server, and the visit opens with one request id.
@@ -40,6 +40,7 @@ function VisitForm({
   onClose: () => void
   onOpened: (slip: Slip) => void
 }) {
+  const queryClient = useQueryClient()
   const visit = useVisitChoice(options)
   const request = useRequestId()
   const [errors, setErrors] = useState<VisitErrors>({})
@@ -51,6 +52,8 @@ function VisitForm({
     },
     onSuccess: (out) => {
       request.forget()
+      // The visits panel and the Last visit column show the new visit.
+      void queryClient.invalidateQueries({ queryKey: keys.all })
       onOpened(out.slip)
     },
     onError: (err) => {
