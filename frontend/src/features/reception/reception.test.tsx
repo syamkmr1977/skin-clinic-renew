@@ -213,14 +213,44 @@ describe('Register / search: search first', () => {
     expect(within(panel).getByText('Sample report')).toBeInTheDocument()
   })
 
-  it('opens a document through its signed link', async () => {
-    const open = vi.fn()
+  // A window opened after an awaited request is blocked as a pop-up, so the window opens at the
+  // click and is sent to the signed link when it arrives (Verify R9; review #48 F5).
+  function blankWindow() {
+    const win = { location: { href: '' }, opener: {} as unknown, close: vi.fn() }
+    const open = vi.fn(() => win)
     vi.stubGlobal('open', open)
-    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => json(200, { url: '/api/v1/files/signed-sample', expires_in: 60 })))
+    return { win, open }
+  }
+
+  it('opens a document through its signed link, in a window opened at the click', async () => {
+    const { win, open } = blankWindow()
+    let release!: (r: Response) => void
+    const link = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => link as unknown as Response))
     renderApp('/reception/register')
     await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open Sample report' }))
-    await waitFor(() => expect(open).toHaveBeenCalledWith('/api/v1/files/signed-sample', '_blank', 'noopener'))
+    // Opened before the link arrives, and cut off from this page.
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(win.opener).toBeNull()
+    release(json(200, { url: '/api/v1/files/signed-sample', expires_in: 60 }))
+    await waitFor(() => expect(win.location.href).toBe('/api/v1/files/signed-sample'))
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(win.close).not.toHaveBeenCalled()
+  })
+
+  it('closes the window it opened when the link cannot be had', async () => {
+    const { win } = blankWindow()
+    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => failure(404, 'not_found', 'Record not found.')))
+    renderApp('/reception/register')
+    await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Sample report' }))
+    expect(await screen.findByText('Record not found.')).toBeInTheDocument()
+    expect(win.close).toHaveBeenCalledTimes(1)
+    expect(win.location.href).toBe('')
   })
 
   it('shows an error state for the past visits', async () => {
