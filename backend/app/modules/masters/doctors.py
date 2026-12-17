@@ -111,6 +111,11 @@ def replace_branches(
         if not branch.is_active and not held:
             raise _invalid("An inactive branch cannot be chosen.", "branch_inactive", "branch_ids")
     for branch_id, link in links.items():
+        if link.is_active and branch_id not in wanted:
+            # The doctor no longer works at this branch: the weekly timings there go with the link,
+            # in the same transaction (each row audited by the session hook).
+            for row in _timings(db, actor, doctor.id, branch_id):
+                row.is_active = False
         link.is_active = branch_id in wanted
     for branch_id in wanted:
         if branch_id not in links:
