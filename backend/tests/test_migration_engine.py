@@ -391,12 +391,23 @@ class _StubCursor:
 
 
 class _StubConnection:
-    def __init__(self, updateability="READ_WRITE", writable=0):
+    """Stands for a SQL Server login. ``writable``: write permission at the database level;
+    ``schema_grants`` / ``table_grants``: schemas or tables (and views) on which the login was
+    granted INSERT, UPDATE or DELETE (ALTER or CONTROL for a schema). The grant count is answered
+    only for the securable classes the reader's statement asks about."""
+
+    def __init__(self, updateability="READ_WRITE", writable=0, schema_grants=0, table_grants=0):
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
         self.updateability, self.writable = updateability, writable
+        self.schema_grants, self.table_grants = schema_grants, table_grants
         self.committed = False
 
     def answer(self, sql):
+        if "'OBJECT'" in sql or "'SCHEMA'" in sql:
+            granted = (self.table_grants if "'OBJECT'" in sql else 0) + (
+                self.schema_grants if "'SCHEMA'" in sql else 0
+            )
+            return [(granted,)]
         if "INFORMATION_SCHEMA.TABLES" in sql:
             return [("tbl_Hospital",)]
         if sql.startswith("SELECT COUNT(*)"):
@@ -445,8 +456,42 @@ def test_odbc_reader_sql_text_and_read_only_check():
 
     stub = _StubConnection(updateability="READ_WRITE", writable=1)
     assert OdbcReader("Driver={Invented}", connect=connect).check_read_only() is False
-    stub = _StubConnection(updateability="READ_WRITE", writable=0)
+    # A read-write database is accepted only when the login can write nowhere: not at the
+    # database level, not on a schema, not on a table or view.
+    stub = _StubConnection(updateability="READ_WRITE")
     assert OdbcReader("Driver={Invented}", connect=connect).check_read_only() is True
+    grants = [s for s, _ in stub.statements if "'OBJECT'" in s]
+    assert len(grants) == 1 and "'SCHEMA'" in grants[0] and grants[0].startswith("SELECT ")
+
+
+@pytest.mark.parametrize(
+    "grant", [{"schema_grants": 1}, {"table_grants": 1}, {"table_grants": 3, "schema_grants": 1}]
+)
+def test_odbc_reader_refuses_a_login_with_schema_or_table_write_grants(grant):
+    stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
+    assert OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub).check_read_only() is False
+    # The database itself being READ_ONLY makes any grant harmless.
+    stub = _StubConnection(updateability="READ_ONLY", writable=0, **grant)
+    assert OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub).check_read_only() is True
+
+
+@pytest.mark.parametrize("grant", [{"schema_grants": 1}, {"table_grants": 1}])
+def test_run_stops_against_a_source_with_schema_or_table_write_grants(db, world, grant):
+    stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
+    code, lines = run_command(
+        db,
+        kind="trial",
+        organisation_code=world.organisation.code,
+        operator_username=world.users["admin"].username,
+        environ={ENV_VAR: CONN},
+        reader_factory=lambda conn: OdbcReader(conn, connect=lambda *a, **k: stub),
+    )
+    assert code != 0
+    run = db.scalars(select(MigrationRun)).one()
+    assert run.status == "stopped" and "writable" in run.stop_reason
+    assert run.inventory is None
+    assert db.scalar(select(func.count()).select_from(LegacyRecord)) == 0
+    assert not any("tbl_Hospital" in s and "COUNT" in s for s, _ in stub.statements)
 
 
 def test_unique_violation_is_reported_by_constraint_name_only(db, world, source, caplog):
