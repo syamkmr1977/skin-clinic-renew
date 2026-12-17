@@ -968,8 +968,14 @@ def test_o3_the_catalogue_has_non_unique_keys_to_test():
 
 @pytest.mark.parametrize("error", [ValueError, KeyError, RuntimeError, ZeroDivisionError])
 def test_o2_any_exception_on_a_row_is_that_rows_error(error, client, admin, monkeypatch, caplog):
+    import logging
+
     from app.modules.masters import excel
 
+    # The in-process alembic upgrade of the test harness (fileConfig) disables loggers that already
+    # exist; turn this one back on so the record can be checked (Verify R6).
+    monkeypatch.setattr(excel.log, "disabled", False)
+    caplog.set_level(logging.WARNING, logger=excel.log.name)
     original = excel.MasterImporter.process
 
     def process(self, db, actor, number, cells, formulas):
@@ -986,4 +992,10 @@ def test_o2_any_exception_on_a_row_is_that_rows_error(error, client, admin, monk
         "Invented Calm",
         "Invented Quiet",
     ]
-    assert "Invented Secret Boom" not in caplog.text  # only the exception type is logged
+    records = [r for r in caplog.records if r.name == excel.log.name]
+    assert len(records) == 1
+    logged = records[0].getMessage()
+    assert error.__name__ in logged and "genders" in logged
+    # Only the row number, the master and the exception type are logged: no cell content and not
+    # the exception's own text.
+    assert "Invented Secret Boom" not in caplog.text and "invented failure" not in caplog.text
