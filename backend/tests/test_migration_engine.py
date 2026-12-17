@@ -393,20 +393,29 @@ class _StubCursor:
 class _StubConnection:
     """Stands for a SQL Server login. ``writable``: write permission at the database level;
     ``schema_grants`` / ``table_grants``: schemas or tables (and views) on which the login was
-    granted INSERT, UPDATE or DELETE (ALTER or CONTROL for a schema). The grant count is answered
-    only for the securable classes the reader's statement asks about."""
+    granted ``schema_permission`` / ``table_permission``. The grant count is answered only when the
+    reader's statement asks about that securable class with that permission."""
 
-    def __init__(self, updateability="READ_WRITE", writable=0, schema_grants=0, table_grants=0):
+    def __init__(
+        self,
+        updateability="READ_WRITE",
+        writable=0,
+        schema_grants=0,
+        table_grants=0,
+        schema_permission="INSERT",
+        table_permission="INSERT",
+    ):
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
         self.updateability, self.writable = updateability, writable
         self.schema_grants, self.table_grants = schema_grants, table_grants
+        self.schema_permission, self.table_permission = schema_permission, table_permission
         self.committed = False
 
     def answer(self, sql):
         if "'OBJECT'" in sql or "'SCHEMA'" in sql:
-            granted = (self.table_grants if "'OBJECT'" in sql else 0) + (
-                self.schema_grants if "'SCHEMA'" in sql else 0
-            )
+            asks_table = f"'OBJECT', '{self.table_permission}')" in sql
+            asks_schema = f"'SCHEMA', '{self.schema_permission}')" in sql
+            granted = (self.table_grants if asks_table else 0) + (self.schema_grants if asks_schema else 0)
             return [(granted,)]
         if "INFORMATION_SCHEMA.TABLES" in sql:
             return [("tbl_Hospital",)]
@@ -464,8 +473,22 @@ def test_odbc_reader_sql_text_and_read_only_check():
     assert len(grants) == 1 and "'SCHEMA'" in grants[0] and grants[0].startswith("SELECT ")
 
 
+# Grants that let a login change or take over a table or view (review F1, correction 2): ALTER
+# (change its definition, disable its triggers), CONTROL (every permission on it) and TAKE OWNERSHIP
+# (become its owner, then write it), besides INSERT, UPDATE and DELETE.
+OBJECT_GRANTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "TAKE OWNERSHIP")
+SCHEMA_GRANTS = ("INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL")
+
+
 @pytest.mark.parametrize(
-    "grant", [{"schema_grants": 1}, {"table_grants": 1}, {"table_grants": 3, "schema_grants": 1}]
+    "grant",
+    [
+        {"schema_grants": 1},
+        {"table_grants": 1},
+        {"table_grants": 3, "schema_grants": 1},
+        *({"table_grants": 1, "table_permission": p} for p in OBJECT_GRANTS),
+        *({"schema_grants": 1, "schema_permission": p} for p in SCHEMA_GRANTS),
+    ],
 )
 def test_odbc_reader_refuses_a_login_with_schema_or_table_write_grants(grant):
     stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
@@ -475,7 +498,16 @@ def test_odbc_reader_refuses_a_login_with_schema_or_table_write_grants(grant):
     assert OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub).check_read_only() is True
 
 
-@pytest.mark.parametrize("grant", [{"schema_grants": 1}, {"table_grants": 1}])
+@pytest.mark.parametrize(
+    "grant",
+    [
+        {"schema_grants": 1},
+        {"table_grants": 1},
+        {"table_grants": 1, "table_permission": "ALTER"},
+        {"table_grants": 1, "table_permission": "CONTROL"},
+        {"table_grants": 1, "table_permission": "TAKE OWNERSHIP"},
+    ],
+)
 def test_run_stops_against_a_source_with_schema_or_table_write_grants(db, world, grant):
     stub = _StubConnection(updateability="READ_WRITE", writable=0, **grant)
     code, lines = run_command(
