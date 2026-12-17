@@ -697,9 +697,13 @@ def plan_visit(db: Session, actor: Actor, branch: Branch, body: VisitIn, *, pref
     return VisitPlan(doctor, department_id, type_id)
 
 
-def _local_day(at: datetime, zone: str) -> date:
+def _local(at: datetime, zone: str) -> datetime:
     moment = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
-    return moment.astimezone(ZoneInfo(zone)).date()
+    return moment.astimezone(ZoneInfo(zone))
+
+
+def _local_day(at: datetime, zone: str) -> date:
+    return _local(at, zone).date()
 
 
 def charges_for(
@@ -930,7 +934,10 @@ def _slip(db: Session, actor: Actor, visit: Visit, patient: Patient) -> dict[str
         "mobile": patient.mobile,
         "visit_number": visit.visit_number,
         "visited_at": visit.visited_at,
+        # The branch's wall clock, so the printed date and time belong together whatever the
+        # browser's zone (Verify R7).
         "visit_date": _local_day(visit.visited_at, zone),
+        "visit_time": _local(visit.visited_at, zone).strftime("%H:%M"),
         "doctor": name_of(Doctor, visit.doctor_id),
         "department": name_of(Department, visit.department_id),
         "visit_type": name_of(AppointmentType, visit.appointment_type_id),

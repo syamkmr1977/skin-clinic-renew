@@ -54,7 +54,7 @@ export function OpSlip({ slip }: { slip: Slip }) {
           <Detail label="OP number">
             <b>{slip.visit_number}</b>
           </Detail>
-          <Detail label="Date">{`${formatDate(slip.visit_date)} · ${formatTime(slip.visited_at)}`}</Detail>
+          <Detail label="Date">{`${formatDate(slip.visit_date)} · ${formatTime(slip.visit_time)}`}</Detail>
           <Detail label="Doctor">{slip.doctor}</Detail>
           <Detail label="Department">{slip.department}</Detail>
           <Detail label="Visit type">{slip.visit_type}</Detail>

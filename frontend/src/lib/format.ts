@@ -28,8 +28,10 @@ export function formatDate(iso: string): string {
 
 const TIME = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit' })
 
-/** The time of day of a stored time, in the browser's local time, e.g. "10:30 am". */
+/** The time of day of a stored time, in the browser's local time, e.g. "10:30 am". A wall-clock time
+ *  without a date ("22:15", as the server gives it in the branch's zone) is shown as that time,
+ *  whatever the browser's time zone. */
 export function formatTime(iso: string): string {
-  const d = new Date(iso)
+  const d = /^\d{2}:\d{2}$/.test(iso) ? new Date(`2000-01-01T${iso}:00`) : new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : TIME.format(d)
 }
