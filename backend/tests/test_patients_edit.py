@@ -192,7 +192,8 @@ def test_an_edit_returns_the_details(client, db, world, admin, person, made):
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["email"] == "edit.invented@example.org"
-    assert data["country"] == made["countries"][0]["name"]
+    assert data["country_id"] == made["countries"][0]["id"]
+    assert data["country"] == "Invented Country"
     assert data["patient_number"] == "ZQE0001"
     stored = db.scalar(select(Patient).where(Patient.id == person.id))
     assert stored.email == "edit.invented@example.org"

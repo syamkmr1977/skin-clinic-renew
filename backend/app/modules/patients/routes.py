@@ -1,8 +1,9 @@
-"""Patients API: search, the duplicate check and the read side (F-06-T1; tech spec #44 §Contracts,
-routes).
+"""Patients API: search, the duplicate check and the read side (F-06-T1); registration, edit, opening
+a visit, the charges preview and the OP slip (F-06-T2) (tech spec #44 §Contracts, routes).
 
-Every route declares one access rule (inv#3): ``patients.view`` to search and read,
-``patients.manage`` for the duplicate check that runs while registering. A patient, visit or
+Every route declares one access rule (inv#3): ``patients.view`` to search and read (OP slips
+included), ``patients.manage`` to register, edit, open visits, preview charges and run the
+duplicate check. Creates take an ``Idempotency-Key`` (inv#11); edits a ``version``. A patient, visit or
 document of another organisation, branch or an outside location answers 404 (inv#2). Search text
 and the duplicate-check values travel in POST bodies, never in URLs, so names and mobiles do not
 reach the access logs.
@@ -10,15 +11,25 @@ reach the access logs.
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.idempotency import HEADER, run_once
 from app.core.permissions import require
 from app.core.request_context import Actor
 from app.modules.patients import service
-from app.modules.patients.schemas import MAX_PAGE, DuplicatesIn, SearchIn
+from app.modules.patients.schemas import (
+    MAX_PAGE,
+    ChargesIn,
+    DuplicatesIn,
+    PatientEditIn,
+    RegisterIn,
+    SearchIn,
+    VisitIn,
+)
 
 router = APIRouter(tags=["patients"])
 API_PREFIX = "/api/v1"
@@ -74,3 +85,51 @@ def document_link(
 ) -> LinkOut:
     link = service.document_link(db, actor, patient_id, document_id, api_prefix=API_PREFIX)
     return LinkOut(url=link.url, expires_in=link.expires_in)
+
+
+@router.post("/patients", status_code=201)
+def register(
+    body: RegisterIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, "POST /patients", body.model_dump(mode="json"),
+        lambda: service.register(db, actor, body),
+    )  # fmt: skip
+
+
+@router.patch("/patients/{patient_id}")
+def edit(
+    patient_id: int, body: PatientEditIn, actor: Actor = require(MANAGE), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    result = service.edit(db, actor, patient_id, body)
+    db.commit()
+    return result
+
+
+@router.post("/patients/{patient_id}/visits", status_code=201)
+def open_visit(
+    patient_id: int,
+    body: VisitIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /patients/{patient_id}/visits", body.model_dump(mode="json"),
+        lambda: service.open_visit(db, actor, patient_id, body),
+    )  # fmt: skip
+
+
+@router.post("/visits/charges")
+def charges_preview(
+    body: ChargesIn, actor: Actor = require(MANAGE), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return service.charges_preview(db, actor, body)
+
+
+@router.get("/visits/{visit_id}/slip")
+def slip(visit_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return service.slip(db, actor, visit_id)

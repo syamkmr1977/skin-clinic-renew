@@ -227,7 +227,7 @@ def test_register_opens_the_visit_with_the_numbers_charges_and_slip(
     assert stored.registration_fee_due == Decimal("200.00")
     assert _counts(db) == (1, 1)
 
-    second = _ok(_register(client, admin, _body(gender, doctor, full_name="Invented Ravi Pillai", mobile="9000020002")))
+    second = _ok(_register(client, admin, _body(gender, doctor, full_name="Invented Ravi Pillai", mobile="9000020002", date_of_birth="1979-08-30")))
     assert second["patient"]["patient_number"] == f"{a1.code}00002"
     assert second["visit"]["visit_number"] == "OP000002"
 

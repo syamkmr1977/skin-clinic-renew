@@ -115,10 +115,20 @@ def same_birth(
     return first == second
 
 
-# --- Charges due at a visit (F-06-T2; stub, filled in by the implementation) ----------------------
+# --- Charges due at a visit (F-06-T2; PRD #44 req. 7; tech spec #44 charges rule) -----------------
+#
+# One authority for the preview and the visit. Counted per doctor (Product Owner decision S1): only
+# the patient's earlier visits with the same doctor count. A free revisit needs an earlier visit whose
+# consultation was charged (above 0) within ``free_consultation_days`` days before today, the day of
+# that visit included; empty or 0 days: always charged. The registration fee is not due again while an
+# earlier visit that charged it lies within ``registration_validity_days`` days; an empty or 0
+# validity charges it only at the first visit to that doctor. An empty fee is 0. Amounts are exact
+# decimals of the doctor master, never rounded here (F-11 rounds bill totals; inv#10).
 
 FREE_REVISIT = "free_revisit"
 REGISTRATION_VALID = "registration_valid"
+ZERO = Decimal("0.00")
+CENTS = Decimal("0.01")
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,8 @@ class DoctorFees:
 
 @dataclass(frozen=True)
 class EarlierVisit:
+    """An earlier active visit of the patient with the same doctor, dated in the branch's time zone."""
+
     day: date
     consultation_fee_due: Decimal
     registration_fee_due: Decimal
@@ -144,5 +156,29 @@ class Charges:
     registration_fee_note: str | None
 
 
+def _amount(value: Decimal | None) -> Decimal:
+    """A fee as an exact amount with two decimals (numeric(12,2) already holds no more)."""
+    return ZERO if value is None else value.quantize(CENTS)
+
+
+def _within(day: date, today: date, days: int) -> bool:
+    return 0 <= (today - day).days <= days
+
+
 def charges_due(fees: DoctorFees, earlier: Sequence[EarlierVisit], today: date) -> Charges:
-    return Charges(Decimal("0"), None, Decimal("0"), None)
+    past = [v for v in earlier if v.day <= today]
+    consultation, consultation_note = _amount(fees.consultation_fee), None
+    free_days = fees.free_consultation_days or 0
+    if consultation > 0 and free_days > 0:
+        if any(v.consultation_fee_due > 0 and _within(v.day, today, free_days) for v in past):
+            consultation, consultation_note = ZERO, FREE_REVISIT
+    registration, registration_note = _amount(fees.registration_fee), None
+    validity = fees.registration_validity_days or 0
+    if registration > 0:
+        if validity > 0:
+            still_valid = any(v.registration_fee_due > 0 and _within(v.day, today, validity) for v in past)
+        else:
+            still_valid = bool(past)  # charged only at the first visit to this doctor
+        if still_valid:
+            registration, registration_note = ZERO, REGISTRATION_VALID
+    return Charges(consultation, consultation_note, registration, registration_note)
