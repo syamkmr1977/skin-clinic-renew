@@ -8,6 +8,7 @@ outside locations are F-19's and are never searched, matched or read here (REQ-L
 duplicate-check text arrives in a request body and is never logged (tech spec §Security).
 """
 
+import hashlib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
@@ -593,6 +594,17 @@ def _possible_duplicates(items: list[dict[str, Any]]) -> Conflict:
     )
 
 
+def lock_mobile(db: Session, organisation_id: int, mobile: str | None) -> None:
+    """Hold a transaction lock on (organisation, normalised mobile) until commit, so two saves with
+    the same mobile run their duplicate check and insert one after the other: the second one sees
+    the first one's patient (Verify R1). The key is a hash worked out here, so the mobile itself
+    is never sent to the database for the lock."""
+    if mobile is None:
+        return
+    digest = hashlib.blake2b(f"patient.mobile:{organisation_id}:{mobile}".encode(), digest_size=8).digest()
+    db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest, "big", signed=True))))
+
+
 def _flush(db: Session, conflict: AppError) -> None:
     """Flush; a uniqueness race past the checks answers ``conflict``, never the database's text."""
     try:
@@ -694,7 +706,8 @@ def charges_for(
     """The charges due for a visit of the patient with ``doctor`` now (``rules.charges_due``, the one
     authority for the preview and the visit). The patient's earlier visits with that doctor are read
     across the organisation's branches: the patient is already visible to the actor, and only the
-    derived amounts leave the server."""
+    derived amounts leave the server. For a visit the caller holds the patient's row lock
+    (``open_visit``), so two visits racing each other are charged one after the other (Verify R1)."""
     earlier: list[rules.EarlierVisit] = []
     if patient_id is not None:
         rows = db.execute(
@@ -772,7 +785,11 @@ def _check_open(patient: Patient) -> None:
 def open_visit(db: Session, actor: Actor, patient_id: int, body: VisitIn) -> dict[str, Any]:
     """Open a visit for an existing patient at the active branch; 201 ``{visit, slip}``."""
     branch = active_clinic_branch(db, actor)
-    patient = get_visible(db, actor, patient_id)
+    # Locked and read afresh before it is checked and charged: a close, or another visit with the
+    # same doctor, racing this one waits for it, and this one waits for them (Verify R1).
+    patient = _locked(db, actor, {patient_id}).get(patient_id)
+    if patient is None:
+        raise NotFound("Record not found.")
     _check_open(patient)
     plan = plan_visit(db, actor, branch, body)
     with db.begin_nested():
@@ -809,6 +826,7 @@ def register(db: Session, actor: Actor, body: RegisterIn) -> dict[str, Any]:
     values = _clean(db, actor, body.model_dump(exclude={"visit", "confirm_new"}), today)
     _check_required(values)
     plan = plan_visit(db, actor, branch, body.visit, prefix="visit.")
+    lock_mobile(db, actor.organisation_id, values["mobile"])
     candidates = find_possible_duplicates(
         db, actor, mobile=values["mobile"], full_name=values["full_name"],
         date_of_birth=values["date_of_birth"], dob_is_estimated=values["dob_is_estimated"],
@@ -872,6 +890,7 @@ def edit(db: Session, actor: Actor, patient_id: int, body: PatientEditIn) -> dic
     _check_required({**{f: getattr(patient, f) for f, _ in REQUIRED}, **values})
     mobile = values.get("mobile")
     if "mobile" in values and mobile != patient.mobile:
+        lock_mobile(db, actor.organisation_id, mobile)
         candidates = find_possible_duplicates(
             db, actor, mobile=mobile, full_name=None, date_of_birth=None, dob_is_estimated=False,
             exclude_id=patient.id,
