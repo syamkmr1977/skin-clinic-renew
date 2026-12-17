@@ -458,7 +458,7 @@ Not applicable yet: no task is past Ready.
 
 | Id | Obligation | Owner | Evidence / status | Blocks |
 |---|---|---|---|---|
-| `EXT-44-1` | F-04 (#25) merged into `develop`, and `develop` merged into `feature/F-06-patient-registration`: F-06's migration revises F-04's last migration (`fd9f6ab5856b` on its branch), and T1 to T4 use F-04's `doctor`, `doctor_branch`, `gender`, `enquiry_source`, `referral_agent`, `country`, `document_type`, `appointment_type` and `masters/service.active_options` | Product Owner (merge), coordinator (branch update) | open | implementation |
+| `EXT-44-1` | F-04 (#25) merged into `develop`, and `develop` merged into `feature/F-06-patient-registration`: F-06's migration revises F-04's last migration (`fd9f6ab5856b` on its branch), and T1 to T4 use F-04's `doctor`, `doctor_branch`, `gender`, `enquiry_source`, `referral_agent`, `country`, `document_type`, `appointment_type` and `masters/service.active_options` | Product Owner (merge), coordinator (branch update) | met: F-04 squash-merged into develop as 6036bd1 (PR #42, 2026-12-17); develop merged into feature/F-06-patient-registration as 7576655; Alembic head on develop is F-04's fd9f6ab5856b | implementation |
 
 ## Execution recommendation
 
