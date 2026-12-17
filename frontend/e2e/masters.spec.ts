@@ -139,6 +139,10 @@ async function doctors(page: Page, project: string) {
   await expect(form.getByRole('group', { name: 'Consults at' })).toBeVisible()
   await expect(form.getByRole('table', { name: 'Weekly timings' }).getByRole('combobox', { name: 'Day, row 1' })).toBeVisible()
   await expect(form.getByRole('combobox', { name: 'Linked user' })).toBeVisible()
+  // Every timing column, Valid to included, fits the dialog without a sideways scroll (Verify R8).
+  const timings = form.getByRole('table', { name: 'Weekly timings' })
+  const clipped = await timings.evaluate((t) => (t.parentElement ? t.parentElement.scrollWidth - t.parentElement.clientWidth : 0))
+  expect(clipped, 'the weekly timings table must not scroll sideways').toBeLessThanOrEqual(0)
   await shot(page, '5-doctor-form', project)
   await form.getByRole('combobox', { name: 'Linked user' }).scrollIntoViewIfNeeded()
   await shot(page, '5b-doctor-branches-timings-user', project)

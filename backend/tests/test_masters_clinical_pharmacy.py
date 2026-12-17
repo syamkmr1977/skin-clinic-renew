@@ -531,3 +531,18 @@ def test_another_organisations_rows_answer_not_found(client, admin, other_world)
     assert "Zeta Category" not in r.text
     listed = client.get(f"{API}/medicines?status=all", headers=admin).json()
     assert "Zeta Medicine" not in str(listed)
+
+
+def test_a_series_item_code_longer_than_the_field_answers_item_code_too_long(client, admin):
+    """Verify R3: a custom item_code format can make numbers the item code field cannot hold."""
+    long_pattern = "INVENTED-VERY-LONG-ITEM-PREFIX-{number}"
+    body = {"key": "item_code", "pattern": long_pattern, "padding": 5, "reset_rule": "never", "version": None}
+    r = client.put("/api/v1/admin/number-series", headers=admin, json=body)
+    assert r.status_code == 200, r.text
+    r = _create(client, admin, "medicines", {"name": "Invented Long Code"})
+    assert r.status_code == 422, r.text
+    error = r.json()["error"]
+    assert error["code"] == "item_code_too_long" and error["field"] == "item_code"
+    assert "INVENTED" not in error["message"]
+    # A code typed by hand still works.
+    _made(client, admin, "medicines", {"name": "Invented Hand Code", "item_code": "HAND-LONG-1"})

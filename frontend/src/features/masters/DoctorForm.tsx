@@ -50,7 +50,7 @@ export function DoctorForm({ meta, record, onClose }: { meta: MasterMeta; record
 
   return (
     <Dialog
-      wide
+      full
       title={title}
       onClose={onClose}
       footer={
@@ -277,10 +277,27 @@ function BranchTimings({ doctorId, branchId, version, onVersion, canManage }: Pa
               />
             ),
           },
-          { key: 'bs', header: 'Break from', cell: (r) => time(r.i, 'break_start', 'Break from') },
-          { key: 'be', header: 'Break to', cell: (r) => time(r.i, 'break_end', 'Break to') },
-          { key: 'vf', header: 'Valid from', cell: (r) => date(r.i, 'valid_from', 'Valid from') },
-          { key: 'vt', header: 'Valid to', cell: (r) => date(r.i, 'valid_to', 'Valid to') },
+          // Each pair sits in one column, from above to, so every column fits the dialog (Verify R8).
+          {
+            key: 'break',
+            header: 'Break (from, to)',
+            cell: (r) => (
+              <div className="flex flex-col gap-2">
+                {time(r.i, 'break_start', 'Break from')}
+                {time(r.i, 'break_end', 'Break to')}
+              </div>
+            ),
+          },
+          {
+            key: 'valid',
+            header: 'Valid (from, to)',
+            cell: (r) => (
+              <div className="flex flex-col gap-2">
+                {date(r.i, 'valid_from', 'Valid from')}
+                {date(r.i, 'valid_to', 'Valid to')}
+              </div>
+            ),
+          },
           ...(canManage
             ? [
                 {

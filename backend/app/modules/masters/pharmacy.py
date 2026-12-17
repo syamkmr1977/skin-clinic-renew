@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import Conflict
+from app.core.errors import AppError, Conflict
 from app.core.request_context import Actor
 from app.modules.masters.framework import FieldError
 from app.modules.masters.models.pharmacy import Medicine
@@ -39,8 +39,18 @@ def _code_taken(db: Session, organisation_id: int, code: str) -> bool:
 def next_item_code(db: Session, organisation_id: int) -> str:
     """The next ``item_code`` number not already used by a medicine of the organisation. Taken in
     the caller's transaction, before the medicine row is added (``next_number`` flushes)."""
+    limit: int | None = getattr(Medicine.__table__.c.item_code.type, "length", None)
     for _ in range(_MAX_SKIPS):
         code = next_number(db, organisation_id=organisation_id, branch_id=None, key=ITEM_CODE_SERIES)
+        if limit is not None and len(code) > limit:
+            # The series format (F-03 Number series) makes codes the field cannot hold.
+            raise AppError(
+                f"The item code format makes codes longer than {limit} characters. "
+                "Shorten it in Number series, or enter the item code.",
+                code="item_code_too_long",
+                field="item_code",
+                status_code=422,
+            )
         if not _code_taken(db, organisation_id, code):
             return code
     raise Conflict(

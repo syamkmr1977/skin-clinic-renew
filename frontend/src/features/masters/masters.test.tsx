@@ -388,6 +388,44 @@ describe('rich masters: list and the generic form', () => {
     expect(callsTo(fetch, 'POST', '/admin/masters/corporate-discounts/7/deactivate')[0]!.body).toEqual({ version: 2 })
   })
 
+  it('says truthfully when the changes were saved but the deactivation failed, and keeps the form in step', async () => {
+    let reads = 0
+    const saved = row(7, { name: 'Sample staff scheme', percent: '12.000' }, { version: 2 })
+    const fetch = mastersApi(
+      on('GET', '/admin/masters/corporate-discounts/7', () => {
+        reads += 1
+        return json(200, { ...(reads === 1 ? CORPORATE_ROWS[0] : saved), refs: {} })
+      }),
+      on('PATCH', '/admin/masters/corporate-discounts/7', () => json(200, saved)),
+      on('POST', '/admin/masters/corporate-discounts/7/deactivate', () =>
+        json(409, { error: { code: 'invented_refusal', message: 'An invented rule keeps it active.', field: null, request_id: 'r1' } }),
+      ),
+    )
+    renderApp('/admin/masters?m=corporate-discounts')
+    const table = await screen.findByRole('table', { name: 'Corporate discounts' })
+    const scheme = (await within(table).findByText('Sample staff scheme')).closest('tr') as HTMLElement
+    await userEvent.click(within(scheme).getByRole('button', { name: 'Edit Sample staff scheme' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit scheme · Sample staff scheme' })
+    const percent = await within(dialog).findByRole('textbox', { name: /Discount %/ })
+    await userEvent.clear(percent)
+    await userEvent.type(percent, '12')
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Active/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(
+      await within(dialog).findByText('Your changes were saved, but the record could not be deactivated: An invented rule keeps it active.'),
+    ).toBeInTheDocument()
+    // The form now shows what the server holds: the new percent, still active.
+    expect(within(dialog).getByRole('textbox', { name: /Discount %/ })).toHaveValue('12')
+    expect(within(dialog).getByRole('checkbox', { name: /Active/ })).toBeChecked()
+    expect(reads).toBeGreaterThanOrEqual(2) // the form reloads the record (the list cache refreshes too)
+    // A second try sends no field change again and deactivates with the saved version.
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Active/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/admin/masters/corporate-discounts/7/deactivate')).toHaveLength(2))
+    expect(callsTo(fetch, 'PATCH', '/admin/masters/corporate-discounts/7')).toHaveLength(1)
+    expect(callsTo(fetch, 'POST', '/admin/masters/corporate-discounts/7/deactivate')[1]!.body).toEqual({ version: 2 })
+  })
+
   it('renders every field type from metadata and creates a record with typed values', async () => {
     const fetch = mastersApi(
       on('GET', '/admin/masters', () => json(200, [EVERY_TYPE, UNITS])),

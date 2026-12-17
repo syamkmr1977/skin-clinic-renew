@@ -218,13 +218,26 @@ def active_options(db: Session, actor: Actor, key: str) -> Sequence[Any]:
 # --- Writes ---------------------------------------------------------------------------------------
 
 
+UNIQUE_VIOLATION = "23505"
+
+
+def _integrity_error(exc: IntegrityError, conflict: AppError) -> AppError:
+    """A uniqueness violation (SQLSTATE 23505) answers ``conflict``; any other integrity error (a
+    CHECK, foreign key or not-null rule the checks did not catch) answers 422 invalid_value. The
+    message never repeats the database's text, which may carry the values."""
+    if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:
+        return conflict
+    return AppError("A value is not valid for this record.", code="invalid_value", status_code=422)
+
+
 def _flush(db: Session) -> None:
     """Flush; a uniqueness race the checks could not see answers 409 like a duplicate."""
     try:
         with db.begin_nested():
             db.flush()
-    except IntegrityError:
-        raise Conflict("This value is already in use.", code="duplicate_value") from None
+    except IntegrityError as exc:
+        duplicate = Conflict("This value is already in use.", code="duplicate_value")
+        raise _integrity_error(exc, duplicate) from None
 
 
 def _validated(
@@ -291,5 +304,5 @@ def flush_unique(db: Session, message: str, code: str, field: str | None = None)
     try:
         with db.begin_nested():
             db.flush()
-    except IntegrityError:
-        raise Conflict(message, code=code, field=field) from None
+    except IntegrityError as exc:
+        raise _integrity_error(exc, Conflict(message, code=code, field=field)) from None

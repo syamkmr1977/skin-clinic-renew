@@ -128,6 +128,7 @@ def cmd_seed_synthetic(args: argparse.Namespace) -> int:
     with get_sessionmaker()() as db:
         gen = Synthetic(db)
         world = gen.world(args.org_code, password=password, branch_count=args.branches)
+        gen.masters(world)
         gen.notifications(world, world.users["admin"])
         db.commit()
         print("Users:", ", ".join(u.username for u in world.users.values()))

@@ -553,8 +553,13 @@ def test_grant_changes_are_audited_with_before_and_after(client, admin, world, d
             RolePermission.role_id == role.id, RolePermission.permission_id == audit_view
         )
     )
+    # In id order, the change this grant edit made is the latest row of the grant.
     rows = db.scalars(
-        select(AuditLog).where(AuditLog.table_name == "role_permission", AuditLog.record_id == str(row.id))
+        select(AuditLog)
+        .where(AuditLog.table_name == "role_permission", AuditLog.record_id == str(row.id))
+        .order_by(AuditLog.id)
     ).all()
     assert rows[-1].action == "deactivate"
     assert rows[-1].before == {"is_active": True} and rows[-1].after == {"is_active": False}
+    deactivations = [a for a in rows if a.action == "deactivate"]
+    assert len(deactivations) == 1 and deactivations[0] is rows[-1]
