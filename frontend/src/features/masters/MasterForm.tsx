@@ -60,12 +60,25 @@ function isEmpty(field: FieldMeta, draft: unknown): boolean {
   return String(draft ?? '').trim() === ''
 }
 
+/** The field changes were saved but the status change after them failed (Verify R7). */
+class PartlySaved extends Error {
+  readonly reason: unknown
+  readonly row: MasterRow
+  constructor(reason: unknown, row: MasterRow) {
+    super('partly saved')
+    this.reason = reason
+    this.row = row
+  }
+}
+
 export type RenderField = (field: FieldMeta, value: unknown, set: (value: unknown) => void, error: string | undefined) => ReactNode | undefined
 
 /**
  * The fields of one master record as a form. Creating posts with a request id (inv#11); editing
  * sends only the changed values with the version the form holds; unticking Active deactivates it
- * afterwards. ``onSaved`` gets the saved row and whether it was created.
+ * afterwards. ``onSaved`` gets the saved row and whether it was created. When the changes were
+ * saved but the status change after them failed, the form reloads the record, says so, and keeps
+ * the server's values and status (there is no single call for both in the API).
  */
 export function MasterFields({
   meta,
@@ -96,12 +109,16 @@ export function MasterFields({
   const client = useQueryClient()
   const creating = record === null
   const [requestId] = useState(newRequestId)
-  const [initial] = useState<Draft>(() => Object.fromEntries(meta.fields.map((f) => [f.name, toDraft(f, record?.values[f.name], creating)])))
+  const draftOf = (values: Values | undefined): Draft => Object.fromEntries(meta.fields.map((f) => [f.name, toDraft(f, values?.[f.name], creating)]))
+  const [initial, setInitial] = useState<Draft>(() => draftOf(record?.values))
   const [draft, setDraft] = useState<Draft>(initial)
   const [active, setActive] = useState(record?.is_active ?? true)
+  // What the server holds after a partly saved edit: its version and status.
+  const [saved, setSaved] = useState<{ version: number; isActive: boolean } | null>(null)
   const [errors, setErrors] = useState<Errors>({})
   const [error, setError] = useState<string | null>(null)
-  const refs = record && 'refs' in record ? record.refs : {}
+  const [refs, setRefs] = useState<Record<string, RefOut>>(record && 'refs' in record ? record.refs : {})
+  const serverActive = saved?.isActive ?? record?.is_active ?? true
 
   const save = useMutation({
     mutationFn: async () => {
@@ -118,14 +135,20 @@ export function MasterFields({
         const now = toValue(f, draft[f.name])
         if (JSON.stringify(now) !== JSON.stringify(toValue(f, initial[f.name]))) changes[f.name] = now
       }
-      let row: MasterRow = { ...record, version: version ?? record.version }
-      if (Object.keys(changes).length > 0) {
+      const held = version ?? record.version
+      let row: MasterRow = { ...record, version: saved ? Math.max(saved.version, held) : held }
+      const changed = Object.keys(changes).length > 0
+      if (changed) {
         row = await api<MasterRow>(`/admin/masters/${meta.key}/${record.id}`, { method: 'PATCH', json: { ...changes, version: row.version } })
       }
-      if (activeToggle && !record.locked && active !== record.is_active) {
-        row = await api<MasterRow>(`/admin/masters/${meta.key}/${record.id}/${active ? 'reactivate' : 'deactivate'}`, {
-          json: { version: row.version },
-        })
+      if (activeToggle && !record.locked && active !== serverActive) {
+        try {
+          row = await api<MasterRow>(`/admin/masters/${meta.key}/${record.id}/${active ? 'reactivate' : 'deactivate'}`, {
+            json: { version: row.version },
+          })
+        } catch (err) {
+          throw changed ? new PartlySaved(err, row) : err
+        }
       }
       return { row, created: false }
     },
@@ -133,7 +156,25 @@ export function MasterFields({
       await client.invalidateQueries({ queryKey: ['masters'] })
       onSaved(row, created)
     },
-    onError: (err) => {
+    onError: async (err) => {
+      if (err instanceof PartlySaved && record !== null) {
+        const reason = err.reason instanceof ApiError ? err.reason.message : String(err.reason)
+        let fresh: MasterRow | MasterRecord = err.row
+        try {
+          fresh = await api<MasterRecord>(`/admin/masters/${meta.key}/${record.id}`)
+        } catch {
+          // The saved row from the edit is the best copy the form has.
+        }
+        const next = draftOf(fresh.values)
+        setInitial(next)
+        setDraft(next)
+        setSaved({ version: fresh.version, isActive: fresh.is_active })
+        setActive(fresh.is_active)
+        if ('refs' in fresh) setRefs(fresh.refs)
+        await client.invalidateQueries({ queryKey: ['masters'] })
+        setError(`Your changes were saved, but the record could not be ${active ? 'reactivated' : 'deactivated'}: ${reason}`)
+        return
+      }
       if (err instanceof ApiError && err.field && meta.fields.some((f) => f.name === err.field)) setErrors({ [err.field]: err.message })
       else setError(err instanceof ApiError ? err.message : String(err))
     },
