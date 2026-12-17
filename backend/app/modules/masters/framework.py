@@ -318,6 +318,7 @@ def validate_row(
     *,
     current: Any = None,
     masters: Mapping[str, MasterDef],
+    allow_inactive_refs: bool = False,
 ) -> tuple[dict[str, Any], list[FieldError]]:
     """Check ``data`` against the master's field list. On create (``current`` is None) every field
     is returned, with its default when not sent; on an edit only the fields sent. Returns the

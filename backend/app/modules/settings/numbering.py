@@ -558,3 +558,19 @@ def update_series(
         )
         db.flush()
     return _entry(db, org, defn, series, db.get(Branch, branch_id) if branch_id is not None else None, now)
+
+
+# --- Last numbers loaded by the migration (F-05-T3) -----------------------------------------------
+
+
+def load_last_number(
+    db: Session,
+    *,
+    organisation_id: int,
+    branch_id: int | None,
+    key: str,
+    period: str,
+    last_number: int,
+) -> str:
+    """STUB(F-05-T3): replaced by the implementation in the next commit."""
+    return "unchanged"
