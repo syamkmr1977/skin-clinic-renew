@@ -1,9 +1,10 @@
 """API application. Every route sits under /api/v1 (TR-BE-02)."""
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
+from app.core.ids import ids_in_range
 from app.core.logging import configure_logging, install_request_logging
 from app.models import registry  # noqa: F401 - registers every model
 from app.modules.access.routes import router as access_router
@@ -32,7 +33,8 @@ def create_app() -> FastAPI:
     )
     install_error_handlers(app)
     install_request_logging(app)
-    api = APIRouter(prefix=API_PREFIX)
+    # An integer id past the database range answers 404 before it reaches a query (Verify R5).
+    api = APIRouter(prefix=API_PREFIX, dependencies=[Depends(ids_in_range)])
     api.include_router(health_router)
     api.include_router(auth_router)
     api.include_router(files_router)
