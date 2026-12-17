@@ -15,9 +15,12 @@ from sqlalchemy.exc import DBAPIError
 from app.core.db import get_engine
 from tests.conftest import sign_in
 
-SECRET = "Zephyrine Quillfeather 9000077123"
+# The driver refuses a NUL inside a text parameter: the value travels only as a bound parameter, so
+# only the engine's parameter list could repeat it. (A message the database server writes itself,
+# such as a failed cast, can quote a value; hide_parameters does not cover that.)
+SECRET = "Zephyrine\x00Quillfeather 9000077123"
 BACKEND = Path(__file__).resolve().parents[1]
-FAILING = text("SELECT CAST(:value AS integer)")
+FAILING = text("SELECT CAST(:value AS text)")
 
 
 def _error_text(engine) -> str:
