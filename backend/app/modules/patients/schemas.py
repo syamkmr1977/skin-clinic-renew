@@ -56,9 +56,7 @@ _LINE_BREAKS = frozenset("\n\r\t")
 
 def _no_control_characters_but_lines(value: str | None) -> str | None:
     """As ``PlainText``, but line breaks and tabs are allowed (address, comments)."""
-    if value is not None and any(
-        unicodedata.category(ch) == "Cc" and ch not in _LINE_BREAKS for ch in value
-    ):
+    if value is not None and any(unicodedata.category(ch) == "Cc" and ch not in _LINE_BREAKS for ch in value):
         raise ValueError("Remove the control characters from this field.")
     return value
 

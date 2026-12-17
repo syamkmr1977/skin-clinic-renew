@@ -24,7 +24,9 @@ PATIENTS = f"{API}/patients"
 ACTIVITY = f"{API}/admin/activity"
 
 
-def _patient(db: Session, branch: Branch, number: str, name: str, mobile: str | None = None, **extra) -> Patient:
+def _patient(
+    db: Session, branch: Branch, number: str, name: str, mobile: str | None = None, **extra
+) -> Patient:
     row = Patient(
         organisation_id=branch.organisation_id,
         branch_id=branch.id,
@@ -135,13 +137,17 @@ def test_a_changed_mobile_of_another_patient_needs_confirmation(client, db, worl
     assert [i["id"] for i in r.json()["error"]["details"]["items"]] == [other.id]
     db.refresh(person)
     assert person.mobile == "+919000030001"
-    r = _patch(client, admin, person, {"version": person.version, "mobile": "9000030003", "confirm_new": True})
+    r = _patch(
+        client, admin, person, {"version": person.version, "mobile": "9000030003", "confirm_new": True}
+    )
     assert r.status_code == 200 and r.json()["mobile"] == "+919000030003", r.text
 
 
 def test_an_unchanged_shared_mobile_does_not_block_other_edits(client, db, world, admin, person):
     _patient(db, world.branches[0], "ZQE0003", "Invented Shared Mobile", "+919000030001")
-    r = _patch(client, admin, person, {"version": person.version, "mobile": "+919000030001", "notes": "Invented"})
+    r = _patch(
+        client, admin, person, {"version": person.version, "mobile": "+919000030001", "notes": "Invented"}
+    )
     assert r.status_code == 200, r.text
 
 
@@ -185,10 +191,9 @@ def test_edits_need_patients_manage_and_another_scope_answers_404(client, db, wo
 
 
 def test_an_edit_returns_the_details(client, db, world, admin, person, made):
-    r = _patch(
-        client, admin, person,
-        {"version": person.version, "email": "edit.invented@example.org", "country_id": made["countries"][0]["id"]},
-    )  # fmt: skip
+    country_id = made["countries"][0]["id"]
+    body = {"version": person.version, "email": "edit.invented@example.org", "country_id": country_id}
+    r = _patch(client, admin, person, body)
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["email"] == "edit.invented@example.org"

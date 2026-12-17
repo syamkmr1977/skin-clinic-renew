@@ -43,7 +43,9 @@ def _key() -> dict[str, str]:
     return {"Idempotency-Key": uuid.uuid4().hex}
 
 
-def _patient(db: Session, branch: Branch, number: str, name: str, mobile: str | None = None, **extra) -> Patient:
+def _patient(
+    db: Session, branch: Branch, number: str, name: str, mobile: str | None = None, **extra
+) -> Patient:
     row = Patient(
         organisation_id=branch.organisation_id,
         branch_id=branch.id,
@@ -227,7 +229,19 @@ def test_register_opens_the_visit_with_the_numbers_charges_and_slip(
     assert stored.registration_fee_due == Decimal("200.00")
     assert _counts(db) == (1, 1)
 
-    second = _ok(_register(client, admin, _body(gender, doctor, full_name="Invented Ravi Pillai", mobile="9000020002", date_of_birth="1979-08-30")))
+    second = _ok(
+        _register(
+            client,
+            admin,
+            _body(
+                gender,
+                doctor,
+                full_name="Invented Ravi Pillai",
+                mobile="9000020002",
+                date_of_birth="1979-08-30",
+            ),
+        )
+    )
     assert second["patient"]["patient_number"] == f"{a1.code}00002"
     assert second["visit"]["visit_number"] == "OP000002"
 
@@ -320,7 +334,9 @@ def test_each_missing_required_field_is_named_and_nothing_is_saved(
     assert out["visit"]["visit_number"] == "OP000001"
 
 
-def test_an_unusable_mobile_or_value_is_refused_naming_the_field(client, db, world, admin, gender, doctor, other_world):
+def test_an_unusable_mobile_or_value_is_refused_naming_the_field(
+    client, db, world, admin, gender, doctor, other_world
+):
     for change, field in (
         ({"mobile": "12345"}, "mobile"),
         ({"alternate_phone": "12"}, "alternate_phone"),
@@ -391,16 +407,26 @@ def test_a_similar_name_with_the_same_exact_date_of_birth_is_listed(client, db, 
     a1 = world.branches[0]
     existing = _patient(db, a1, "ZQX0002", "Anitha Kumari", "+919000020071", date_of_birth=date(1990, 5, 1))
     r = _register(
-        client, admin, _body(gender, doctor, full_name="Anita K", mobile="9000020072", date_of_birth="1990-05-01")
+        client,
+        admin,
+        _body(gender, doctor, full_name="Anita K", mobile="9000020072", date_of_birth="1990-05-01"),
     )
     assert r.status_code == 409, r.text
     items = r.json()["error"]["details"]["items"]
     assert [(i["id"], i["reasons"]) for i in items] == [(existing.id, ["similar_name_same_dob"])]
     # A different date of birth is not a duplicate.
-    _ok(_register(client, admin, _body(gender, doctor, full_name="Anita K", mobile="9000020072", date_of_birth="1990-05-02")))
+    _ok(
+        _register(
+            client,
+            admin,
+            _body(gender, doctor, full_name="Anita K", mobile="9000020072", date_of_birth="1990-05-02"),
+        )
+    )
 
 
-def test_a_similar_name_with_the_same_estimated_birth_year_is_listed(client, db, world, admin, gender, doctor):
+def test_a_similar_name_with_the_same_estimated_birth_year_is_listed(
+    client, db, world, admin, gender, doctor
+):
     a1 = world.branches[0]
     year = datetime.now(ZoneInfo(a1.time_zone)).date().year
     existing = _patient(
@@ -452,10 +478,16 @@ def test_a_number_already_in_use_answers_patient_number_in_use_and_saves_nothing
     assert f"{a1.code}00001" not in r.text
     assert _counts(db) == (1, 0)
     # The counter was not moved: once the administrator raises it, numbering continues.
-    entry = next(e for e in numbering.list_series(db, _admin_actor(world)) if e["key"] == "patient" and e["branch_id"] == a1.id)
+    entry = next(
+        e
+        for e in numbering.list_series(db, _admin_actor(world))
+        if e["key"] == "patient" and e["branch_id"] == a1.id
+    )
     assert entry["next_number"] == 1
     _raise_next(db, world, a1, "patient", 2)
-    assert _ok(_register(client, admin, _body(gender, doctor)))["patient"]["patient_number"] == f"{a1.code}00002"
+    assert (
+        _ok(_register(client, admin, _body(gender, doctor)))["patient"]["patient_number"] == f"{a1.code}00002"
+    )
 
 
 def test_an_op_number_already_in_use_answers_visit_number_in_use_and_saves_nothing(
@@ -486,39 +518,59 @@ def test_a_doctor_not_at_the_branch_is_refused(client, db, world, admin, gender,
     for d in (away, nowhere, off, unlinked):
         r = _register(client, admin, _body(gender, doctor, visit={"doctor_id": d.id}))
         assert r.status_code == 422, r.text
-        assert (r.json()["error"]["code"], r.json()["error"]["field"]) == ("doctor_not_at_branch", "visit.doctor_id")
+        assert (r.json()["error"]["code"], r.json()["error"]["field"]) == (
+            "doctor_not_at_branch",
+            "visit.doctor_id",
+        )
     assert _counts(db) == (0, 0)
 
 
 def test_the_visit_type_and_department_are_checked(client, db, world, admin, gender, doctor, made):
     a1, a2 = world.branches
     review = db.get(AppointmentType, made["appointment-types"][0]["id"])
-    here = Department(organisation_id=world.organisation.id, branch_id=a1.id, code="DRM", name="Invented Dermatology")
-    there = Department(organisation_id=world.organisation.id, branch_id=a2.id, code="DRM", name="Invented Dermatology 2")
+    here = Department(
+        organisation_id=world.organisation.id, branch_id=a1.id, code="DRM", name="Invented Dermatology"
+    )
+    there = Department(
+        organisation_id=world.organisation.id, branch_id=a2.id, code="DRM", name="Invented Dermatology 2"
+    )
     db.add_all([here, there])
     db.flush()
-    out = _ok(
-        _register(
-            client, admin,
-            _body(gender, doctor, visit={"doctor_id": doctor.id, "appointment_type_id": review.id, "department_id": here.id}),
-        )
-    )  # fmt: skip
+    chosen = {"doctor_id": doctor.id, "appointment_type_id": review.id, "department_id": here.id}
+    out = _ok(_register(client, admin, _body(gender, doctor, visit=chosen)))
     assert out["visit"]["appointment_type_id"] == review.id
     assert out["visit"]["department_id"] == here.id
     assert out["slip"]["department"] == "Invented Dermatology"
     assert out["slip"]["visit_type"] == review.name
-    r = _register(client, admin, _body(gender, doctor, mobile="9000020601", visit={"doctor_id": doctor.id, "department_id": there.id}))
+    r = _register(
+        client,
+        admin,
+        _body(gender, doctor, mobile="9000020601", visit={"doctor_id": doctor.id, "department_id": there.id}),
+    )
     assert r.status_code == 422 and r.json()["error"]["field"] == "visit.department_id", r.text
     review.is_active = False
     db.flush()
-    r = _register(client, admin, _body(gender, doctor, mobile="9000020602", visit={"doctor_id": doctor.id, "appointment_type_id": review.id}))
+    r = _register(
+        client,
+        admin,
+        _body(
+            gender,
+            doctor,
+            mobile="9000020602",
+            visit={"doctor_id": doctor.id, "appointment_type_id": review.id},
+        ),
+    )
     assert r.status_code == 422 and r.json()["error"]["field"] == "visit.appointment_type_id", r.text
     assert _counts(db) == (1, 1)
 
 
-def test_the_visit_department_defaults_to_the_doctor_department_at_the_branch(client, db, world, admin, gender, doctor):
+def test_the_visit_department_defaults_to_the_doctor_department_at_the_branch(
+    client, db, world, admin, gender, doctor
+):
     a1 = world.branches[0]
-    dept = Department(organisation_id=world.organisation.id, branch_id=a1.id, code="CSM", name="Invented Cosmetology")
+    dept = Department(
+        organisation_id=world.organisation.id, branch_id=a1.id, code="CSM", name="Invented Cosmetology"
+    )
     db.add(dept)
     db.flush()
     doctor.department_id = dept.id
@@ -535,7 +587,9 @@ def test_an_outside_location_branch_is_refused(client, db, world, admin, gender,
     at_camp = {**admin, "X-Branch-Id": str(camp.id)}
     r = _register(client, at_camp, _body(gender, doctor))
     assert r.status_code == 409 and r.json()["error"]["code"] == "outside_location", r.text
-    r = client.post(f"{PATIENTS}/{patient.id}/visits", json={"doctor_id": doctor.id}, headers={**at_camp, **_key()})
+    r = client.post(
+        f"{PATIENTS}/{patient.id}/visits", json={"doctor_id": doctor.id}, headers={**at_camp, **_key()}
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "outside_location", r.text
     r = client.post(CHARGES, json={"doctor_id": doctor.id}, headers=at_camp)
     assert r.status_code == 409 and r.json()["error"]["code"] == "outside_location", r.text
@@ -569,7 +623,11 @@ def test_a_save_without_an_idempotency_key_is_refused(client, db, world, admin, 
 
 
 def _open(client, headers, patient_id: int, doctor_id: int, **extra) -> dict[str, Any]:
-    r = client.post(f"{PATIENTS}/{patient_id}/visits", json={"doctor_id": doctor_id, **extra}, headers={**headers, **_key()})
+    r = client.post(
+        f"{PATIENTS}/{patient_id}/visits",
+        json={"doctor_id": doctor_id, **extra},
+        headers={**headers, **_key()},
+    )
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -583,7 +641,9 @@ def _charges(visit: dict[str, Any]) -> tuple[str, str | None, str, str | None]:
     )
 
 
-def test_a_revisit_inside_the_window_is_free_and_registration_still_valid(client, db, world, admin, gender, doctor):
+def test_a_revisit_inside_the_window_is_free_and_registration_still_valid(
+    client, db, world, admin, gender, doctor
+):
     out = _ok(_register(client, admin, _body(gender, doctor)))
     again = _open(client, admin, out["patient"]["id"], doctor.id)
     assert again["visit"]["visit_number"] == "OP000002"
@@ -613,13 +673,20 @@ def test_charges_are_counted_per_doctor(client, db, world, admin, doctor):
     )  # fmt: skip
     assert _charges(_open(client, admin, p.id, other.id)["visit"]) == ("650.00", None, "150.00", None)
     # Validity empty: the registration fee only at the first visit to that doctor.
-    assert _charges(_open(client, admin, p.id, other.id)["visit"]) == ("0.00", "free_revisit", "0.00", "registration_valid")
+    assert _charges(_open(client, admin, p.id, other.id)["visit"]) == (
+        "0.00",
+        "free_revisit",
+        "0.00",
+        "registration_valid",
+    )
 
 
 def test_empty_fees_and_empty_free_days_are_zero_and_always_charged(client, db, world, admin):
     a1 = world.branches[0]
     free = _doctor(db, world, "Dr Invented No Fees", a1)
-    always = _doctor(db, world, "Dr Invented Always", a1, consultation_fee=Decimal("400.50"), free_consultation_days=0)
+    always = _doctor(
+        db, world, "Dr Invented Always", a1, consultation_fee=Decimal("400.50"), free_consultation_days=0
+    )
     p = _patient(db, a1, "ZQX0012", "Invented Fee Person", "+919000021201")
     assert _charges(_open(client, admin, p.id, free.id)["visit"]) == ("0.00", None, "0.00", None)
     assert _charges(_open(client, admin, p.id, always.id)["visit"]) == ("400.50", None, "0.00", None)
@@ -631,11 +698,19 @@ def test_the_charges_preview_uses_the_same_rule(client, db, world, admin, gender
     assert r.status_code == 200, r.text
     assert _charges(r.json()) == ("500.00", None, "200.00", None)
     out = _ok(_register(client, admin, _body(gender, doctor)))
-    preview = client.post(CHARGES, json={"doctor_id": doctor.id, "patient_id": out["patient"]["id"]}, headers=admin)
+    preview = client.post(
+        CHARGES, json={"doctor_id": doctor.id, "patient_id": out["patient"]["id"]}, headers=admin
+    )
     assert preview.status_code == 200, preview.text
     opened = _open(client, admin, out["patient"]["id"], doctor.id)
-    assert _charges(preview.json()) == _charges(opened["visit"]) == ("0.00", "free_revisit", "0.00", "registration_valid")
-    r = client.post(CHARGES, json={"doctor_id": _doctor(db, world, "Dr Invented Elsewhere", None).id}, headers=admin)
+    assert (
+        _charges(preview.json())
+        == _charges(opened["visit"])
+        == ("0.00", "free_revisit", "0.00", "registration_valid")
+    )
+    r = client.post(
+        CHARGES, json={"doctor_id": _doctor(db, world, "Dr Invented Elsewhere", None).id}, headers=admin
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "doctor_not_at_branch"
 
 
@@ -647,9 +722,13 @@ def test_a_closed_or_inactive_patient_gets_no_new_visit(client, db, world, admin
         closed_into_id=kept.id, closed_at=datetime.now(UTC), closed_reason="Invented duplicate",
     )  # fmt: skip
     inactive = _patient(db, a1, "ZQX0015", "Invented Inactive", "+919000021303", is_active=False)
-    r = client.post(f"{PATIENTS}/{closed.id}/visits", json={"doctor_id": doctor.id}, headers={**admin, **_key()})
+    r = client.post(
+        f"{PATIENTS}/{closed.id}/visits", json={"doctor_id": doctor.id}, headers={**admin, **_key()}
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "patient_closed", r.text
-    r = client.post(f"{PATIENTS}/{inactive.id}/visits", json={"doctor_id": doctor.id}, headers={**admin, **_key()})
+    r = client.post(
+        f"{PATIENTS}/{inactive.id}/visits", json={"doctor_id": doctor.id}, headers={**admin, **_key()}
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "patient_inactive", r.text
     assert _counts(db) == (3, 0)
 
@@ -657,7 +736,9 @@ def test_a_closed_or_inactive_patient_gets_no_new_visit(client, db, world, admin
 # --- OP slip (PRD req. 8) -------------------------------------------------------------------------
 
 
-def test_the_op_slip_has_the_print_header_and_paper_size(client, db, world, admin, gender, doctor, set_setting):
+def test_the_op_slip_has_the_print_header_and_paper_size(
+    client, db, world, admin, gender, doctor, set_setting
+):
     set_setting("print.paper.consultation_bill", "A5", organisation_id=world.organisation.id)
     out = _ok(_register(client, admin, _body(gender, doctor)))
     r = client.get(f"{API}/visits/{out['visit']['id']}/slip", headers=admin)
@@ -666,8 +747,10 @@ def test_the_op_slip_has_the_print_header_and_paper_size(client, db, world, admi
     assert slip["paper_size"] == "A5"
     assert slip["header"]["branch_id"] == world.branches[0].id
     assert slip["header"]["name"]
-    for key in ("patient_number", "full_name", "visit_number", "visited_at", "visit_date", "doctor", "department",
-                "visit_type", "registration_fee_due", "consultation_fee_due"):  # fmt: skip
+    for key in (
+        "patient_number", "full_name", "visit_number", "visited_at", "visit_date", "doctor",
+        "department", "visit_type", "registration_fee_due", "consultation_fee_due",
+    ):  # fmt: skip
         assert key in slip, key
     assert slip["visit_date"] == datetime.now(ZoneInfo(world.branches[0].time_zone)).date().isoformat()
 
@@ -697,7 +780,9 @@ def test_the_t2_routes_need_their_permissions(client, db, world, gender, doctor)
     _ok(_register(client, reception, _body(gender, doctor)))
 
 
-def test_another_organisation_cannot_use_or_read_these_records(client, db, world, other_world, gender, doctor):
+def test_another_organisation_cannot_use_or_read_these_records(
+    client, db, world, other_world, gender, doctor
+):
     a1 = world.branches[0]
     p = _patient(db, a1, "ZQX0021", "Invented Ours", "+919000022101")
     v = _visit(db, p, doctor, "ZQ-21", datetime.now(UTC))
@@ -707,7 +792,9 @@ def test_another_organisation_cannot_use_or_read_these_records(client, db, world
     r = _register(client, foreign, {**_body(gender, doctor), "gender_id": their_gender})
     assert r.status_code == 422 and r.json()["error"]["code"] == "doctor_not_at_branch", r.text
     their_doctor = foreign_masters["doctors"][0]["id"]
-    r = client.post(f"{PATIENTS}/{p.id}/visits", json={"doctor_id": their_doctor}, headers={**foreign, **_key()})
+    r = client.post(
+        f"{PATIENTS}/{p.id}/visits", json={"doctor_id": their_doctor}, headers={**foreign, **_key()}
+    )
     assert r.status_code == 404, r.text
     assert client.get(f"{API}/visits/{v.id}/slip", headers=foreign).status_code == 404
     r = client.post(CHARGES, json={"doctor_id": their_doctor, "patient_id": p.id}, headers=foreign)
