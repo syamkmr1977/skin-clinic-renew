@@ -613,7 +613,9 @@ def _flush(db: Session, conflict: AppError) -> None:
     except IntegrityError as exc:
         if getattr(exc.orig, "sqlstate", None) == "23505":
             raise conflict from None
-        raise _invalid("A value is not valid for this record.", "") from None
+        raise AppError(
+            "A value is not valid for this record.", code="invalid_value", status_code=422
+        ) from None
 
 
 def _number_in_use(label: str, code: str) -> Conflict:
