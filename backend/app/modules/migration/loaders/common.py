@@ -209,8 +209,11 @@ def linked(
 
 
 def active_values(current: Any, ok: bool) -> dict[str, Any]:
-    """A new record is active when it meets every rule; an existing one is only ever deactivated
-    by a rule it now breaks (an administrator's own deactivation or reactivation is kept)."""
+    """A new record is active when ``ok``; an existing one is never re-activated by a run, only
+    deactivated when ``ok`` is false. ``ok`` is false when the row breaks a rule or, where the
+    loader passes the source status, when the source has the record inactive. So an
+    administrator's own deactivation is kept, but an administrator's reactivation of a record the
+    source has inactive (or that breaks a rule) does not survive the next run."""
     if current is None:
         return {"is_active": ok}
     return {} if ok else {"is_active": False}
