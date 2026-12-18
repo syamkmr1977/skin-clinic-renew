@@ -759,6 +759,8 @@ Implementation can start once the planning package is approved: `EXT-55-1` block
 
 ## Open architecture decisions
 
+**Decided by the Product Owner at the tech spec (2026-12-18):** item 3, doctors see only their own column through the fifth permission `appointments.view_all` (admin, manager, reception, procedure staff; grantable to any doctor); item 11, the missed list offers "Close" with a reason and "Rebook", never "Cancel"; item 13, the missed job is `python -m app.cli mark-missed` every 15 minutes from Task Scheduler on Windows and cron on Ubuntu. The other items are recommendations for the planning review.
+
 | Question | Recommendation | Decision |
 |---|---|---|
 | 1. Patient-only save for booking a new patient: extend F-06's `POST /patients` with an optional visit, or another route? | Neither changes F-06's route. Split `patients/service.register` into `prepare_patient` and `insert_patient` (register calls them around `plan_visit`, so F-06's checks, order, messages and tests are unchanged). `POST /appointments` accepts `new_patient` (F-06's patient fields with `confirm_new`) and calls them in the booking's own transaction. Patient and appointment are saved together or not at all: a taken slot takes no patient number and leaves no orphan patient (inv#17). The service also requires `patients.manage`. Alternative: `POST /patients` with `open_visit: false`, which changes F-06's request contract and needs two calls that can half-succeed. | |

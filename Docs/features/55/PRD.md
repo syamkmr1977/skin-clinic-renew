@@ -217,6 +217,8 @@ Decided with the Product Owner in definition (2026-12-18) and folded into the re
 | A holiday or leave is added over a day with booked appointments. What happens? | Allow it and list the clashes; move nothing | Allow, list clashes. Requirements 2 to 4 (Product Owner, 2026-12-18) |
 | The task says "day and week calendar"; the prototype has only the day view. Build the week view? | Day view only | Day view only; week view not built. Requirement 20 (Product Owner, 2026-12-18) |
 | REQ-APT-001 allows booking "by branch or location". F-06 refuses visits at outside locations. | Clinic branches only | Clinic branches only. Requirement 16 (Product Owner, 2026-12-18) |
+| Who sees which doctors' appointments? (decided at the tech spec) | A fifth permission `appointments.view_all` for everyone except doctors; a doctor without it sees only their own appointments | Doctors see their own column; `appointments.view_all` held by admin, manager, reception and procedure staff, grantable to any doctor (Product Owner, 2026-12-18) |
+| The missed list offered "Cancel" while a missed appointment cannot be cancelled. What does the list offer? (decided at the tech spec) | "Close" with a reason (stays Missed, records an event, leaves the list) and "Rebook" (a new booking linked to it) | Close with reason, and Rebook. A missed appointment is never cancelled (Product Owner, 2026-12-18) |
 
 Inferred from the Master PRD and the repository, not asked, and open to correction at plan review:
 
