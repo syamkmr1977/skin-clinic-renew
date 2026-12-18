@@ -8,7 +8,7 @@
  "pushes": "unavailable",
  "runnerMin": "unavailable",
  "categoryMin": "unavailable",
- "productionChanges": 1,
+ "productionChanges": 4,
  "perChangeMin": "unavailable"
 }
 ```
@@ -42,3 +42,4 @@
 | 2026-12-17 17:13 | feature full suite | coordinator | 24.5 min | full backend suite once per feature (PO A6 comment 7812004795) at Feature head aa8ac4f on renew_f06_test: 985 passed, pytest exit 0 |
 | 2026-12-17 17:34 | verify decision | product-owner | — | in session: charges windows keep day N included (review #46 F1, as built); migrated-patient editing (review #46 F6) carried to issue #51 |
 | 2026-12-18 01:55 | verify push | coordinator | — | f8cb5afead4dff67d1cced536b99bac56f756fb9 merge of verify/F-06-repairs (R1-R10 at dda527f, reviewed PASS by f06-verify-rev-1 with 5 non-blocking notes; canonical documents and Master PRD 0.1.7 at cee1965); merge approved by the Product Owner in session |
+| 2026-12-18 02:23 | feature full suite | coordinator | 25.3 min | full backend suite at the repaired Feature head f8cb5af (code identical at b35ccf3) on renew_f06_test: 996 passed, pytest exit 0; desktop reception e2e passed (f06-verify-e2e); triage comment 7828012088 |
