@@ -400,6 +400,27 @@ def _clear_signoff(db: Session, run: MigrationRun, now: datetime) -> None:
         signoff.cleared_by_run_id = run.id
 
 
+def _mark_interrupted(db: Session, run: MigrationRun) -> None:
+    """An earlier run of the organisation still ``running`` did not finish (the process was killed
+    or interrupted after its run row was committed): the advisory lock this run holds proves that
+    no run is in progress. It is marked failed with the reason, so it never stays running
+    (review #38 F5)."""
+    now = datetime.now(UTC)
+    for earlier in db.scalars(
+        select(MigrationRun).where(
+            MigrationRun.organisation_id == run.organisation_id,
+            MigrationRun.status == "running",
+            MigrationRun.id != run.id,
+        )
+    ):
+        earlier.status = "failed"
+        earlier.finished_at = now
+        earlier.stop_reason = (
+            f"Interrupted: the run did not finish; found still running when run {run.id} started."
+        )[:STOP_REASON_LEN]
+        log.warning("migration run %s did not finish; marked failed by run %s", earlier.id, run.id)
+
+
 def run_migration(
     db: Session,
     *,
@@ -463,6 +484,8 @@ def _run_locked(
             started_at=datetime.now(UTC),
         )
         db.add(run)
+        db.flush()
+        _mark_interrupted(db, run)
         db.commit()
         log.info("migration run %s started: kind %s, organisation %s", run.id, kind, organisation_id)
 
