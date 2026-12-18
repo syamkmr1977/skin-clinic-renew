@@ -427,3 +427,44 @@ def test_values_built_from_old_values_go_through_the_master_rules(db, world, sou
     # A bill category built from an old value still gets its bill series (F-04's on_activate).
     category = db.get(BillCategory, _maps(db, world, "bill_category")["consumables"].target_id)
     assert category is not None and category.code == "CONSUMABLES"
+
+
+# --- Verify R8: the history columns read for value maps have dispositions ------------------------------
+
+
+def test_every_history_column_a_run_reads_has_a_disposition():
+    from app.modules.migration import columns as colreg
+    from app.modules.migration.loaders import access, lists, treatments
+
+    read = {source for kind in (*lists.KINDS, access.ROLE_TEMPLATE) for source in kind.sources}
+    read |= {(treatments.LINES, column) for column in treatments.LINE_COLUMNS}
+    for table, column in sorted(read):
+        found = colreg.disposition(table, column)
+        assert found is not None and found.kind != "secret", (table, column)
+    assert colreg.disposition("Tbl_PaymentDetails", "mode").kind == "mapped"
+    assert colreg.disposition("Tbl_Patient", "pname") is None  # a patient's name is never read
+
+
+@pytest.mark.parametrize(
+    ("table", "column"), [("Tbl_Patient", "pname"), ("tbl_Login", "password")], ids=["unregistered", "secret"]
+)
+def test_a_value_map_refuses_a_column_without_a_readable_disposition(db, world, source, table, column):
+    from app.modules.migration.value_maps import ValueMapKind, build_value_map
+
+    kind = ValueMapKind(code="gender", sources=((table, column),), target_model=Gender)
+    readers: list[Any] = []
+
+    def factory():
+        readers.append(fake_source.reader(source))
+        return readers[-1]
+
+    run = engine.run_migration(
+        db,
+        organisation_id=world.organisation.id,
+        operator_id=world.users["admin"].id,
+        kind="trial",
+        reader_factory=factory,
+        sections=[engine.Section("vm", lambda ctx: build_value_map(ctx, kind))],
+    )
+    assert run.status == "stopped" and f"{table}.{column}" in (run.stop_reason or ""), run.stop_reason
+    assert not [s for s in readers[0].selects if s[0] == table]
