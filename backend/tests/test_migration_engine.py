@@ -689,12 +689,14 @@ def test_secret_columns_are_never_selected_or_archived_by_a_trial(db, world, sou
     selected = {(t.lower(), c.lower()) for t, cols in readers[0].selects for c in cols}
     assert ("tbl_login", "password") not in selected and ("tbl_apisettings", "apikey") not in selected
     records = db.scalars(select(LegacyRecord)).all()
-    login = next(r for r in records if r.legacy_table == "tbl_Login")
-    assert (
-        login.legacy_id == "7" and "password" not in login.data and login.data["username"] == "invented.user"
-    )
-    api = next(r for r in records if r.legacy_table == "Tbl_ApiSettings")
-    assert "apikey" not in api.data
+    logins = [r for r in records if r.legacy_table == "tbl_Login"]
+    assert logins
+    assert all("password" not in r.data for r in logins)
+    login = next(r for r in logins if r.legacy_id == "7")
+    assert login.data["username"] == "invented.user"
+    apis = [r for r in records if r.legacy_table == "Tbl_ApiSettings"]
+    assert apis
+    assert all("apikey" not in r.data for r in apis)
     dump = json.dumps([r.data for r in records]) + json.dumps([run.counts, run.issues]) + caplog.text
     assert fake_source.PASSWORD_SENTINEL not in dump and fake_source.API_KEY_SENTINEL not in dump
 
