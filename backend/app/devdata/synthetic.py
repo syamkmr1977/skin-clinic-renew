@@ -311,6 +311,10 @@ class Synthetic:
         self.db.flush()
         return made
 
+    def appointments(self, world: SyntheticWorld) -> dict[str, list[Any]]:
+        """Invented appointments, holidays and leave (F-08-T1). Stub."""
+        return {"appointments": [], "holidays": [], "leave": []}
+
     def notifications(self, world: SyntheticWorld, user: AppUser) -> int:
         """Invented bell notifications for ``user`` (F-21), one of them already read, so the bell
         can be seen with data before the features that raise real ones exist. Returns how many."""
