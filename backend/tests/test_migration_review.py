@@ -675,3 +675,53 @@ def _complete_without_categories(client, headers, db, world) -> None:
             r = _patch(client, headers, item["id"], {"target_id": peels.id, "version": item["version"]})
             assert r.status_code == 200, r.text
     _complete(client, headers, db, world, categories=False)
+
+
+# --- Verify R17: two sign-offs are never both active ---------------------------------------------------
+
+
+def test_the_database_refuses_a_second_active_sign_off(client, admin, db, world, source):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    run_id = _signed_off(client, admin, db, world, source)
+    with pytest.raises(IntegrityError) as refused, db.begin_nested():
+        db.add(
+            MasterReviewSignoff(
+                organisation_id=world.organisation.id,
+                run_id=run_id,
+                signed_by=world.users["admin"].id,
+                signed_at=datetime.now(UTC),
+            )
+        )
+        db.flush()
+    assert "uq_master_review_signoff_active" in str(refused.value)
+    assert len(_active_signoffs(db, world)) == 1
+
+
+@pytest.fixture
+def other_connection(engine):
+    conn = engine.connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def test_sign_off_is_refused_while_a_run_holds_the_organisations_lock(
+    client, admin, db, world, source, other_connection
+):
+    from sqlalchemy import text
+
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
+    other_connection.execute(text("SELECT pg_advisory_lock(:ns, :org)"), params)
+    try:
+        r = _sign(client, admin, run.id)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "migration_running", r.text
+        assert _active_signoffs(db, world) == []
+    finally:
+        other_connection.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+    assert _sign(client, admin, run.id).status_code == 201
