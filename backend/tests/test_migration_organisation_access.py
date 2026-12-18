@@ -618,3 +618,29 @@ def test_a_username_clash_after_the_suffix_takes_a_further_one_and_never_fails_t
     assert second.status == "succeeded", second.stop_reason
     db.refresh(user)
     assert user.username.startswith("invented.user.7")
+
+
+# --- Verify R13: a role mapped to a template with no active grants is listed ---------------------------
+
+
+def test_a_role_mapped_to_a_template_without_grants_is_listed(db, world, source):
+    template = world.roles["reception"]
+    for grant in db.scalars(select(RolePermission).where(RolePermission.role_id == template.id)):
+        grant.is_active = False
+    _run(db, world, source)
+    desk = _one(
+        db.scalars(
+            select(MigrationValueMap).where(
+                MigrationValueMap.kind == "role_template", MigrationValueMap.old_value == "Invented Desk Role"
+            )
+        ).all()
+    )
+    desk.target_id, desk.reviewed_by, desk.reviewed_at = template.id, world.users["admin"].id, datetime.now(UTC)
+    db.flush()
+    run, _ = _run(db, world, source)
+    assert run.status == "succeeded", run.stop_reason
+    desk_role = _legacy_role(db, "3")
+    assert _role_codes(db, desk_role.id) == set()
+    empty = _issues(run, "role_template_empty")
+    assert [(i["legacy_id"], i["target_table"], i["target_id"]) for i in empty] == [("3", "role", desk_role.id)]
+    assert _issues(run, "role_template_unmatched") == []
