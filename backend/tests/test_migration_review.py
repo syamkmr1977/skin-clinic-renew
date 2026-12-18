@@ -820,3 +820,28 @@ def test_no_session_lock_is_left_after_a_sign_off_or_a_failed_one(
         review_module.sign_off(db, actor, latest, "any-version")
     db.rollback()
     assert not _session_lock_held(db, world)
+
+
+# --- Verify R20: a value-map change and a sign-off are taken one at a time -----------------------------
+
+
+def test_a_value_map_change_is_refused_while_the_organisations_lock_is_held(
+    client, admin, db, world, source, other_connection
+):
+    from sqlalchemy import text
+
+    _run(db, world, source)
+    card = db.scalar(select(PaymentMode).where(PaymentMode.name == "CARD"))
+    cash = _item(client, admin, "payment_mode", "cash")
+    params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
+    other_connection.execute(text("SELECT pg_advisory_lock(:ns, :org)"), params)  # a sign-off or a run
+    try:
+        r = _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "migration_running", r.text
+        row = db.get(MigrationValueMap, cash["id"])
+        db.refresh(row)
+        assert (row.target_id, row.version, row.reviewed_at) == (cash["target_id"], cash["version"], None)
+    finally:
+        other_connection.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+    r = _patch(client, admin, cash["id"], {"target_id": card.id, "version": cash["version"]})
+    assert r.status_code == 200, r.text
