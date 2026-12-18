@@ -106,7 +106,8 @@ function CloseMissedDialog({ appointment, onClose, onDone }: { appointment: Appo
   const [error, setError] = useState<string | null>(null)
   const close = useMutation({
     mutationFn: () => {
-      const body = { reason: reason.trim() }
+      // The row's version: a copy changed meanwhile is refused as stale (Verify R13).
+      const body = { reason: reason.trim(), version: appointment.version }
       return api<{ appointment: Appointment }>(`/appointments/${appointment.id}/close-missed`, { json: body, idempotencyKey: request.idFor(body) })
     },
     onSuccess: () => {
@@ -121,6 +122,7 @@ function CloseMissedDialog({ appointment, onClose, onDone }: { appointment: Appo
         return setError(NOT_MISSED_TEXT)
       }
       if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
+      if (err instanceof ApiError && err.code === 'stale_record') void queryClient.invalidateQueries({ queryKey: keys.all })
       setError(err instanceof ApiError ? err.message : String(err))
     },
   })
