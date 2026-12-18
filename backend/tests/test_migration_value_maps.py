@@ -392,3 +392,38 @@ def test_a_treatment_category_set_by_hand_is_kept_over_a_reviewed_map(db, world,
     _run(db, world, source)
     db.refresh(laser)
     assert laser.treatment_category_id == facials.id
+
+
+# --- Verify R7: a master value built from an old value goes through F-04's rules ----------------------
+
+
+def test_values_built_from_old_values_go_through_the_master_rules(db, world, source, monkeypatch):
+    from app.modules.masters.framework import FieldError, validate_row
+    from app.modules.migration import value_maps
+
+    seen: list[tuple[str, Any]] = []
+
+    def checked(db_, actor, mdef, data, **kw):
+        seen.append((mdef.key, data.get("name")))
+        if data.get("name") == "Invented other":  # stands for a value that breaks a master rule
+            return {}, [FieldError("name", "invalid_value", "Invented rule.")]
+        return validate_row(db_, actor, mdef, data, **kw)
+
+    monkeypatch.setattr(value_maps, "validate_row", checked, raising=False)
+    run, _ = _run(db, world, source)
+    assert ("genders", "Female") in seen and ("payment-modes", "CARD") in seen
+    assert any(key == "bill-categories" for key, _ in seen)
+    maps = _maps(db, world, "gender")
+    assert maps["female"].target_id == _named(db, world, Gender, "Female").id
+    # The value that breaks the rule is not created: it is left for the clinic and listed.
+    other = maps["invented other"]
+    assert (other.target_id, other.proposed_by) == (None, "none")
+    assert not db.scalars(
+        select(Gender).where(Gender.organisation_id == world.organisation.id, Gender.name == "Invented other")
+    ).all()
+    assert {
+        (i["table"], i["rule"], i["field"], i["target_table"]) for i in run.issues if i["rule"] == "invalid_value"
+    } >= {("Tbl_Patient", "invalid_value", "name", "gender")}
+    # A bill category built from an old value still gets its bill series (F-04's on_activate).
+    category = db.get(BillCategory, _maps(db, world, "bill_category")["consumables"].target_id)
+    assert category is not None and category.code == "CONSUMABLES"
