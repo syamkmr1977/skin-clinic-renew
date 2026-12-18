@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Select, case, func, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, Conflict, NotFound
@@ -33,6 +34,7 @@ from app.core.versioning import check_version
 from app.modules.access.models import AppUser, Role
 from app.modules.masters.catalogue import MASTERS
 from app.modules.masters.models.treatments import ProcedureMaster, TreatmentCategory
+from app.modules.migration.engine import LOCK_NAMESPACE
 from app.modules.migration.models import (
     MUST_MAP_KINDS,
     VALUE_MAP_KINDS,
@@ -623,7 +625,30 @@ def build_review(db: Session, actor: Actor) -> dict[str, Any]:
 
 
 def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
-    """Record who signed the review off and when, for the latest completed trial or final run."""
+    """Record who signed the review off and when, for the latest completed trial or final run.
+
+    It takes the organisation's run lock (``engine.LOCK_NAMESPACE``): a sign-off is refused while a
+    run is in progress, so a run never finishes over a sign-off made during its last step, and two
+    sign-offs are taken one at a time (review #41 F2). The unique index
+    ``uq_master_review_signoff_active`` backs it up. The lock is released when the sign-off is
+    built; the run that could start next ends long after the request commits."""
+    params = {"ns": LOCK_NAMESPACE, "org": actor.organisation_id}
+    if not db.execute(text("SELECT pg_try_advisory_lock(:ns, :org)"), params).scalar():
+        raise Conflict(
+            "A migration run or another sign-off is in progress. Try again when it has finished.",
+            code="migration_running",
+        )
+    try:
+        return _sign_off_locked(db, actor, run_id, version)
+    finally:
+        try:
+            db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+        except DBAPIError:  # an aborted transaction: undo it, then release the lock all the same
+            db.rollback()
+            db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+
+
+def _sign_off_locked(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
     run = ensure_visible(db.get(MigrationRun, run_id), actor)
     if not version:
         raise AppError(
@@ -666,6 +691,10 @@ def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dic
         signed_by=actor.user_id,
         signed_at=datetime.now(UTC),
     )
-    db.add(record)
-    db.flush()
+    try:
+        with db.begin_nested():  # a sign-off committed by another request since the check above
+            db.add(record)
+            db.flush()
+    except IntegrityError:
+        raise Conflict("The master review is already signed off.", code="already_signed_off") from None
     return _signoff_state(db, actor, open_counts, covered)
