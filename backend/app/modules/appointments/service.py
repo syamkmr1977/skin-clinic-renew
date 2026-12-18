@@ -58,6 +58,7 @@ from app.modules.appointments.schemas import (
 from app.modules.audit.service import record_event
 from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import AppointmentType
+from app.modules.masters.service import active_options
 from app.modules.notifications.service import notify
 from app.modules.org.models import Branch
 from app.modules.patients import service as patients
@@ -447,6 +448,61 @@ def _appointment_rows(
             }
         )
     return out
+
+
+# --- Options of the booking dialog (F-08-T4; review #57 finding F5) --------------------------------
+
+SOURCE_LABELS = {
+    "walk_in": "Walk-in", "phone": "Phone", "website": "Website", "whatsapp": "WhatsApp", "other": "Other",
+}  # fmt: skip
+
+
+def options(db: Session, actor: Actor) -> dict[str, Any]:
+    """What the booking dialog needs in one read: the clinic branches the actor holds, each with the
+    doctors the actor may see there; the active appointment types and the locked default; the fixed
+    source list; today on the active branch's clock; and whether overbooking is on and allowed for
+    the actor. Outside locations are left out (PRD req. 16); nothing here names a patient."""
+    visible = visible_doctor_ids(db, actor)
+    branches = db.scalars(
+        select(Branch)
+        .where(
+            Branch.organisation_id == actor.organisation_id,
+            Branch.is_active.is_(True),
+            Branch.kind == CLINIC,
+        )
+        .order_by(Branch.id)
+    ).all()
+    held = [b for b in branches if actor.can_see_branch(b.id)]
+    types = active_options(db, actor, "appointment-types")
+    default = next((t.id for t in types if getattr(t, "system_code", None) == CONSULTATION), None)
+    active = actor.active_branch_id
+    today = (
+        branch_today(db, actor.organisation_id, active)
+        if active is not None and any(b.id == active for b in held)
+        else None
+    )
+    overbooking = bool(get_setting(OVERBOOK_SETTING, organisation_id=actor.organisation_id, db=db))
+    return {
+        "branches": [
+            {
+                "id": b.id,
+                "code": b.code,
+                "name": b.name,
+                "doctors": [{"id": d.id, "name": d.name} for d in _branch_doctors(db, actor, b, visible)],
+            }
+            for b in held
+        ],
+        "active_branch_id": active,
+        "today": today,
+        "appointment_types": [
+            {"id": t.id, "name": t.name, "system_code": getattr(t, "system_code", None)} for t in types
+        ],
+        "default_appointment_type_id": default,
+        "sources": [{"value": v, "label": SOURCE_LABELS[v]} for v in SOURCES],
+        "overbooking": overbooking,
+        "can_overbook": overbooking and actor.can(OVERBOOK),
+        "missed_cutoff": str(get_setting(CUTOFF_SETTING, organisation_id=actor.organisation_id, db=db)),
+    }
 
 
 # --- Day view and slots (PRD req. 1, 20) ----------------------------------------------------------
