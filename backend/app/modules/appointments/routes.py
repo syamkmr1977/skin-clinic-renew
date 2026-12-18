@@ -13,7 +13,6 @@ from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -265,14 +264,20 @@ def arrive(
     actor: Actor = require(MANAGE),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
-    """201 when the visit is opened; 200 with the stored visit when the appointment already arrived
-    (a repeated click, with or without the same request id, opens one visit)."""
-    if service.already_arrived(db, actor, appointment_id):
-        stored = service.arrive(db, actor, appointment_id, body)
-        return JSONResponse(jsonable_encoder(stored), status_code=200)
+    """201 when the visit is opened; 200 with the stored visit when the appointment had already
+    arrived, also for a first click that lost a race to another (a repeated click opens one visit).
+    Every answer goes through the request-id rule: a key is required and bound to its body and
+    endpoint (Verify R2)."""
+    opened: list[bool] = []
+
+    def action() -> dict[str, Any]:
+        result, created = service.arrival(db, actor, appointment_id, body)
+        opened.append(created)
+        return result
+
     return run_once(
         db, actor, idempotency_key, f"POST /appointments/{appointment_id}/arrive",
-        body.model_dump(mode="json"), lambda: service.arrive(db, actor, appointment_id, body),
+        body.model_dump(mode="json"), action, status_code=lambda: 201 if opened[-1] else 200,
     )  # fmt: skip
 
 

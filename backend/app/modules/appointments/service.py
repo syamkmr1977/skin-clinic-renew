@@ -1555,30 +1555,20 @@ def _arrive_row(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
     return {"visit": visit, "slip": opened["slip"]}
 
 
-def already_arrived(db: Session, actor: Actor, appointment_id: int) -> bool:
-    row = db.scalar(
-        scoped(select(Appointment), Appointment, actor).where(
-            Appointment.id == appointment_id,
-            Appointment.is_active.is_(True),
-            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
-        )
-    )
-    return row is not None and row.status in SEEN and row.visit_id is not None
-
-
-def arrive(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> dict[str, Any]:
-    """Mark arrival (PRD req. 12); ``{appointment, visit, slip}``. An appointment already arrived
-    answers its stored visit, so a repeated click opens one visit (inv#11)."""
+def arrival(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> tuple[dict[str, Any], bool]:
+    """Mark arrival (PRD req. 12): ``({appointment, visit, slip}, opened)``. The row is locked and read
+    afresh, so of two clicks one opens the visit and the other, waiting for it, finds the appointment
+    arrived and answers its stored visit with ``opened`` false (inv#11; Verify R2)."""
     row = _locked(db, actor, appointment_id)
     if row.status in SEEN and row.visit_id is not None:
-        return {"appointment": _out(db, actor, row), **_visit_and_slip(db, actor, row)}
+        return {"appointment": _out(db, actor, row), **_visit_and_slip(db, actor, row)}, False
     if body.version is not None:
         check_version(row, body.version)
     _scheduled_only(row)
     _not_missed(db, row)
     with db.begin_nested():
-        arrival = _arrive_row(db, actor, row)
-    return {"appointment": _out(db, actor, row), **arrival}
+        arrived = _arrive_row(db, actor, row)
+    return {"appointment": _out(db, actor, row), **arrived}, True
 
 
 def arrived_today(db: Session, actor: Actor, doctor_id: int | None = None) -> dict[str, Any]:
