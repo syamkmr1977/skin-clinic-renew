@@ -654,3 +654,11 @@ def test_the_readme_gives_the_windows_task_and_the_ubuntu_cron_steps():
     assert "*/15 * * * * cd <app>/backend && .venv/bin/python -m app.cli mark-missed" in readme
     assert "docker compose exec -T api python -m app.cli mark-missed" in readme
     assert "/etc/cron.d/renew-mark-missed" in readme
+
+
+def test_the_effective_status_has_one_entry_point():
+    """Verify R8 (review #58 F4): every reader uses ``Cutoffs.status``; no second, unused entry."""
+    from app.modules.appointments import service
+
+    assert hasattr(service.Cutoffs, "status")
+    assert not hasattr(service, "effective_status")
