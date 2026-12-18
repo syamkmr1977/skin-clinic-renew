@@ -1,5 +1,5 @@
 ---
-verifiedRevision: b2d12fb9a946e01870ad267c0561ad0731cbb259
+verifiedRevision: 8c86b0a3481424b3aa1973cffbcb09cac4bbc3b1
 ---
 
 # Verification — F-06 Patient registration (#44)
