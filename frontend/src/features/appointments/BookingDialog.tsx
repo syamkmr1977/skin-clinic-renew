@@ -98,6 +98,8 @@ function BookingForm({
   const [errors, setErrors] = useState<Errors>({})
   const [error, setError] = useState<string | null>(null)
   const [warn, setWarn] = useState(false)
+  // Book and arrive asked for the warned slot: the confirmation books and arrives (Verify R14).
+  const [warnArrive, setWarnArrive] = useState(false)
 
   const branch = options.branches.find((b) => String(b.id) === values.branchId)
   const patient = prefill.rebook?.patient ?? (mode === 'existing' ? chosen : null)
@@ -144,7 +146,7 @@ function BookingForm({
       onBooked(`${out.patient?.full_name ?? a.patient_name ?? 'The patient'} booked for ${formatDate(a.local_date)} at ${a.start}.`)
       if (out.slip) onSlip(out.slip)
     },
-    onError: (err) => {
+    onError: (err, how) => {
       setWarn(false)
       if (!(err instanceof ApiError)) return setError(String(err))
       const found = duplicatesOf(err)
@@ -156,7 +158,10 @@ function BookingForm({
       }
       if (err.code === 'slot_taken') {
         void queryClient.invalidateQueries({ queryKey: ['appointments', 'slots'] })
-        if (err.details?.can_overbook === true) return setWarn(true)
+        if (err.details?.can_overbook === true) {
+          setWarnArrive(how.arrive)
+          return setWarn(true)
+        }
         return setErrors({ start_time: err.message })
       }
       const field = err.field ?? ''
@@ -184,8 +189,8 @@ function BookingForm({
   const footer = warn ? (
     <>
       <Button onClick={() => setWarn(false)}>Back</Button>
-      <Button variant="primary" busy={book.isPending} onClick={() => submit({ overbook: true })}>
-        Book one more patient
+      <Button variant="primary" busy={book.isPending} onClick={() => submit({ overbook: true, arrive: warnArrive })}>
+        {warnArrive ? 'Book one more patient and arrive' : 'Book one more patient'}
       </Button>
     </>
   ) : (
