@@ -12,8 +12,8 @@ applied.
 
 Users (``tbl_Login``): username, full name, status, last sign-in (local time of the branch, stored
 in UTC; a later sign-in in the new system is kept), employee flag and code, doctor link, the role of
-the user type and the branch. A username already in use gets the legacy key appended and the user
-is loaded inactive and listed. A new user takes the source's status; an existing user is only ever
+the user type and the branch. A username already in use gets the legacy key appended (and a
+counter, while that is taken too) and the user is loaded inactive and listed. A new user takes the source's status; an existing user is only ever
 deactivated by the source or a broken rule, never re-activated (review F2).
 
 Passwords (``tbl_Login.password``, a ``secret`` column):
@@ -165,14 +165,22 @@ def _username(ctx: RunContext, key: str, value: Any, current_id: int | None) -> 
         name = MISSING.format(field="username")
     elif len(name) > USERNAME_LEN:
         ctx.issue(LOGIN, key, "too_long", field="username", target_table="app_user")
-    clash = select(AppUser.id).where(func.lower(AppUser.username) == name.lower()[:USERNAME_LEN])
-    if current_id is not None:
-        clash = clash.where(AppUser.id != current_id)
-    if ctx.db.scalar(clash.limit(1)) is not None or not ok:
+
+    def taken(candidate: str) -> bool:
+        clash = select(AppUser.id).where(func.lower(AppUser.username) == candidate.lower())
+        if current_id is not None:
+            clash = clash.where(AppUser.id != current_id)
+        return ctx.db.scalar(clash.limit(1)) is not None
+
+    if taken(name[:USERNAME_LEN]) or not ok:
         if ok:
             ctx.issue(LOGIN, key, "duplicate_value", field="username", target_table="app_user")
-        suffix = f".{key}"
-        name, ok = name[: USERNAME_LEN - len(suffix)] + suffix, False
+        # The legacy key appended, then a counter, until the name is free (review #39 F7).
+        n, suffix = 1, f".{key}"
+        while taken(candidate := name[: USERNAME_LEN - len(suffix)] + suffix):
+            n += 1
+            suffix = f".{key}.{n}"
+        name, ok = candidate, False
     return name[:USERNAME_LEN], ok
 
 
