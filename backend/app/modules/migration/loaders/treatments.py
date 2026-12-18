@@ -46,7 +46,7 @@ from app.modules.migration.loaders.common import (
     validated,
 )
 from app.modules.migration.models import MigrationMap
-from app.modules.migration.value_maps import normalise, resolve_value
+from app.modules.migration.value_maps import check_readable, normalise, resolve_value
 
 TREATMENT = "tbl_Treatment"
 LINES = "Tbl_OPTreatment"
@@ -224,6 +224,7 @@ def _load_deleted(ctx: RunContext, today: date, taxes: dict[str, int], fallbacks
         for column in missing:
             ctx.issue(LINES, None, "source_column_missing", field=column)
         return
+    check_readable(LINES, *LINE_COLUMNS)
     best: dict[str, tuple[int, dict[str, Any]]] = {}
     for line, count in ctx.reader.distinct_rows(table, [columns[c] for c in LINE_COLUMNS]):
         row = {k.lower(): v for k, v in line.items()}

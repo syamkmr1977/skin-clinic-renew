@@ -42,7 +42,7 @@ from app.modules.masters.models.treatments import TreatmentCategory
 from app.modules.migration.engine import RunContext, Section
 from app.modules.migration.loaders.common import source_name
 from app.modules.migration.starting_values import NOT_STATED, OTHER, propose_category
-from app.modules.migration.value_maps import ValueMapKind, build_value_map, normalise
+from app.modules.migration.value_maps import ValueMapKind, build_value_map, normalise, read_distinct
 
 CODES = "Tbl_Codes"
 BILL_COUNTER_PREFIX = "billno"
@@ -96,7 +96,7 @@ def _bill_series_candidates(ctx: RunContext) -> dict[str, int]:
         )
     ]
     found: dict[str, int] = {}
-    for value, _ in ctx.reader.distinct(name, "Ruby_CodeName"):
+    for value, _ in read_distinct(ctx, name, "Ruby_CodeName"):
         key = normalise(value)
         suffix = key.removeprefix(BILL_COUNTER_PREFIX).replace(" ", "")
         if not key.startswith(BILL_COUNTER_PREFIX) or not suffix:
@@ -121,7 +121,7 @@ def _category_candidates(ctx: RunContext) -> dict[str, int]:
         )
     }
     found: dict[str, int] = {}
-    for value, _ in ctx.reader.distinct(name, "tname"):
+    for value, _ in read_distinct(ctx, name, "tname"):
         proposal = propose_category(None if value is None else str(value))
         if proposal is not None and normalise(proposal) in categories:
             found[normalise(value)] = categories[normalise(proposal)]

@@ -363,6 +363,33 @@ COLUMNS: dict[str, dict[str, Disposition]] = {
     },
 }
 
+# The single columns read from history tables (F-22's tables), as distinct values with their counts
+# and never whole rows: the value maps and the deleted treatments (tech spec #36 Open architecture
+# decision 1; review #38 F2, #40 F4). These tables are not archived or column-checked by F-05; a
+# value-map or deleted-treatment read of a column not listed here (or listed ``secret``) is refused
+# (``readable``). Patients' names, phone numbers and clinical text are never listed.
+_VM = "the value map {kind} (distinct values with counts only)"
+_DELETED = "procedure_master of a deleted treatment (distinct values with counts only)"
+HISTORY_COLUMNS: dict[str, dict[str, Disposition]] = {
+    "Tbl_PaymentDetails": {"mode": mapped(_VM.format(kind="payment_mode"))},
+    "Tbl_Patient": {
+        "gender": mapped(_VM.format(kind="gender")),
+        "reference": mapped(_VM.format(kind="referral_source")),
+    },
+    "Tbl_WalkInPatient": {"gender": mapped(_VM.format(kind="gender"))},
+    "Tbl_PatientBills": {"billtype": mapped(_VM.format(kind="bill_category"))},
+    "Tbl_AppointmentEntry": {"appointmenttype": mapped(_VM.format(kind="appointment_type"))},
+    "Tbl_Purchase": {"purchasetype": mapped(_VM.format(kind="purchase_type"))},
+    "Tbl_PurchaseDetails": {"purchasetype": mapped(_VM.format(kind="purchase_type"))},
+    "Tbl_OPTreatment": {
+        "tid": mapped(f"{_DELETED}: legacy key and code"),
+        "tname": mapped(f"{_DELETED}: name"),
+        "type": mapped(f"{_DELETED}: clinical type and tax rate"),
+        "hsncode": mapped(f"{_DELETED}: HSN/SAC"),
+        "rate": mapped(f"{_DELETED}: its rate (the most frequent line)"),
+    },
+}
+
 # The column(s) that identify a row of each table: its legacy key ("|" between parts).
 KEYS: dict[str, tuple[str, ...]] = {
     "tbl_Hospital": ("projectid",),
@@ -410,6 +437,24 @@ def dispositions(table: str) -> dict[str, Disposition]:
         if name.lower() == table.lower():
             return {c.lower(): d for c, d in columns.items()}
     return {}
+
+
+def disposition(table: str, column: str) -> Disposition | None:
+    """The disposition of one column, from the A.1 registry or the history columns; None when it
+    has none."""
+    found = dispositions(table).get(column.lower())
+    if found is not None:
+        return found
+    for name, columns in HISTORY_COLUMNS.items():
+        if name.lower() == table.lower():
+            return {c.lower(): d for c, d in columns.items()}.get(column.lower())
+    return None
+
+
+def readable(table: str, column: str) -> bool:
+    """A single column may be read as distinct values: it has a disposition that is not secret."""
+    found = disposition(table, column)
+    return found is not None and found.kind != "secret"
 
 
 def key_columns(table: str) -> tuple[str, ...]:

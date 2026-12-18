@@ -33,7 +33,8 @@ from app.core.request_context import Actor
 from app.models.base import NAME_LEN
 from app.modules.masters.catalogue import MASTERS
 from app.modules.masters.framework import MasterDef, validate_row
-from app.modules.migration.engine import RunContext
+from app.modules.migration import columns as colreg
+from app.modules.migration.engine import RunContext, RunStopped
 from app.modules.migration.models import MigrationValueMap
 
 
@@ -100,6 +101,23 @@ def _names(ctx: RunContext, model: Any) -> dict[str, int]:
     return names
 
 
+def check_readable(table: str, *columns: str) -> None:
+    """Stop the run before a distinct read of a column without a readable disposition (a secret
+    column, or one the registry does not list; review #38 F2)."""
+    for column in columns:
+        if not colreg.readable(table, column):
+            raise RunStopped(
+                f"Column {table}.{column} has no readable disposition in the column registry, "
+                "so its values are not read."
+            )
+
+
+def read_distinct(ctx: RunContext, table: str, column: str) -> list[tuple[Any, int]]:
+    """The distinct values of one column with their counts, once the column is checked."""
+    check_readable(table, column)
+    return ctx.reader.distinct(table, column)
+
+
 def _collect(ctx: RunContext, kind: ValueMapKind) -> dict[str, tuple[str, int, str]]:
     """Normalised value -> (display text, rows carrying it, first source), from distinct reads."""
     present = {t.lower() for t in ctx.reader.tables()}
@@ -114,7 +132,7 @@ def _collect(ctx: RunContext, kind: ValueMapKind) -> dict[str, tuple[str, int, s
             # The column is drafted from A.1 and A.2 (tech spec #36 EXT-36-3): listed, not a stop.
             ctx.issue(table, None, "value_map_column_missing", field=column)
             continue
-        found += [(value, count, f"{table}.{column}") for value, count in ctx.reader.distinct(table, column)]
+        found += [(value, count, f"{table}.{column}") for value, count in read_distinct(ctx, table, column)]
     if kind.extra is not None:
         found += kind.extra(ctx)  # noqa: S610 a ValueMapKind field, not Django
     for value, count, source in found:
