@@ -3,9 +3,11 @@ import { expect, test, type Page } from '@playwright/test'
 // F-05-T4 (Master PRD F-05-T07; PRD #36 req. 10 to 12): Admin › Migration › Master review at desktop
 // width, with screenshots for the sign-off beside the prototype's "Masters & pricing" and
 // "Settings" screens, whose patterns the screen uses (the prototype has no migration screen).
-// Needs an account holding the migration, masters and settings permissions, and one completed
-// trial run from the invented source (invented data only). The test changes value maps and two
-// invented treatments, signs the review off and clears it again, so a run can be repeated.
+// Needs an account holding the migration, masters and settings permissions, and one fresh trial run
+// from the invented source (invented data only) whose review is still open: every step, the
+// sign-off dialog included, runs on every pass. The test changes value maps and two invented
+// treatments, signs the review off and clears it again, so the lane is reset and seeded again
+// before a repeat pass.
 
 const LOGIN = process.env.E2E_LOGIN
 const PASSWORD = process.env.E2E_PASSWORD
@@ -35,26 +37,41 @@ async function signIn(page: Page) {
 const signoff = (page: Page) => page.getByRole('region', { name: 'Sign-off' })
 const maps = (page: Page) => page.getByRole('region', { name: 'Value maps' })
 
+const reviewLoaded = (page: Page) =>
+  page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/admin/migration/review') && r.ok())
+
 async function openReview(page: Page) {
+  // The screen shows what it held before while it asks again; wait for the new answer.
+  const loaded = reviewLoaded(page)
   await page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Migration' }).click()
   await expect(page.getByRole('heading', { name: 'Master review', level: 1 })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Last run' })).toBeVisible()
-  // The screen shows what it held before while it asks again; wait for the new answer.
-  await page.waitForTimeout(800)
+  await loaded
   await page.waitForLoadState('networkidle')
+  await expect(page.getByRole('heading', { name: 'Last run' })).toBeVisible()
 }
 
-/** Every value of every kind that still needs one is marked "not a value" (the clinic's choice on the screen). */
+// Lists whose every old value must be mapped to a value (Product Owner decision): no "not a value".
+const MUST_MAP = ['Bill number series', 'Role templates']
+
+/** Every value of every kind that still needs one gets the clinic's answer on the screen: the first
+ * value offered for a list that must be mapped, else "not a value". */
 async function resolveOpenMaps(page: Page) {
   const tabs = page.getByRole('navigation', { name: 'Value map kinds' })
   const labels = await tabs.getByRole('link').allTextContents()
   for (const label of labels.filter((l) => /\(\d+ open\)/.test(l))) {
     await tabs.getByRole('link', { name: label }).click()
-    const table = maps(page).getByRole('table', { name: `${label.replace(/ \(\d+ open\)$/, '')} value map` })
+    const title = label.replace(/ \(\d+ open\)$/, '')
+    const table = maps(page).getByRole('table', { name: `${title} value map` })
     await expect(table).toBeVisible()
     const needing = table.getByRole('row').filter({ hasText: 'Needs a value' })
     for (let left = await needing.count(); left > 0; left--) {
-      await needing.first().getByRole('combobox').selectOption({ label: 'Not a value (leave out)' })
+      const select = needing.first().getByRole('combobox')
+      if (MUST_MAP.includes(title)) {
+        await expect(select.locator('option', { hasText: 'Not a value' })).toHaveCount(0)
+        await select.selectOption({ index: 1 })
+      } else {
+        await select.selectOption({ label: 'Not a value (leave out)' })
+      }
       await needing.first().getByRole('button', { name: /^Save/ }).click()
       await expect(needing).toHaveCount(left - 1)
     }
@@ -120,12 +137,10 @@ test('master review: cards, value maps, added fields, sign-off and clearing', as
   })
 
   await test.step('sign-off is not offered while the review is open', async () => {
-    // A repeat run on the same database finds the review already complete: nothing is open then.
     const button = signoff(page).getByRole('button', { name: 'Sign off the review' })
-    if ((await button.count()) > 0 && (await button.isDisabled())) {
-      await expect(signoff(page).getByText(/Not ready to sign off/)).toBeVisible()
-      await shot(page, '3-signoff-open', project)
-    }
+    await expect(button).toBeDisabled()
+    await expect(signoff(page).getByText(/Not ready to sign off/)).toBeVisible()
+    await shot(page, '3-signoff-open', project)
   })
 
   await test.step('the open entries and fields are filled, as the clinic would', async () => {
@@ -135,19 +150,18 @@ test('master review: cards, value maps, added fields, sign-off and clearing', as
 
   await test.step('sign-off: a confirmation, then who and when', async () => {
     const button = signoff(page).getByRole('button', { name: 'Sign off the review' })
-    if (await button.count()) {
-      await expect(button).toBeEnabled()
-      await button.focus()
-      await page.keyboard.press('Enter')
-      const dialog = page.getByRole('dialog', { name: 'Sign off the master review' })
-      await expect(dialog).toBeVisible()
-      await shot(page, '4-signoff-dialog', project)
-      await page.keyboard.press('Escape')
-      await expect(dialog).toBeHidden()
-      await expect(button).toBeFocused()
-      await button.click()
-      await dialog.getByRole('button', { name: 'Sign off' }).click()
-    }
+    await expect(button).toBeEnabled()
+    await button.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Sign off the master review' })
+    await expect(dialog).toBeVisible()
+    await shot(page, '4-signoff-dialog', project)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(button).toBeFocused()
+    await button.click()
+    await dialog.getByRole('button', { name: 'Sign off' }).click()
+    await expect(dialog).toBeHidden()
     await expect(signoff(page).getByText('Signed off', { exact: true })).toBeVisible()
     await expect(signoff(page).getByText(/Signed off by/)).toBeVisible()
     await shot(page, '5-signed-off', project)
