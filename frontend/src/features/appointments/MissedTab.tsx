@@ -10,7 +10,7 @@ import { TextField } from '../../components/ui/TextField'
 import { api, ApiError } from '../../lib/api'
 import { formatDate } from '../../lib/format'
 import { useRequestId } from '../reception/idempotency'
-import { keys, useMissed, type Appointment } from './appointmentsApi'
+import { keys, NOT_MISSED_TEXT, useMissed, type Appointment } from './appointmentsApi'
 import type { BookPrefill } from './BookingDialog'
 
 // Missed (PRD #55 req. 15; tech spec decision 11): the appointments that were not kept, with Rebook
@@ -30,6 +30,10 @@ export function MissedTab({
   const [to, setTo] = useState<string | null>(null)
   const [closing, setClosing] = useState<Appointment | null>(null)
   const missed = useMissed(from, to)
+  // The row is read by id from the list as last loaded, so after a reload (a stale refusal, the job)
+  // the dialog shows and sends the fresh version, with a new request id (Verify R13b). A row that
+  // has left the list keeps the copy it was opened with, so the dialog can still say why.
+  const closingRow = closing ? (missed.data?.items.find((a) => a.id === closing.id) ?? closing) : null
   const range = (
     <CardBody className="flex flex-wrap items-end gap-3">
       <TextField label="From" type="date" value={from ?? missed.data?.from ?? ''} onChange={(e) => e.target.value && setFrom(e.target.value)} />
@@ -93,7 +97,7 @@ export function MissedTab({
           ]}
         />
       )}
-      {closing ? <CloseMissedDialog appointment={closing} onClose={() => setClosing(null)} onDone={(text) => { setClosing(null); onDone(text) }} /> : null}
+      {closingRow ? <CloseMissedDialog appointment={closingRow} onClose={() => setClosing(null)} onDone={(text) => { setClosing(null); onDone(text) }} /> : null}
     </Card>
   )
 }
@@ -106,7 +110,8 @@ function CloseMissedDialog({ appointment, onClose, onDone }: { appointment: Appo
   const [error, setError] = useState<string | null>(null)
   const close = useMutation({
     mutationFn: () => {
-      const body = { reason: reason.trim() }
+      // The row's version: a copy changed meanwhile is refused as stale (Verify R13).
+      const body = { reason: reason.trim(), version: appointment.version }
       return api<{ appointment: Appointment }>(`/appointments/${appointment.id}/close-missed`, { json: body, idempotencyKey: request.idFor(body) })
     },
     onSuccess: () => {
@@ -114,7 +119,16 @@ function CloseMissedDialog({ appointment, onClose, onDone }: { appointment: Appo
       void queryClient.invalidateQueries({ queryKey: keys.all })
       onDone(`${appointment.patient_name}'s missed appointment was closed.`)
     },
-    onError: (err) => (err instanceof ApiError && err.field === 'reason' ? setReasonError(err.message) : setError(err instanceof ApiError ? err.message : String(err))),
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'appointment_not_missed') {
+        // Rebooked or closed meanwhile: say so and load the list again (Verify R11).
+        void queryClient.invalidateQueries({ queryKey: keys.all })
+        return setError(NOT_MISSED_TEXT)
+      }
+      if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
+      if (err instanceof ApiError && err.code === 'stale_record') void queryClient.invalidateQueries({ queryKey: keys.all })
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
   const submit = () => {
     setError(null)

@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.permissions import PERMISSIONS
 from app.core.request_context import Actor
+from app.modules.access.models import AppUser
 from app.modules.appointments import service
 from app.modules.appointments.models import Appointment, AppointmentStatusEvent, DoctorLeave, Holiday
 from app.modules.appointments.schemas import AppointmentIn, HolidayIn, LeaveIn
@@ -304,6 +305,23 @@ def test_the_overbooking_cap_holds(db, scene, set_setting, cap):
     assert counts(db)[2] == 1 + cap
 
 
+def test_the_cap_counts_the_patients_in_the_slot_after_the_base_booking_is_cancelled(db, scene, set_setting):
+    """Verify R3 (review #57 F2): the extra patients are the active appointments in the slot minus one.
+    With cap 1: A, B as the extra one, A cancelled; the slot holds one patient, so C can be added
+    (a plain booking is told the slot may be overbooked), and the cap then holds again."""
+    set_setting("appointments.overbooking", True, organisation_id=scene.org)
+    base = ok(scene.book(), 201)["appointment"]
+    ok(scene.book(patient_id=scene.p2.id, overbook=True), 201)
+    ok(scene.post(f"/{base['id']}/cancel", {"version": base["version"], "reason": "Invented reason"}))
+    taken = error(scene.book(patient_id=scene.p3.id), 409, "slot_taken")
+    assert taken["details"]["can_overbook"] is True
+    third = ok(scene.book(patient_id=scene.p3.id, overbook=True), 201)["appointment"]
+    assert third["start"] == "09:00"
+    beyond = patient(scene.db, scene.a1, "ZQB0098", "Invented Later Person", "+919000071098")
+    error(scene.book(patient_id=beyond.id, overbook=True), 409, "overbook_limit")
+    assert error(scene.book(patient_id=beyond.id), 409, "slot_taken")["details"]["can_overbook"] is False
+
+
 def test_the_overbooking_settings_are_built_and_declared():
     from app.modules.settings.catalogue import CATALOGUE
 
@@ -352,6 +370,34 @@ def test_a_slot_overlapped_by_an_appointment_that_started_earlier_is_taken(db, s
     assert next(s for s in slots if s["start"] == "09:15")["state"] == "taken"
     error(scene.book(start_time="09:15"), 409, "slot_taken")
     ok(scene.book(start_time="09:30"), 201)
+
+
+# --- A slot taken by the doctor at another branch (Verify R4; review #57 F3) ------------------------
+
+
+def test_a_slot_taken_by_the_doctor_at_another_branch_shows_taken_with_ids_only(db, scene):
+    """The booking check counts the doctor's appointments at any branch; the day view and the slot
+    list now agree: the slot is taken, naming the other branch's appointment by id only."""
+    db.add(DoctorBranch(organisation_id=scene.org, branch_id=scene.a2.id, doctor_id=scene.d1.id))
+    db.flush()
+    away = appointment(db, scene.p1, scene.d1, MON, time(9), minutes=30, branch=scene.a2)  # 09:00-09:30
+    desk = role_user(db, scene.world, "orga.reception.a1only", "reception", scene.a1)
+    for headers in (scene.admin, sign_in(scene.client, desk.username)):
+        r = scene.get("/day", headers=headers, date=MON.isoformat())
+        day = ok(r)
+        column = next(c for c in day["columns"] if c["doctor_id"] == scene.d1.id)
+        states = {s["start"]: s for s in column["slots"]}
+        for start in ("09:00", "09:15"):
+            assert states[start]["state"] == "taken", start
+            assert states[start]["appointment_ids"] == [] and states[start]["other_branch_ids"] == [away.id]
+        assert states["09:30"]["state"] == "free" and states["09:30"]["other_branch_ids"] == []
+        assert away.id not in [a["id"] for a in day["appointments"]]
+        listed = ok(scene.get("/slots", headers=headers, doctor_id=scene.d1.id, date=MON.isoformat()))
+        slot = next(s for s in listed["slots"] if s["start"] == "09:15")
+        assert (slot["state"], slot["other_branch_ids"]) == ("taken", [away.id])
+        assert SECRET_NAME not in r.text and SECRET_NAME not in str(listed)
+        assert scene.a2.name not in r.text
+    error(scene.book(start_time="09:15"), 409, "slot_taken")
 
 
 # --- A new patient through F-06's checks (PRD req. 17; AC3) ---------------------------------------
@@ -668,7 +714,7 @@ def _committed_diary(engine, *, overbooking: bool = False, cap: int | None = Non
             if org_id is not None:
                 for model in (
                     AppointmentStatusEvent, Appointment, Holiday, DoctorLeave, SettingValue, Patient,
-                    DoctorSchedule, DoctorBranch, Doctor, AppointmentType, Branch,
+                    AppUser, DoctorSchedule, DoctorBranch, Doctor, AppointmentType, Branch,
                 ):  # fmt: skip
                     setup.execute(delete(model).where(model.organisation_id == org_id))
                 setup.execute(delete(Organisation).where(Organisation.id == org_id))
@@ -842,3 +888,60 @@ def test_a_holiday_saved_while_a_booking_is_in_progress_waits_and_lists_it(engin
         assert waited, "the holiday save did not wait for the booking in progress"
         assert second == "ok"
         assert [c["patient_id"] for c in saved["clashes"]] == [diary.patient_ids[0]]
+
+
+def _close_as_duplicate(session: Session, diary: Diary) -> None:
+    """F-06's close as written: the patient row locked and changed, the transaction left open."""
+    closer = AppUser(
+        organisation_id=diary.actor.organisation_id, username=f"invented.closer.{uuid.uuid4().hex[:8]}",
+        full_name="Invented Closer",
+    )  # fmt: skip
+    session.add(closer)
+    session.flush()
+    who = session.scalar(
+        select(Patient).where(Patient.id == diary.patient_ids[0]).with_for_update(of=Patient)
+    )
+    assert who is not None
+    who.closed_into_id = diary.patient_ids[1]
+    who.closed_at = datetime.now(UTC)
+    who.closed_by = closer.id
+    who.closed_reason = "Invented duplicate"
+    session.flush()
+
+
+def test_a_booking_racing_a_close_as_duplicate_waits_and_is_refused(engine):
+    """Verify R1 (review #57 F4, inv#22): booking an existing patient locks the patient row and reads it
+    afresh, so a close committed while the booking waits is seen and no Scheduled appointment is left
+    on a closed patient."""
+    with _committed_diary(engine) as diary:
+        first, second, waited, _ = _race(
+            engine, diary,
+            lambda s: _close_as_duplicate(s, diary),
+            lambda s: service.book(s, diary.actor, diary.body(0)),
+        )  # fmt: skip
+        assert first == "ok"
+        assert second == "patient_closed"
+        assert waited, "the booking did not wait for the close's lock on the patient"
+        assert _holders(engine, diary) == []
+
+
+def test_two_overlapping_leaves_saved_at_once_give_one_save_and_one_leave_overlap(engine):
+    """Verify R10 (review #56 F3): leave overlap has no database backstop, so the save's lock is its
+    guard. Two overlapping leaves for one doctor saved at once: the second waits for the first and is
+    refused with leave_overlap; one leave is stored."""
+    with _committed_diary(engine) as diary:
+        two_days = LeaveIn(doctor_id=diary.doctor_id, date_from=MON, date_to=TUE)
+        second_day = LeaveIn(doctor_id=diary.doctor_id, date_from=TUE)
+        first, second, waited, _ = _race(
+            engine, diary,
+            lambda s: service.add_leave(s, diary.actor, two_days),
+            lambda s: service.add_leave(s, diary.actor, second_day),
+        )  # fmt: skip
+        assert first == "ok"
+        assert waited, "the second leave save did not wait for the first one's lock"
+        assert second == "leave_overlap"
+        with _own_session(engine) as check:
+            stored = check.scalars(
+                select(DoctorLeave).where(DoctorLeave.organisation_id == diary.actor.organisation_id)
+            ).all()
+            assert [(row.date_from, row.date_to) for row in stored] == [(MON, TUE)]

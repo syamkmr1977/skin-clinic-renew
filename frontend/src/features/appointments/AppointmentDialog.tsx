@@ -25,6 +25,8 @@ import { OverbookWarning, SlotFields, type SlotErrors } from './SlotFields'
 
 export type AppointmentMode = 'view' | 'reschedule' | 'cancel'
 
+const STALE_TEXT = 'This appointment was changed by someone else. It has been loaded again: check it and try again.'
+
 const EVENT_LABEL: Record<string, string> = {
   booked: 'Booked',
   rescheduled: 'Rescheduled',
@@ -121,6 +123,25 @@ function Body({
   const branch = options.branches.find((b) => b.id === current.branch_id)
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: keys.all })
+  // Passed its cut-off meanwhile (409 appointment_missed): say so and load the day and this
+  // appointment again, which now shows it Missed (Verify R11).
+  const missed = (err: unknown): boolean => {
+    if (!(err instanceof ApiError) || err.code !== 'appointment_missed') return false
+    setWarn(false)
+    setMode('view')
+    setError(err.message)
+    refresh()
+    return true
+  }
+  // Changed by someone else (409 stale_record): load the appointment again and keep the form, so a
+  // retry sends the new version (Verify R12).
+  const stale = (err: unknown): boolean => {
+    if (!(err instanceof ApiError) || err.code !== 'stale_record') return false
+    setWarn(false)
+    setError(STALE_TEXT)
+    refresh()
+    return true
+  }
 
   const move = useMutation({
     mutationFn: (overbook: boolean) => {
@@ -141,6 +162,7 @@ function Body({
     },
     onError: (err) => {
       setWarn(false)
+      if (missed(err) || stale(err)) return
       if (!(err instanceof ApiError)) return setError(String(err))
       if (err.code === 'slot_taken') {
         void queryClient.invalidateQueries({ queryKey: ['appointments', 'slots'] })
@@ -163,7 +185,11 @@ function Body({
       refresh()
       onDone('Appointment cancelled.')
     },
-    onError: (err) => (err instanceof ApiError && err.field === 'reason' ? setReasonError(err.message) : setError(err instanceof ApiError ? err.message : String(err))),
+    onError: (err) => {
+      if (missed(err) || stale(err)) return
+      if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
 
   const arrive = useMutation({
@@ -177,7 +203,10 @@ function Body({
       onClose()
       onSlip(out.slip)
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : String(err)),
+    onError: (err) => {
+      if (missed(err) || stale(err)) return
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
 
   const reset = () => {

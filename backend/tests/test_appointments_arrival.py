@@ -151,6 +151,49 @@ def test_a_repeated_arrival_gives_one_visit(db, scene):
     assert len(db.scalars(select(Visit).where(Visit.patient_id == scene.p1.id)).all()) == 1
 
 
+def test_a_first_arrival_that_loses_the_race_answers_200_with_the_stored_visit(db, scene, monkeypatch):
+    """Verify R2 (review #57 F6): two first clicks with different request ids. The loser's request
+    reaches the locked read after the winner committed; the route's unlocked pre-check, if any, saw
+    the appointment Scheduled. That read is replayed here by making any such pre-check answer "not
+    yet arrived" (one session cannot run two requests at once; the row lock that serialises them is
+    unchanged). The loser answers 200 with the stored visit, and one visit exists."""
+    from app.modules.appointments import service
+
+    row = _today_appointment(scene)
+    visit = ok(_arrive(scene, row.id), 201)["visit"]
+    monkeypatch.setattr(service, "already_arrived", lambda *args, **kwargs: False, raising=False)
+    loser = ok(_arrive(scene, row.id), 200)
+    assert loser["visit"]["id"] == visit["id"]
+    assert len(db.scalars(select(Visit).where(Visit.patient_id == scene.p1.id)).all()) == 1
+
+
+def test_an_arrival_needs_a_request_id_also_once_arrived(db, scene):
+    """Verify R2: the already-arrived answer goes through the request-id rule like the first one."""
+    row = _today_appointment(scene)
+    path = f"{APPOINTMENTS}/{row.id}/arrive"
+    error(scene.client.post(path, json={}, headers=scene.admin), 400, "idempotency_key_required")
+    ok(_arrive(scene, row.id), 201)
+    error(scene.client.post(path, json={}, headers=scene.admin), 400, "idempotency_key_required")
+
+
+def test_a_request_id_reused_for_another_body_or_endpoint_is_refused_once_arrived(db, scene):
+    """Verify R2: as ``run_once`` does elsewhere, a request id is bound to its endpoint and body."""
+    row = _today_appointment(scene)
+    other = _today_appointment(scene, who=scene.p2, doctor=scene.d2)
+    headers = {**scene.admin, "Idempotency-Key": uuid.uuid4().hex}
+    ok(scene.client.post(f"{APPOINTMENTS}/{row.id}/arrive", json={}, headers=headers), 201)
+    reused_body = scene.client.post(f"{APPOINTMENTS}/{row.id}/arrive", json={"version": 1}, headers=headers)
+    error(reused_body, 409, "idempotency_key_reused")
+    elsewhere = {**scene.admin, "Idempotency-Key": uuid.uuid4().hex}
+    ok(scene.client.post(f"{APPOINTMENTS}/{other.id}/arrive", json={}, headers=elsewhere), 201)
+    error(
+        scene.client.post(f"{APPOINTMENTS}/{row.id}/arrive", json={}, headers=elsewhere),
+        409,
+        "idempotency_key_reused",
+    )
+    assert counts(db)[1] == 2
+
+
 def test_arrival_on_another_date_changes_nothing(db, scene):
     row = appointment(db, scene.p1, scene.d1, today() + timedelta(days=1), time(9))
     before, numbers = counts(db), counters(db)

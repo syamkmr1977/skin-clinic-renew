@@ -209,6 +209,16 @@ describe('the day grid', () => {
     expect(within(g).queryByRole('button', { name: 'Book Dr. Other Doctor at 09:00' })).not.toBeInTheDocument()
   })
 
+  it('shows a slot taken by the doctor at another branch as taken, with no patient (Verify R4)', async () => {
+    const away = { ...slot('09:15', '09:30', 'taken'), other_branch_ids: [901] }
+    const day = { ...DAY, columns: [{ ...DAY.columns[0]!, slots: [DAY.columns[0]!.slots[0]!, away] }, DAY.columns[1]!] }
+    apptApi(DESK, at('GET', '/appointments/day', () => json(200, day)))
+    renderApp('/reception/appointments')
+    const g = await grid()
+    expect(within(g).getByLabelText('09:15 taken at another branch')).toHaveTextContent('Taken (other branch)')
+    expect(within(g).queryByRole('button', { name: 'Book Dr. Test Doctor at 09:15' })).not.toBeInTheDocument()
+  })
+
   it('names the clinic holiday and marks a clashing appointment as needing attention', async () => {
     const holiday = { ...DAY, holiday: { id: 4, name: 'Invented Festival' }, appointments: [appt({ clash: { kind: 'holiday', id: 4, name: 'Invented Festival' } })] }
     apptApi(DESK, at('GET', '/appointments/day', () => json(200, holiday)))
@@ -344,6 +354,16 @@ describe('the booking dialog', () => {
     expect(options.map((o) => o.textContent)).toEqual(['09:00 · Slot taken', '09:15', '09:30'])
     expect(options[0]).toBeDisabled()
     expect(options[1]).toBeEnabled()
+  })
+
+  it('marks a slot taken by the doctor at another branch in the time list (Verify R4)', async () => {
+    const slots = { ...SLOTS, slots: [SLOTS.slots[0]!, SLOTS.slots[1]!, { ...slot('09:30', '09:45', 'taken'), other_branch_ids: [901] }] }
+    apptApi(DESK, at('GET', '/appointments/slots', () => json(200, slots)))
+    renderApp('/reception/appointments')
+    const dialog = await openBooking()
+    const options = [...within(dialog).getByLabelText('Time').querySelectorAll('option')]
+    expect(options.map((o) => o.textContent)).toEqual(['09:00 · Slot taken', '09:15', '09:30 · Slot taken (other branch)'])
+    expect(options[2]).toBeDisabled()
   })
 
   it('answers a slot taken in the meantime with "Slot taken" and loads the slots again', async () => {
@@ -543,7 +563,7 @@ describe('the appointment dialog', () => {
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Reschedule' }))
     await waitFor(() => expect(within(dialog).getByLabelText('Time')).toHaveValue('09:00'))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move appointment' }))
-    expect(await within(dialog).findByText('This record was changed by someone else. Reload it.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(STALE_TEXT)).toBeInTheDocument()
   })
 
   it('cancels only with a reason', async () => {
@@ -679,7 +699,7 @@ describe('Missed', () => {
     await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Patient called to say no')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
     await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(1))
-    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Patient called to say no' })
+    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Patient called to say no', version: 1 })
     expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.headers['Idempotency-Key']).toBeTruthy()
     expect(await screen.findByText(/Test Patient Four's missed appointment was closed/)).toBeInTheDocument()
   })
@@ -942,5 +962,187 @@ describe('Holidays and leave', () => {
     renderApp('/reception/appointments?tab=schedule')
     expect(await screen.findByText('Loading holidays…')).toBeInTheDocument()
     expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem.')
+  })
+})
+
+// --- Verify repairs (F-08 Verify; reviews #59 F1, F2, F3, F5) --------------------------------------
+
+const MISSED_ONE = {
+  from: '2026-12-12', to: TODAY, branch_id: 11,
+  items: [appt({ id: 501, status: 'missed', local_date: '2026-12-16', patient_name: 'Test Patient Four', start: '10:00', patient_id: 104, version: 3 })],
+}
+const missedCalls = (fetch: ReturnType<typeof fakeFetch>) =>
+  fetch.mock.calls.filter(([u, init]) => String(u).startsWith('/api/v1/appointments/missed') && ((init as RequestInit | undefined)?.method ?? 'GET') === 'GET').length
+const MISSED_TEXT = 'This appointment was missed. Rebook it from the missed list.'
+const NOT_MISSED_TEXT = 'This appointment is no longer in the missed list: it was already rebooked or closed. The list has been refreshed.'
+
+/** Opens the appointment dialog and runs one action up to its request. */
+async function runAction(dialog: HTMLElement, action: string) {
+  await within(dialog).findByText('Patient asked')
+  if (action === 'arrive') return userEvent.click(within(dialog).getByRole('button', { name: 'Mark arrived' }))
+  if (action === 'reschedule') {
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reschedule' }))
+    await waitFor(() => expect(within(dialog).getByLabelText('Time')).toHaveValue('09:00'))
+    return userEvent.click(within(dialog).getByRole('button', { name: 'Move appointment' }))
+  }
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel appointment' }))
+  await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+  return userEvent.click(within(dialog).getByRole('button', { name: 'Cancel this appointment' }))
+}
+
+describe('Verify R11: missed and no-longer-missed refusals', () => {
+  it.each(['arrive', 'reschedule', 'cancel'])('%s refused as appointment_missed shows why and loads the day and the appointment again', async (action) => {
+    const fetch = apptApi(DESK, on('POST', `/appointments/301/${action}`, () => failure(409, 'appointment_missed', MISSED_TEXT)))
+    renderApp('/reception/appointments')
+    const dialog = await openAppointment()
+    await within(dialog).findByText('Patient asked')
+    const days = dayCalls(fetch)
+    const details = callsTo(fetch, 'GET', '/appointments/301').length
+    await runAction(dialog, action)
+    expect(await within(dialog).findByText(MISSED_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/appointments/301').length).toBeGreaterThan(details))
+    await waitFor(() => expect(dayCalls(fetch)).toBeGreaterThan(days))
+    expect(screen.queryByRole('dialog', { name: 'OP slip' })).not.toBeInTheDocument()
+  })
+
+  it('Close refused as appointment_not_missed says so and loads the missed list again', async () => {
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, MISSED_ONE)),
+      on('POST', '/appointments/501/close-missed', () => failure(409, 'appointment_not_missed', 'This appointment is not in the missed list.')),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Close · Test Patient Four' })
+    const before = missedCalls(fetch)
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
+    expect(await screen.findByText(NOT_MISSED_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(missedCalls(fetch)).toBeGreaterThan(before))
+  })
+
+  it('Rebook refused as appointment_not_missed says so and loads the missed list again', async () => {
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, MISSED_ONE)),
+      on('POST', '/appointments', () => failure(409, 'appointment_not_missed', 'This appointment is not in the missed list.')),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Rebook Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Book appointment' })
+    setValue(within(dialog).getByLabelText('Date'), '2026-12-21')
+    await within(dialog).findByRole('option', { name: '09:15' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Time'), '09:15')
+    const before = missedCalls(fetch)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
+    expect(await within(dialog).findByText(NOT_MISSED_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(missedCalls(fetch)).toBeGreaterThan(before))
+  })
+})
+
+const STALE_TEXT = 'This appointment was changed by someone else. It has been loaded again: check it and try again.'
+
+describe('Verify R12: an outdated copy is loaded again and can be retried', () => {
+  it.each(['arrive', 'reschedule', 'cancel'])('%s refused as stale_record loads the appointment and retries with its new version', async (action) => {
+    let refused = false
+    const fresh = () => appt({ version: refused ? 2 : 1 })
+    const done = action === 'arrive'
+      ? { appointment: appt({ status: 'arrived', visit_id: 502, version: 3 }), visit: { id: 502, visit_number: 'OP000013' }, slip: SLIP }
+      : { appointment: appt({ status: action === 'cancel' ? 'cancelled' : 'scheduled', version: 3 }) }
+    const fetch = apptApi(
+      DESK,
+      on('GET', '/appointments/301', () => json(200, { appointment: fresh(), events: EVENTS })),
+      on('POST', `/appointments/301/${action}`, () => {
+        if (refused) return json(action === 'arrive' ? 201 : 200, done)
+        refused = true
+        return failure(409, 'stale_record', 'This record was changed by someone else. Reload it.')
+      }),
+    )
+    renderApp('/reception/appointments')
+    const dialog = await openAppointment()
+    await runAction(dialog, action)
+    expect(await within(dialog).findByText(STALE_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/appointments/301').length).toBeGreaterThan(1))
+    const again = { arrive: 'Mark arrived', reschedule: 'Move appointment', cancel: 'Cancel this appointment' }[action]!
+    await userEvent.click(within(dialog).getByRole('button', { name: again }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', `/appointments/301/${action}`)).toHaveLength(2))
+    const [first, second] = callsTo(fetch, 'POST', `/appointments/301/${action}`)
+    expect(first?.body.version).toBe(1)
+    expect(second?.body.version).toBe(2)
+    expect(second?.headers['Idempotency-Key']).not.toBe(first?.headers['Idempotency-Key'])
+  })
+})
+
+describe('Verify R13: Close sends the version of the row', () => {
+  it('sends the version the missed list gave, so a stale copy is refused', async () => {
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, MISSED_ONE)),
+      on('POST', '/appointments/501/close-missed', () => json(200, { appointment: appt({ id: 501, status: 'missed', version: 4 }) })),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Close · Test Patient Four' })
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(1))
+    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Invented reason', version: 3 })
+  })
+})
+
+describe('Verify R14: Book and arrive through the overbooking warning', () => {
+  it('keeps the arrive flag, so the extra walk-in is booked and marked arrived', async () => {
+    let first = true
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/options', () => json(200, OVERBOOKABLE)),
+      on('POST', '/appointments', () => {
+        if (first) {
+          first = false
+          return failure(409, 'slot_taken', 'Slot taken', null, { can_overbook: true })
+        }
+        return json(201, { appointment: appt({ id: 312, overbooked: true, status: 'arrived', visit_id: 502 }), visit: { id: 502, visit_number: 'OP000013' }, slip: SLIP, patient: null })
+      }),
+    )
+    renderApp('/reception/appointments')
+    const dialog = await openBooking()
+    await choosePatient(dialog)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book and arrive' }))
+    await within(dialog).findByRole('alert')
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Book one more patient/ }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments')).toHaveLength(2))
+    expect(callsTo(fetch, 'POST', '/appointments')[0]?.body).toMatchObject({ arrive: true })
+    expect(callsTo(fetch, 'POST', '/appointments')[1]?.body).toMatchObject({ overbook: true, arrive: true })
+    expect(await screen.findByRole('dialog', { name: 'OP slip' })).toHaveTextContent('OP000013')
+  })
+})
+
+describe('Verify R13b: Close retries with the reloaded row after a stale refusal', () => {
+  it('sends the version of the reloaded list with a new request id', async () => {
+    let refused = false
+    const list = () => ({ ...MISSED_ONE, items: [{ ...MISSED_ONE.items[0]!, version: refused ? 4 : 3 }] })
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, list())),
+      on('POST', '/appointments/501/close-missed', () => {
+        if (refused) return json(200, { appointment: appt({ id: 501, status: 'missed', version: 5 }) })
+        refused = true
+        return failure(409, 'stale_record', 'This record was changed by someone else. Reload it.')
+      }),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Close · Test Patient Four' })
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+    const before = missedCalls(fetch)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
+    await screen.findByText('This record was changed by someone else. Reload it.')
+    await waitFor(() => expect(missedCalls(fetch)).toBeGreaterThan(before))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Close · Test Patient Four' })).getByRole('button', { name: 'Close without rebooking' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(2))
+    const [first, second] = callsTo(fetch, 'POST', '/appointments/501/close-missed')
+    expect(first?.body).toEqual({ reason: 'Invented reason', version: 3 })
+    expect(second?.body).toEqual({ reason: 'Invented reason', version: 4 })
+    expect(second?.headers['Idempotency-Key']).not.toBe(first?.headers['Idempotency-Key'])
   })
 })

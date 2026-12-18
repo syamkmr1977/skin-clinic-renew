@@ -339,12 +339,9 @@ class Cutoffs:
 
     def status(self, row: Appointment, now: datetime) -> str:
         """The effective status: ``missed`` for a Scheduled appointment past its cut-off, else the
-        stored one."""
+        stored one. The one entry point every reader uses (the tech spec's ``effective_status``;
+        Verify R8)."""
         return MISSED if self.missed(row, now) else row.status
-
-
-def effective_status(db: Session, row: Appointment, now: datetime | None = None) -> str:
-    return Cutoffs(db, row.organisation_id).status(row, now or _now())
 
 
 def store_missed(db: Session, row: Appointment, cutoff: datetime, now: datetime) -> None:
@@ -508,6 +505,10 @@ def options(db: Session, actor: Actor) -> dict[str, Any]:
 # --- Day view and slots (PRD req. 1, 20) ----------------------------------------------------------
 
 
+def _overlapping(rows: Sequence[Appointment], doctor_id: int, begin: datetime, end: datetime) -> list[int]:
+    return [a.id for a in rows if a.doctor_id == doctor_id and a.starts_at < end and a.ends_at > begin]
+
+
 def _slot_rows(
     doctor: Doctor,
     timings: Sequence[DoctorSchedule],
@@ -518,21 +519,23 @@ def _slot_rows(
     holding: Sequence[Appointment],
     holidays: Sequence[rules.HolidayPeriod],
     leave: Sequence[rules.LeavePeriod],
+    elsewhere: Sequence[Appointment] = (),
 ) -> list[dict[str, Any]]:
     """A doctor's slots on ``day`` with their state: blocked (holiday, leave) first, then taken (a
     Scheduled or Arrived appointment overlaps it, also one that started in an earlier slot: T1 review
-    F1), then past, else free. Every slot lists the holding appointments that overlap it."""
+    F1; or one of the doctor's at another branch, as the booking check counts it: Verify R4), then
+    past, else free. Every slot lists the holding appointments of this branch that overlap it, and
+    those of other branches by id only (``other_branch_ids``)."""
     out = []
     for slot in rules.slots_for(timings, day, default_minutes, doctor_minutes=doctor.slot_minutes):
         begin = rules.moment(day, slot.start, zone)
         end = rules.slot_end(day, slot, zone)
-        inside = [
-            a.id for a in holding if a.doctor_id == doctor.id and a.starts_at < end and a.ends_at > begin
-        ]
+        inside = _overlapping(holding, doctor.id, begin, end)
+        away = _overlapping(elsewhere, doctor.id, begin, end)
         block = rules.blocked_by(doctor.id, day, slot.start, slot.end, holidays, leave)
         if block is not None:
             state: str = block.kind
-        elif inside:
+        elif inside or away:
             state = TAKEN
         elif rules.is_past(day, slot, zone, now):
             state = PAST
@@ -545,10 +548,35 @@ def _slot_rows(
                 "minutes": slot.minutes,
                 "state": state,
                 "appointment_ids": inside,
+                "other_branch_ids": away,
                 "block": _block_out(block),
             }
         )
     return out
+
+
+def _elsewhere(
+    db: Session, actor: Actor, branch_id: int, doctor_ids: Iterable[int], day: date
+) -> list[Appointment]:
+    """The Scheduled or Arrived appointments of these doctors at the organisation's other branches
+    around ``day`` (the day before and after cover another branch's clock). Only their ids and times
+    are used: no patient or branch detail leaves this read (Verify R4)."""
+    wanted = set(doctor_ids)
+    if not wanted:
+        return []
+    return list(
+        db.scalars(
+            select(Appointment).where(
+                Appointment.organisation_id == actor.organisation_id,
+                Appointment.branch_id != branch_id,
+                Appointment.doctor_id.in_(wanted),
+                Appointment.status.in_(HOLDING),
+                Appointment.is_active.is_(True),
+                Appointment.local_date >= day - timedelta(days=1),
+                Appointment.local_date <= day + timedelta(days=1),
+            )
+        )
+    )
 
 
 def _holiday_out(row: Holiday) -> dict[str, Any]:
@@ -618,10 +646,11 @@ def day_view(db: Session, actor: Actor, day: date | None = None) -> dict[str, An
     timings = _timings(db, actor, branch.id, doctors)
     default_minutes = _slot_minutes(db, actor.organisation_id)
     holding = [r for r in rows if r.status in HOLDING]
+    elsewhere = _elsewhere(db, actor, branch.id, doctors, day)
     columns = []
     for doctor in sorted(doctors.values(), key=lambda d: (d.name.lower(), d.id)):
         slots = _slot_rows(
-            doctor, timings[doctor.id], day, zone, now, default_minutes, holding, holidays, leave
+            doctor, timings[doctor.id], day, zone, now, default_minutes, holding, holidays, leave, elsewhere
         )
         if slots or any(r.doctor_id == doctor.id for r in rows):
             columns.append({"doctor_id": doctor.id, "doctor": doctor.name, "slots": slots})
@@ -669,6 +698,7 @@ def slots(
         holding,
         _holidays(db, actor, branch.id, day, day),
         leave,
+        _elsewhere(db, actor, branch.id, [doctor.id], day),
     )
     return {"doctor_id": doctor.id, "doctor": doctor.name, "branch_id": branch.id, "date": day, "slots": rows}
 
@@ -1090,7 +1120,7 @@ def _take_slot(
 ) -> _Booked:
     """Booking checks 6 (tech spec #55): under the doctor-day lock, the time must start a slot of the
     doctor's timing, not be past, not be blocked, and not be taken unless the actor may overbook it
-    and the slot is below the cap."""
+    and the slot holds fewer than ``1 + cap`` active appointments."""
     if day is None:
         raise _required("date", "Date")
     if start is None:
@@ -1138,7 +1168,10 @@ def _take_slot(
         return _Booked(day, begins, ends, False, [])
     allowed = bool(get_setting(OVERBOOK_SETTING, organisation_id=org, db=db)) and actor.can(OVERBOOK)
     cap = int(get_setting(OVERBOOK_CAP_SETTING, organisation_id=org, db=db))
-    extra = sum(1 for h in holders if h.overbooked)
+    # The extra patients are the active appointments in the slot less the one it is booked for,
+    # whatever their flags: once the base booking is cancelled the slot holds one patient fewer and
+    # the cap is counted again from it (Verify R3). Counted under the doctor-day lock taken above.
+    extra = len(holders) - 1
     if not (overbook and allowed):
         raise _slot_taken(allowed and extra < cap)
     if extra >= cap:
@@ -1211,6 +1244,22 @@ def _new_patient_values(
         raise
 
 
+def _locked_patient(db: Session, actor: Actor, patient_id: int) -> Patient:
+    """An existing patient the actor may see, read afresh and locked for this transaction (404
+    otherwise), so a close as duplicate or a deactivation racing the booking is seen before the
+    appointment is saved (inv#22; Verify R1). Taken before the doctor-day lock, as ``open_visit``
+    takes it before a visit: patient, then doctor-day, keeps the lock order acyclic."""
+    patient = db.scalar(
+        patients.clinic_patients(actor)
+        .where(Patient.id == patient_id)
+        .with_for_update(of=Patient)
+        .execution_options(populate_existing=True)
+    )
+    if patient is None:
+        raise NotFound("Record not found.")
+    return patient
+
+
 def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
     """Book an existing or a new patient into a slot (with ``arrive``: and mark arrival); 201
     ``{appointment, visit, slip, patient}``. The patient and the appointment are saved together or
@@ -1229,7 +1278,7 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
     if body.new_patient is not None:
         prepared = _new_patient_values(db, actor, branch, body.new_patient)
     elif patient_id is not None:
-        patient = patients.get_visible(db, actor, patient_id)
+        patient = _locked_patient(db, actor, patient_id)
         patients.check_open(patient)
     else:
         raise _required("patient_id", "Patient")
@@ -1539,30 +1588,20 @@ def _arrive_row(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
     return {"visit": visit, "slip": opened["slip"]}
 
 
-def already_arrived(db: Session, actor: Actor, appointment_id: int) -> bool:
-    row = db.scalar(
-        scoped(select(Appointment), Appointment, actor).where(
-            Appointment.id == appointment_id,
-            Appointment.is_active.is_(True),
-            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
-        )
-    )
-    return row is not None and row.status in SEEN and row.visit_id is not None
-
-
-def arrive(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> dict[str, Any]:
-    """Mark arrival (PRD req. 12); ``{appointment, visit, slip}``. An appointment already arrived
-    answers its stored visit, so a repeated click opens one visit (inv#11)."""
+def arrival(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> tuple[dict[str, Any], bool]:
+    """Mark arrival (PRD req. 12): ``({appointment, visit, slip}, opened)``. The row is locked and read
+    afresh, so of two clicks one opens the visit and the other, waiting for it, finds the appointment
+    arrived and answers its stored visit with ``opened`` false (inv#11; Verify R2)."""
     row = _locked(db, actor, appointment_id)
     if row.status in SEEN and row.visit_id is not None:
-        return {"appointment": _out(db, actor, row), **_visit_and_slip(db, actor, row)}
+        return {"appointment": _out(db, actor, row), **_visit_and_slip(db, actor, row)}, False
     if body.version is not None:
         check_version(row, body.version)
     _scheduled_only(row)
     _not_missed(db, row)
     with db.begin_nested():
-        arrival = _arrive_row(db, actor, row)
-    return {"appointment": _out(db, actor, row), **arrival}
+        arrived = _arrive_row(db, actor, row)
+    return {"appointment": _out(db, actor, row), **arrived}, True
 
 
 def arrived_today(db: Session, actor: Actor, doctor_id: int | None = None) -> dict[str, Any]:

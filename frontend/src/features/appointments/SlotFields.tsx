@@ -19,7 +19,8 @@ function timeOptions(slots: Slot[] | undefined, time: string, ownId: number | un
       const own = ownId !== undefined && s.appointment_ids.includes(ownId)
       if (s.state === 'free') return { value: s.start, label: s.start }
       if (own) return { value: s.start, label: `${s.start} · current time` }
-      return { value: s.start, label: `${s.start} · Slot taken`, disabled: !canOverbook }
+      const away = s.appointment_ids.length === 0 && (s.other_branch_ids ?? []).length > 0
+      return { value: s.start, label: `${s.start} · Slot taken${away ? ' (other branch)' : ''}`, disabled: !canOverbook }
     })
   return slots === undefined ? [{ value: time, label: 'Loading…' }] : time === '' ? [{ value: '', label: 'Choose…' }, ...list] : list
 }

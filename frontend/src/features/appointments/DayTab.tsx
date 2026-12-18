@@ -51,6 +51,8 @@ function cellsOf(
           children: slot.state === 'holiday' ? (slot.block?.name ?? 'Holiday') : 'Leave',
         },
       ]
+    if (slot.state === 'taken' && slot.appointment_ids.length === 0 && (slot.other_branch_ids ?? []).length > 0)
+      return [{ key: `${slot.start}-away`, kind: 'blocked', label: `${slot.start} taken at another branch`, children: 'Taken (other branch)' }]
     if (slot.state === 'taken') return [{ key: `${slot.start}-taken`, kind: 'blocked', label: `${slot.start} taken`, children: 'Taken' }]
     if (slot.state === 'past') return [{ key: `${slot.start}-past`, kind: 'past', label: `${slot.start} has passed`, children: 'Past' }]
     const prefill: BookPrefill = { branchId: day.branch_id, doctorId: doctor.doctor_id, date: day.date, time: slot.start }

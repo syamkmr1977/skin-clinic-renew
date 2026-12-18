@@ -60,7 +60,16 @@ export type Appointment = {
   missed_at?: string | null
 }
 export type SlotState = 'free' | 'taken' | 'past' | 'holiday' | 'leave'
-export type Slot = { start: string; end: string; minutes: number; state: SlotState; appointment_ids: number[]; block: Block | null }
+export type Slot = {
+  start: string
+  end: string
+  minutes: number
+  state: SlotState
+  appointment_ids: number[]
+  /** The doctor's appointments at another branch that hold this slot: ids only, no patient. */
+  other_branch_ids?: number[]
+  block: Block | null
+}
 export type DayColumn = { doctor_id: number; doctor: string; slots: Slot[] }
 export type DayView = {
   date: string
@@ -210,6 +219,9 @@ export function addDays(iso: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days)
   return d.toISOString().slice(0, 10)
 }
+
+/** A missed appointment that was rebooked or closed meanwhile (409 ``appointment_not_missed``). */
+export const NOT_MISSED_TEXT = 'This appointment is no longer in the missed list: it was already rebooked or closed. The list has been refreshed.'
 
 export const errorText = (err: unknown): string => (err instanceof ApiError ? err.message : String(err))
 

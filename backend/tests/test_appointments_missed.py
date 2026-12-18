@@ -214,11 +214,35 @@ def test_the_cut_off_follows_the_mode_on_read(db, scene, set_setting):
 
 
 def _missed_today(db: Session, scene: Scene, set_setting: Any) -> Appointment:
-    """A Scheduled appointment today whose cut-off (its slot's end) has passed."""
-    if datetime.now(UTC) < at(today(), "00:10"):
+    """A Scheduled appointment today whose cut-off (its slot's end, 00:15) has passed; skipped before
+    it (Verify R5)."""
+    if datetime.now(UTC) < at(today(), "00:15"):
         pytest.skip("no slot has ended yet today on the branch clock")
     _mode(set_setting, scene, "minutes_after_slot", missed_after_minutes=0)
     return appointment(db, scene.p1, scene.d1, today(), time(0))
+
+
+def test_the_missed_today_helper_skips_until_its_appointment_is_missed(db, scene, set_setting, monkeypatch):
+    """Verify R5 (review #58 F1): run as if at 00:12 on the branch clock, the helper either skips or
+    gives an appointment already past its cut-off (here 00:15: the slot's end, 0 minutes after)."""
+    import sys
+
+    from app.modules.appointments.service import Cutoffs
+
+    early = at(today(), "00:12")
+
+    class Early(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> "Early":
+            moment = early.astimezone(tz) if tz is not None else early
+            return cls.fromtimestamp(moment.timestamp(), tz)
+
+    monkeypatch.setattr(sys.modules[__name__], "datetime", Early)
+    try:
+        row = _missed_today(db, scene, set_setting)
+    except pytest.skip.Exception:
+        return
+    assert Cutoffs(db, scene.org).missed(row, early), "the helper gave an appointment before its cut-off"
 
 
 def test_arrive_cancel_and_reschedule_past_the_cut_off_answer_appointment_missed(db, scene, set_setting):
@@ -452,26 +476,43 @@ def test_a_run_while_another_holds_the_lock_reports_in_progress_and_changes_noth
             assert missed.try_lock(one)
             result = missed.run(two, now=at(today(), "00:01"))
             assert result.in_progress and result.organisations == []
+            assert not two.in_transaction(), "a run in progress left its transaction open (Verify R7)"
             one.rollback()
         assert _state(engine, ids) == [("scheduled", [])] * 2
 
 
-def test_two_runs_in_parallel_mark_each_appointment_once(engine):
+def test_two_runs_in_parallel_mark_each_appointment_once(engine, monkeypatch):
+    """Two runs at once, with the contention proven (Verify R6; review #58 F2): the first run holds the
+    lock and is paused inside it while the second starts; exactly one run reports in_progress and the
+    other marks every appointment once."""
     with _committed_missed(engine, 3) as (_, ids):
-        results: list[Any] = []
-        start = threading.Barrier(2)
+        inside, release = threading.Event(), threading.Event()
+        work = missed._run_organisations
 
-        def go() -> None:
+        def paused(db: Session, now: datetime, result: Any) -> None:
+            inside.set()
+            release.wait(10)
+            work(db, now, result)
+
+        monkeypatch.setattr(missed, "_run_organisations", paused)
+        results: list[Any] = []
+
+        def first() -> None:
             with _own_session(engine) as session:
-                start.wait(5)
                 results.append(missed.run(session, now=at(today(), "00:01")))
 
-        workers = [threading.Thread(target=go, daemon=True) for _ in range(2)]
-        for w in workers:
-            w.start()
-        for w in workers:
-            w.join(20)
+        worker = threading.Thread(target=first, daemon=True)
+        worker.start()
+        try:
+            assert inside.wait(10), "the first run never took the lock"
+            with _own_session(engine) as session:
+                results.append(missed.run(session, now=at(today(), "00:01")))
+        finally:
+            release.set()
+            worker.join(20)
+        assert not worker.is_alive(), "the first run never finished"
         assert len(results) == 2 and not any(r.failed for r in results)
+        assert sorted(r.in_progress for r in results) == [False, True]
         marked = sum(o.marked for r in results for o in r.organisations)
         assert marked == 3
         assert _state(engine, ids) == [("missed", ["missed"])] * 3
@@ -613,3 +654,18 @@ def test_the_readme_gives_the_windows_task_and_the_ubuntu_cron_steps():
     assert "*/15 * * * * cd <app>/backend && .venv/bin/python -m app.cli mark-missed" in readme
     assert "docker compose exec -T api python -m app.cli mark-missed" in readme
     assert "/etc/cron.d/renew-mark-missed" in readme
+    # Verify R9 (review #58 F5): the placeholders are filled in a copy before it is installed, and
+    # the compose variant names the docker group the application user needs.
+    steps = readme[readme.index("**Ubuntu server: cron.**") :]
+    assert steps.index("Fill in `<app-user>`") < steps.index("sudo install"), (
+        "fill the copy before installing it"
+    )
+    assert "`docker` group" in steps
+
+
+def test_the_effective_status_has_one_entry_point():
+    """Verify R8 (review #58 F4): every reader uses ``Cutoffs.status``; no second, unused entry."""
+    from app.modules.appointments import service
+
+    assert hasattr(service.Cutoffs, "status")
+    assert not hasattr(service, "effective_status")
