@@ -60,7 +60,16 @@ export type Appointment = {
   missed_at?: string | null
 }
 export type SlotState = 'free' | 'taken' | 'past' | 'holiday' | 'leave'
-export type Slot = { start: string; end: string; minutes: number; state: SlotState; appointment_ids: number[]; block: Block | null }
+export type Slot = {
+  start: string
+  end: string
+  minutes: number
+  state: SlotState
+  appointment_ids: number[]
+  /** The doctor's appointments at another branch that hold this slot: ids only, no patient. */
+  other_branch_ids?: number[]
+  block: Block | null
+}
 export type DayColumn = { doctor_id: number; doctor: string; slots: Slot[] }
 export type DayView = {
   date: string

@@ -508,6 +508,10 @@ def options(db: Session, actor: Actor) -> dict[str, Any]:
 # --- Day view and slots (PRD req. 1, 20) ----------------------------------------------------------
 
 
+def _overlapping(rows: Sequence[Appointment], doctor_id: int, begin: datetime, end: datetime) -> list[int]:
+    return [a.id for a in rows if a.doctor_id == doctor_id and a.starts_at < end and a.ends_at > begin]
+
+
 def _slot_rows(
     doctor: Doctor,
     timings: Sequence[DoctorSchedule],
@@ -518,21 +522,23 @@ def _slot_rows(
     holding: Sequence[Appointment],
     holidays: Sequence[rules.HolidayPeriod],
     leave: Sequence[rules.LeavePeriod],
+    elsewhere: Sequence[Appointment] = (),
 ) -> list[dict[str, Any]]:
     """A doctor's slots on ``day`` with their state: blocked (holiday, leave) first, then taken (a
     Scheduled or Arrived appointment overlaps it, also one that started in an earlier slot: T1 review
-    F1), then past, else free. Every slot lists the holding appointments that overlap it."""
+    F1; or one of the doctor's at another branch, as the booking check counts it: Verify R4), then
+    past, else free. Every slot lists the holding appointments of this branch that overlap it, and
+    those of other branches by id only (``other_branch_ids``)."""
     out = []
     for slot in rules.slots_for(timings, day, default_minutes, doctor_minutes=doctor.slot_minutes):
         begin = rules.moment(day, slot.start, zone)
         end = rules.slot_end(day, slot, zone)
-        inside = [
-            a.id for a in holding if a.doctor_id == doctor.id and a.starts_at < end and a.ends_at > begin
-        ]
+        inside = _overlapping(holding, doctor.id, begin, end)
+        away = _overlapping(elsewhere, doctor.id, begin, end)
         block = rules.blocked_by(doctor.id, day, slot.start, slot.end, holidays, leave)
         if block is not None:
             state: str = block.kind
-        elif inside:
+        elif inside or away:
             state = TAKEN
         elif rules.is_past(day, slot, zone, now):
             state = PAST
@@ -545,10 +551,35 @@ def _slot_rows(
                 "minutes": slot.minutes,
                 "state": state,
                 "appointment_ids": inside,
+                "other_branch_ids": away,
                 "block": _block_out(block),
             }
         )
     return out
+
+
+def _elsewhere(
+    db: Session, actor: Actor, branch_id: int, doctor_ids: Iterable[int], day: date
+) -> list[Appointment]:
+    """The Scheduled or Arrived appointments of these doctors at the organisation's other branches
+    around ``day`` (the day before and after cover another branch's clock). Only their ids and times
+    are used: no patient or branch detail leaves this read (Verify R4)."""
+    wanted = set(doctor_ids)
+    if not wanted:
+        return []
+    return list(
+        db.scalars(
+            select(Appointment).where(
+                Appointment.organisation_id == actor.organisation_id,
+                Appointment.branch_id != branch_id,
+                Appointment.doctor_id.in_(wanted),
+                Appointment.status.in_(HOLDING),
+                Appointment.is_active.is_(True),
+                Appointment.local_date >= day - timedelta(days=1),
+                Appointment.local_date <= day + timedelta(days=1),
+            )
+        )
+    )
 
 
 def _holiday_out(row: Holiday) -> dict[str, Any]:
@@ -618,10 +649,11 @@ def day_view(db: Session, actor: Actor, day: date | None = None) -> dict[str, An
     timings = _timings(db, actor, branch.id, doctors)
     default_minutes = _slot_minutes(db, actor.organisation_id)
     holding = [r for r in rows if r.status in HOLDING]
+    elsewhere = _elsewhere(db, actor, branch.id, doctors, day)
     columns = []
     for doctor in sorted(doctors.values(), key=lambda d: (d.name.lower(), d.id)):
         slots = _slot_rows(
-            doctor, timings[doctor.id], day, zone, now, default_minutes, holding, holidays, leave
+            doctor, timings[doctor.id], day, zone, now, default_minutes, holding, holidays, leave, elsewhere
         )
         if slots or any(r.doctor_id == doctor.id for r in rows):
             columns.append({"doctor_id": doctor.id, "doctor": doctor.name, "slots": slots})
@@ -669,6 +701,7 @@ def slots(
         holding,
         _holidays(db, actor, branch.id, day, day),
         leave,
+        _elsewhere(db, actor, branch.id, [doctor.id], day),
     )
     return {"doctor_id": doctor.id, "doctor": doctor.name, "branch_id": branch.id, "date": day, "slots": rows}
 
