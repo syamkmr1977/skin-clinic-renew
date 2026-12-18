@@ -305,6 +305,23 @@ def test_the_overbooking_cap_holds(db, scene, set_setting, cap):
     assert counts(db)[2] == 1 + cap
 
 
+def test_the_cap_counts_the_patients_in_the_slot_after_the_base_booking_is_cancelled(db, scene, set_setting):
+    """Verify R3 (review #57 F2): the extra patients are the active appointments in the slot minus one.
+    With cap 1: A, B as the extra one, A cancelled; the slot holds one patient, so C can be added
+    (a plain booking is told the slot may be overbooked), and the cap then holds again."""
+    set_setting("appointments.overbooking", True, organisation_id=scene.org)
+    base = ok(scene.book(), 201)["appointment"]
+    ok(scene.book(patient_id=scene.p2.id, overbook=True), 201)
+    ok(scene.post(f"/{base['id']}/cancel", {"version": base["version"], "reason": "Invented reason"}))
+    taken = error(scene.book(patient_id=scene.p3.id), 409, "slot_taken")
+    assert taken["details"]["can_overbook"] is True
+    third = ok(scene.book(patient_id=scene.p3.id, overbook=True), 201)["appointment"]
+    assert third["start"] == "09:00"
+    beyond = patient(scene.db, scene.a1, "ZQB0098", "Invented Later Person", "+919000071098")
+    error(scene.book(patient_id=beyond.id, overbook=True), 409, "overbook_limit")
+    assert error(scene.book(patient_id=beyond.id), 409, "slot_taken")["details"]["can_overbook"] is False
+
+
 def test_the_overbooking_settings_are_built_and_declared():
     from app.modules.settings.catalogue import CATALOGUE
 
