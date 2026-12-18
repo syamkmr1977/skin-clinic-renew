@@ -209,6 +209,16 @@ describe('the day grid', () => {
     expect(within(g).queryByRole('button', { name: 'Book Dr. Other Doctor at 09:00' })).not.toBeInTheDocument()
   })
 
+  it('shows a slot taken by the doctor at another branch as taken, with no patient (Verify R4)', async () => {
+    const away = { ...slot('09:15', '09:30', 'taken'), other_branch_ids: [901] }
+    const day = { ...DAY, columns: [{ ...DAY.columns[0]!, slots: [DAY.columns[0]!.slots[0]!, away] }, DAY.columns[1]!] }
+    apptApi(DESK, at('GET', '/appointments/day', () => json(200, day)))
+    renderApp('/reception/appointments')
+    const g = await grid()
+    expect(within(g).getByLabelText('09:15 taken at another branch')).toHaveTextContent('Taken (other branch)')
+    expect(within(g).queryByRole('button', { name: 'Book Dr. Test Doctor at 09:15' })).not.toBeInTheDocument()
+  })
+
   it('names the clinic holiday and marks a clashing appointment as needing attention', async () => {
     const holiday = { ...DAY, holiday: { id: 4, name: 'Invented Festival' }, appointments: [appt({ clash: { kind: 'holiday', id: 4, name: 'Invented Festival' } })] }
     apptApi(DESK, at('GET', '/appointments/day', () => json(200, holiday)))
@@ -344,6 +354,16 @@ describe('the booking dialog', () => {
     expect(options.map((o) => o.textContent)).toEqual(['09:00 · Slot taken', '09:15', '09:30'])
     expect(options[0]).toBeDisabled()
     expect(options[1]).toBeEnabled()
+  })
+
+  it('marks a slot taken by the doctor at another branch in the time list (Verify R4)', async () => {
+    const slots = { ...SLOTS, slots: [SLOTS.slots[0]!, SLOTS.slots[1]!, { ...slot('09:30', '09:45', 'taken'), other_branch_ids: [901] }] }
+    apptApi(DESK, at('GET', '/appointments/slots', () => json(200, slots)))
+    renderApp('/reception/appointments')
+    const dialog = await openBooking()
+    const options = [...within(dialog).getByLabelText('Time').querySelectorAll('option')]
+    expect(options.map((o) => o.textContent)).toEqual(['09:00 · Slot taken', '09:15', '09:30 · Slot taken (other branch)'])
+    expect(options[2]).toBeDisabled()
   })
 
   it('answers a slot taken in the meantime with "Slot taken" and loads the slots again', async () => {

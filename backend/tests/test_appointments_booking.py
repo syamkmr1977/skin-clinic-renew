@@ -372,6 +372,34 @@ def test_a_slot_overlapped_by_an_appointment_that_started_earlier_is_taken(db, s
     ok(scene.book(start_time="09:30"), 201)
 
 
+# --- A slot taken by the doctor at another branch (Verify R4; review #57 F3) ------------------------
+
+
+def test_a_slot_taken_by_the_doctor_at_another_branch_shows_taken_with_ids_only(db, scene):
+    """The booking check counts the doctor's appointments at any branch; the day view and the slot
+    list now agree: the slot is taken, naming the other branch's appointment by id only."""
+    db.add(DoctorBranch(organisation_id=scene.org, branch_id=scene.a2.id, doctor_id=scene.d1.id))
+    db.flush()
+    away = appointment(db, scene.p1, scene.d1, MON, time(9), minutes=30, branch=scene.a2)  # 09:00-09:30
+    desk = role_user(db, scene.world, "orga.reception.a1only", "reception", scene.a1)
+    for headers in (scene.admin, sign_in(scene.client, desk.username)):
+        r = scene.get("/day", headers=headers, date=MON.isoformat())
+        day = ok(r)
+        column = next(c for c in day["columns"] if c["doctor_id"] == scene.d1.id)
+        states = {s["start"]: s for s in column["slots"]}
+        for start in ("09:00", "09:15"):
+            assert states[start]["state"] == "taken", start
+            assert states[start]["appointment_ids"] == [] and states[start]["other_branch_ids"] == [away.id]
+        assert states["09:30"]["state"] == "free" and states["09:30"]["other_branch_ids"] == []
+        assert away.id not in [a["id"] for a in day["appointments"]]
+        listed = ok(scene.get("/slots", headers=headers, doctor_id=scene.d1.id, date=MON.isoformat()))
+        slot = next(s for s in listed["slots"] if s["start"] == "09:15")
+        assert (slot["state"], slot["other_branch_ids"]) == ("taken", [away.id])
+        assert SECRET_NAME not in r.text and SECRET_NAME not in str(listed)
+        assert scene.a2.name not in r.text
+    error(scene.book(start_time="09:15"), 409, "slot_taken")
+
+
 # --- A new patient through F-06's checks (PRD req. 17; AC3) ---------------------------------------
 
 
