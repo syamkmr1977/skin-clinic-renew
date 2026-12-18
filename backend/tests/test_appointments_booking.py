@@ -314,6 +314,30 @@ def test_the_overbooking_settings_are_built_and_declared():
     )  # fmt: skip
 
 
+# --- A leave save's lock cost does not grow with its length (review #57 F1) ------------------------
+
+
+def _advisory_locks(db: Session) -> int:
+    return int(
+        db.scalar(
+            text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+        )
+        or 0
+    )
+
+
+@pytest.mark.parametrize("last_day", ["one_year", "2099-12-31"])
+def test_a_long_leave_saves_with_a_small_constant_number_of_locks(db, scene, last_day):
+    """A leave far into the future saves (no "out of shared memory") and the save holds the same few
+    advisory locks as a one-day leave, whatever its length."""
+    assert _advisory_locks(db) == 0
+    date_to = (today() + timedelta(days=365)).isoformat() if last_day == "one_year" else last_day
+    r = scene.post("/leave", {"doctor_id": scene.d1.id, "date_from": today().isoformat(), "date_to": date_to})
+    assert r.status_code == 201, r.text[:300]
+    assert r.json()["leave"]["date_to"] == date_to
+    assert _advisory_locks(db) <= 2
+
+
 # --- A slot overlapped by an earlier, longer appointment is taken (T1 review F1) -------------------
 
 
