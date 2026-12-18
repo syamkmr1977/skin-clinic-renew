@@ -144,6 +144,14 @@ disposition, stops it before anything is loaded. A dry run does everything and t
 keeping only its run record. One run per organisation at a time. The output, the stored run and the
 logs show ids, outcomes and counts only.
 
+The source is read in one schema: the login's default schema (`SCHEMA_NAME()`, normally `dbo`).
+
+**Rolling F-05 back.** F-05 has three Alembic revisions, applied after F-06's `8e2d5c1f7a43`, in
+this order: `2683f83be5f8` (the migration tables), `5b2e9c41d7a3` (`department.is_payment_head`) and
+`c7e1a9d4b2f6` (one active master-review sign-off). Back up first, then
+`.\.venv\Scripts\alembic.exe downgrade 8e2d5c1f7a43` removes all three (newest first); one
+`downgrade -1` removes only the newest.
+
 ## Screens (local)
 
 Needs Node 22 or later. The screens call the API only at `/api/v1`; in development Vite passes
