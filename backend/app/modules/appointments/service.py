@@ -807,3 +807,31 @@ def set_leave_active(
     row = _leave_for(db, actor, leave_id)
     check_version(row, version)
     return _leave_saved(db, actor, row, {"is_active": active})
+
+
+# --- Booking, reschedule, cancel and arrival (F-08-T2) -------------------------------------------
+# Stubs: the tests are written first (task #57); the rules follow in the next commits.
+
+
+def book(db: Session, actor: Actor, body: Any) -> dict[str, Any]:
+    raise NotImplementedError
+
+
+def reschedule(db: Session, actor: Actor, appointment_id: int, body: Any) -> dict[str, Any]:
+    raise NotImplementedError
+
+
+def cancel(db: Session, actor: Actor, appointment_id: int, body: Any) -> dict[str, Any]:
+    raise NotImplementedError
+
+
+def arrive(db: Session, actor: Actor, appointment_id: int, body: Any) -> dict[str, Any]:
+    raise NotImplementedError
+
+
+def arrived_today(db: Session, actor: Actor, doctor_id: int | None = None) -> dict[str, Any]:
+    raise NotImplementedError
+
+
+def appointment_details(db: Session, actor: Actor, appointment_id: int) -> dict[str, Any]:
+    raise NotImplementedError
