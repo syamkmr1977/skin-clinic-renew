@@ -221,6 +221,29 @@ def _missed_today(db: Session, scene: Scene, set_setting: Any) -> Appointment:
     return appointment(db, scene.p1, scene.d1, today(), time(0))
 
 
+def test_the_missed_today_helper_skips_until_its_appointment_is_missed(db, scene, set_setting, monkeypatch):
+    """Verify R5 (review #58 F1): run as if at 00:12 on the branch clock, the helper either skips or
+    gives an appointment already past its cut-off (here 00:15: the slot's end, 0 minutes after)."""
+    import sys
+
+    from app.modules.appointments.service import Cutoffs
+
+    early = at(today(), "00:12")
+
+    class Early(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> "Early":
+            moment = early.astimezone(tz) if tz is not None else early
+            return cls.fromtimestamp(moment.timestamp(), tz)
+
+    monkeypatch.setattr(sys.modules[__name__], "datetime", Early)
+    try:
+        row = _missed_today(db, scene, set_setting)
+    except pytest.skip.Exception:
+        return
+    assert Cutoffs(db, scene.org).missed(row, early), "the helper gave an appointment before its cut-off"
+
+
 def test_arrive_cancel_and_reschedule_past_the_cut_off_answer_appointment_missed(db, scene, set_setting):
     row = _missed_today(db, scene, set_setting)
     error(scene.post(f"/{row.id}/arrive", {}), 409, "appointment_missed")
