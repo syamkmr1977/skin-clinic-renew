@@ -214,8 +214,9 @@ def test_the_cut_off_follows_the_mode_on_read(db, scene, set_setting):
 
 
 def _missed_today(db: Session, scene: Scene, set_setting: Any) -> Appointment:
-    """A Scheduled appointment today whose cut-off (its slot's end) has passed."""
-    if datetime.now(UTC) < at(today(), "00:10"):
+    """A Scheduled appointment today whose cut-off (its slot's end, 00:15) has passed; skipped before
+    it (Verify R5)."""
+    if datetime.now(UTC) < at(today(), "00:15"):
         pytest.skip("no slot has ended yet today on the branch clock")
     _mode(set_setting, scene, "minutes_after_slot", missed_after_minutes=0)
     return appointment(db, scene.p1, scene.d1, today(), time(0))
