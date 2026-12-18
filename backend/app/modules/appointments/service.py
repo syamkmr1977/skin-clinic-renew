@@ -1090,7 +1090,7 @@ def _take_slot(
 ) -> _Booked:
     """Booking checks 6 (tech spec #55): under the doctor-day lock, the time must start a slot of the
     doctor's timing, not be past, not be blocked, and not be taken unless the actor may overbook it
-    and the slot is below the cap."""
+    and the slot holds fewer than ``1 + cap`` active appointments."""
     if day is None:
         raise _required("date", "Date")
     if start is None:
@@ -1138,7 +1138,10 @@ def _take_slot(
         return _Booked(day, begins, ends, False, [])
     allowed = bool(get_setting(OVERBOOK_SETTING, organisation_id=org, db=db)) and actor.can(OVERBOOK)
     cap = int(get_setting(OVERBOOK_CAP_SETTING, organisation_id=org, db=db))
-    extra = sum(1 for h in holders if h.overbooked)
+    # The extra patients are the active appointments in the slot less the one it is booked for,
+    # whatever their flags: once the base booking is cancelled the slot holds one patient fewer and
+    # the cap is counted again from it (Verify R3). Counted under the doctor-day lock taken above.
+    extra = len(holders) - 1
     if not (overbook and allowed):
         raise _slot_taken(allowed and extra < cap)
     if extra >= cap:
