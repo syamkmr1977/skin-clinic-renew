@@ -549,3 +549,50 @@ def _active_codes(db, role_id) -> set[str]:
             .where(RolePermission.role_id == role_id, RolePermission.is_active.is_(True))
         )
     )
+
+
+# --- Verify R11: load_setting_value refuses installation settings and other organisations' targets ----
+
+
+def test_load_setting_value_refuses_a_setting_of_the_installation(db, world):
+    with pytest.raises(AppError) as refused:
+        load_setting_value(
+            db, organisation_id=world.organisation.id, key="security.password_min_length", value=10, target=Target()
+        )
+    assert refused.value.code == "setting_installation_only"
+    assert not db.scalars(
+        select(SettingValue).where(
+            SettingValue.organisation_id == world.organisation.id, SettingValue.key == "security.password_min_length"
+        )
+    ).all()
+
+
+@pytest.mark.parametrize("scope", ["branch", "role", "user"])
+def test_load_setting_value_answers_404_for_a_target_of_another_organisation(
+    db, world, other_world, monkeypatch, scope
+):
+    from dataclasses import replace
+
+    from app.modules.settings.catalogue import CATALOGUE
+
+    key = "procedures.discount_limit_percent" if scope == "role" else "org.clinic_type"
+    if scope != "role":  # the catalogue has no branch or user setting yet: one stands in for it
+        monkeypatch.setitem(CATALOGUE, key, replace(CATALOGUE[key], scope=scope))
+    value = Decimal("5") if scope == "role" else "Invented"
+    foreign = {
+        "branch": Target(branch_id=other_world.branches[0].id),
+        "role": Target(role_id=other_world.roles["manager"].id),
+        "user": Target(user_id=other_world.users["admin"].id),
+    }[scope]
+    own = {
+        "branch": Target(branch_id=world.branches[0].id),
+        "role": Target(role_id=world.roles["manager"].id),
+        "user": Target(user_id=world.users["admin"].id),
+    }[scope]
+    with pytest.raises(AppError) as refused:
+        load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=foreign)
+    assert refused.value.status_code == 404
+    assert not db.scalars(
+        select(SettingValue).where(SettingValue.organisation_id == world.organisation.id, SettingValue.key == key)
+    ).all()
+    assert load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=own) == "added"
