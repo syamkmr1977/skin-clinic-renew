@@ -61,6 +61,10 @@ export type Review = {
   masters: MasterCount[]
   inactive: InactiveRow[]
   to_fill: FieldToFill[]
+  /** The lists stop at a technical limit; the totals and flags say when rows were left out. */
+  inactive_total: number
+  to_fill_total: number
+  truncated: { inactive: boolean; to_fill: boolean }
   value_maps: ValueMapSummary[]
   seeded: SeededList[]
   signoff: Signoff

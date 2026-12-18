@@ -50,6 +50,9 @@ const REVIEW = {
   to_fill: [
     { master: 'treatments', field: 'treatment_category_id', label: 'Category', record_id: 55, name: 'Invented Mystery Service', proposed: null },
   ],
+  inactive_total: 3,
+  to_fill_total: 1,
+  truncated: { inactive: false, to_fill: false },
   value_maps: [
     { kind: 'payment_mode', title: 'Payment modes', total: 3, without_target: 0, reviewed: 0 },
     { kind: 'bill_series', title: 'Bill number series', total: 2, without_target: 2, reviewed: 0 },

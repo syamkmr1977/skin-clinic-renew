@@ -323,6 +323,13 @@ function FieldsCard({ review }: { review: Review }) {
           />
         )}
       </CardBody>
+      {review.truncated.to_fill ? (
+        <CardBody>
+          <Note tone="info">
+            Showing the first {review.to_fill.length} of {review.to_fill_total} records with a field to fill.
+          </Note>
+        </CardBody>
+      ) : null}
       {review.to_fill.length > 0 ? (
         <DataTable
           label="Records with a field to fill"
@@ -372,6 +379,13 @@ function InactiveCard({ review }: { review: Review }) {
           ) : undefined
         }
       />
+      {review.truncated.inactive ? (
+        <CardBody>
+          <Note tone="info">
+            Showing the first {review.inactive.length} of {review.inactive_total} values loaded inactive.
+          </Note>
+        </CardBody>
+      ) : null}
       {review.inactive.length === 0 ? (
         <EmptyState title="Nothing was loaded inactive">Every value of the last run is active.</EmptyState>
       ) : (

@@ -297,7 +297,7 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
     inactive: list[dict[str, Any]] = []
     to_fill: list[dict[str, Any]] = []
     issues = _issue_index(run)
-    open_fields = 0
+    open_fields = inactive_total = to_fill_total = 0
     for entry in ENTRIES:
         model = entry.model
         counts = db.execute(
@@ -326,6 +326,7 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
             )
             if added.required:
                 required_missing += len(records)
+                to_fill_total += len(records)
                 for record in records[:MAX_LISTED]:
                     to_fill.append(
                         {
@@ -339,7 +340,13 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
                     )
         open_fields += required_missing
         table = model.__tablename__
-        for record in db.scalars(_loaded(model, actor).where(model.is_active.is_(False)).order_by(model.id)):
+        inactive_total += loaded - active
+        for record in db.scalars(
+            _loaded(model, actor)
+            .where(model.is_active.is_(False))
+            .order_by(model.id)
+            .limit(max(MAX_LISTED - len(inactive), 0))
+        ):
             if len(inactive) < MAX_LISTED:
                 inactive.append(
                     {
@@ -364,7 +371,14 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
                 "added_fields": fields,
             }
         )
-    return {"masters": masters, "inactive": inactive, "to_fill": to_fill, "open_fields": open_fields}
+    return {
+        "masters": masters,
+        "inactive": inactive,
+        "to_fill": to_fill,
+        "open_fields": open_fields,
+        "inactive_total": inactive_total,
+        "to_fill_total": to_fill_total,
+    }
 
 
 # --- Value maps and seeded lists --------------------------------------------------------------------
@@ -595,6 +609,13 @@ def _payload(db: Session, actor: Actor) -> dict[str, Any]:
         "masters": rows["masters"],
         "inactive": rows["inactive"],
         "to_fill": rows["to_fill"],
+        # The lists stop at MAX_LISTED rows (review #41 F3): the totals and flags say so.
+        "inactive_total": rows["inactive_total"],
+        "to_fill_total": rows["to_fill_total"],
+        "truncated": {
+            "inactive": len(rows["inactive"]) < rows["inactive_total"],
+            "to_fill": len(rows["to_fill"]) < rows["to_fill_total"],
+        },
         "value_maps": _value_map_summary(db, actor),
         "seeded": _seeded(db, actor),
         "signoff": _signoff_state(db, actor, open_counts, covered),
