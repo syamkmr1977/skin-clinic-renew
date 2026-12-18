@@ -42,6 +42,8 @@ class AppointmentIn(BaseModel):
     note: LinesText | None = Field(default=None, max_length=NOTE_LEN)
     overbook: bool = False
     arrive: bool = False
+    # Rebook (F-08-T3): the missed appointment this booking replaces; its patient by default.
+    rebooked_from_id: Id = _id()
 
 
 class RescheduleIn(BaseModel):
@@ -60,6 +62,15 @@ class RescheduleIn(BaseModel):
 
 class CancelIn(BaseModel):
     """Cancel a Scheduled appointment; the reason is required (the service names it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: PlainText | None = Field(default=None, max_length=REASON_LEN)
+    version: int | None = None
+
+
+class CloseMissedIn(BaseModel):
+    """Close a missed appointment without rebooking; the reason is required (the service names it)."""
 
     model_config = ConfigDict(extra="forbid")
 

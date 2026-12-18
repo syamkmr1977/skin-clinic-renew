@@ -1,6 +1,6 @@
 """Appointments API (F-08-T1): the day view, the slots of a doctor, the Needs attention list, and clinic
 holidays and doctors' leave; (F-08-T2) booking, reschedule, cancel, arrival, Arrived today and an
-appointment with its events (tech spec #55 §Contracts, routes).
+appointment with its events; (F-08-T3) the missed list and Close (tech spec #55 §Contracts, routes).
 
 Every route declares one access rule (inv#3): ``appointments.view`` to read,
 ``appointments.manage`` to book, reschedule, cancel and mark arrival, and
@@ -26,6 +26,7 @@ from app.modules.appointments.schemas import (
     AppointmentIn,
     ArriveIn,
     CancelIn,
+    CloseMissedIn,
     HolidayEditIn,
     HolidayIn,
     LeaveEditIn,
@@ -193,6 +194,32 @@ def arrived(
     doctor_id: int | None = None, actor: Actor = require(VIEW), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     return service.arrived_today(db, actor, doctor_id)
+
+
+@router.get("/appointments/missed")
+def missed_list(
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    actor: Actor = require(VIEW),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return service.missed_list(db, actor, date_from, date_to)
+
+
+@router.post("/appointments/{appointment_id}/close-missed")
+def close_missed(
+    appointment_id: int,
+    body: CloseMissedIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    """Close a missed appointment without rebooking (decision 11); it stays Missed."""
+    return run_once(
+        db, actor, idempotency_key, f"POST /appointments/{appointment_id}/close-missed",
+        body.model_dump(mode="json"), lambda: service.close_missed(db, actor, appointment_id, body),
+        status_code=200,
+    )  # fmt: skip
 
 
 @router.post("/appointments/{appointment_id}/reschedule")

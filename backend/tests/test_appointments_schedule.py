@@ -963,6 +963,8 @@ ROUTES = (
     ("POST", "/appointments/{a}/cancel", {"reason": "Invented", "version": 1}),
     ("POST", "/appointments/{a}/arrive", {}),
     ("GET", "/appointments/arrived", None),
+    ("GET", "/appointments/missed", None),  # F-08-T3
+    ("POST", "/appointments/{a}/close-missed", {"reason": "Invented"}),  # F-08-T3
 )
 READS = {"GET"}
 
