@@ -699,7 +699,7 @@ describe('Missed', () => {
     await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Patient called to say no')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
     await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(1))
-    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Patient called to say no' })
+    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Patient called to say no', version: 1 })
     expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.headers['Idempotency-Key']).toBeTruthy()
     expect(await screen.findByText(/Test Patient Four's missed appointment was closed/)).toBeInTheDocument()
   })
@@ -1070,5 +1070,22 @@ describe('Verify R12: an outdated copy is loaded again and can be retried', () =
     expect(first?.body.version).toBe(1)
     expect(second?.body.version).toBe(2)
     expect(second?.headers['Idempotency-Key']).not.toBe(first?.headers['Idempotency-Key'])
+  })
+})
+
+describe('Verify R13: Close sends the version of the row', () => {
+  it('sends the version the missed list gave, so a stale copy is refused', async () => {
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, MISSED_ONE)),
+      on('POST', '/appointments/501/close-missed', () => json(200, { appointment: appt({ id: 501, status: 'missed', version: 4 }) })),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Close · Test Patient Four' })
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(1))
+    expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Invented reason', version: 3 })
   })
 })
