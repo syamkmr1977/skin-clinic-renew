@@ -107,10 +107,11 @@ def _run_organisations(db: Session, now: datetime, result: RunResult) -> None:
 def run(db: Session, now: datetime | None = None, *, dry_run: bool = False) -> RunResult:
     """One run of the job in ``db``'s transaction, committed once at the end. With ``dry_run`` the
     counts are worked out and every change is rolled back. A run that finds the lock taken changes
-    nothing and reports ``in_progress``."""
+    nothing, ends its transaction and reports ``in_progress``."""
     now = now or datetime.now(UTC)
     result = RunResult(dry_run=dry_run)
     if not try_lock(db):
+        db.rollback()  # end the transaction the lock attempt opened, as a finished run does (Verify R7)
         result.in_progress = True
         return result
     saved = db.info.get("actor")
