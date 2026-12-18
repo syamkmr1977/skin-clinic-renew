@@ -860,3 +860,40 @@ def test_cli_migrate_refuses_without_the_variable_before_touching_the_database(m
     code = cli.main(["migrate", "--kind", "trial", "--organisation", "ORGA", "--operator", "invented"])
     assert code != 0
     assert ENV_VAR in capsys.readouterr().out
+
+
+# --- Verify R3: keyless and duplicate-key rows keep their keys whatever order the source returns ----
+
+
+def test_keyless_and_duplicate_key_rows_keep_their_keys_in_any_order(db, world, tmp_path):
+    rows = [
+        {"id": 1, "department": "Invented First", "paymentheadstatus": 1},
+        {"id": 1, "department": "Invented Repeat", "paymentheadstatus": 0},
+        {"id": None, "department": "Invented Keyless One", "paymentheadstatus": 0},
+        {"id": "", "department": "Invented Keyless Two", "paymentheadstatus": 0},
+        {"id": 2, "department": "Invented Second", "paymentheadstatus": 0},
+    ]
+    first_path = fake_source.build(tmp_path / "a.db", rows={"Tbl_Department": rows})
+    first, _ = _run(db, world, first_path, sections=engine.SECTIONS)
+    assert first.status == "succeeded", first.stop_reason
+
+    def archived() -> dict[str, Any]:
+        return {
+            r.legacy_id: r.data
+            for r in db.scalars(select(LegacyRecord).where(LegacyRecord.legacy_table == "Tbl_Department"))
+        }
+
+    before = archived()
+    assert len(before) == 5
+    # The same rows in another order (SQL Server does not guarantee the order of an unordered read).
+    second_path = fake_source.build(tmp_path / "b.db", rows={"Tbl_Department": list(reversed(rows))})
+    second, _ = _run(db, world, second_path, sections=engine.SECTIONS)
+    assert second.status == "succeeded", second.stop_reason
+    counts = second.counts["tables"]["Tbl_Department"]
+    assert counts.get("archived", 0) == 0 and counts.get("archived_updated", 0) == 0, counts
+    assert counts["archived_unchanged"] == 5
+    assert archived() == before
+    # The issue keys are the same on both runs too.
+    keys = {(i["rule"], i["legacy_id"]) for i in first.issues if i["table"] == "Tbl_Department"}
+    assert keys == {(i["rule"], i["legacy_id"]) for i in second.issues if i["table"] == "Tbl_Department"}
+    assert {rule for rule, _ in keys} == {"missing_legacy_key", "duplicate_legacy_key"}
