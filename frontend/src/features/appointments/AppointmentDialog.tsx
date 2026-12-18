@@ -25,6 +25,8 @@ import { OverbookWarning, SlotFields, type SlotErrors } from './SlotFields'
 
 export type AppointmentMode = 'view' | 'reschedule' | 'cancel'
 
+const STALE_TEXT = 'This appointment was changed by someone else. It has been loaded again: check it and try again.'
+
 const EVENT_LABEL: Record<string, string> = {
   booked: 'Booked',
   rescheduled: 'Rescheduled',
@@ -131,6 +133,15 @@ function Body({
     refresh()
     return true
   }
+  // Changed by someone else (409 stale_record): load the appointment again and keep the form, so a
+  // retry sends the new version (Verify R12).
+  const stale = (err: unknown): boolean => {
+    if (!(err instanceof ApiError) || err.code !== 'stale_record') return false
+    setWarn(false)
+    setError(STALE_TEXT)
+    refresh()
+    return true
+  }
 
   const move = useMutation({
     mutationFn: (overbook: boolean) => {
@@ -151,7 +162,7 @@ function Body({
     },
     onError: (err) => {
       setWarn(false)
-      if (missed(err)) return
+      if (missed(err) || stale(err)) return
       if (!(err instanceof ApiError)) return setError(String(err))
       if (err.code === 'slot_taken') {
         void queryClient.invalidateQueries({ queryKey: ['appointments', 'slots'] })
@@ -175,7 +186,7 @@ function Body({
       onDone('Appointment cancelled.')
     },
     onError: (err) => {
-      if (missed(err)) return
+      if (missed(err) || stale(err)) return
       if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
       setError(err instanceof ApiError ? err.message : String(err))
     },
@@ -193,7 +204,7 @@ function Body({
       onSlip(out.slip)
     },
     onError: (err) => {
-      if (missed(err)) return
+      if (missed(err) || stale(err)) return
       setError(err instanceof ApiError ? err.message : String(err))
     },
   })
