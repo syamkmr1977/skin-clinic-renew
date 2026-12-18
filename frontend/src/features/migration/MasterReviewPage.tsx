@@ -223,7 +223,9 @@ function LastRunCard({ run }: { run: RunSummary }) {
         </CardBody>
       ) : null}
       {tables.length === 0 ? (
-        <EmptyState title="No table counts">This run read no table.</EmptyState>
+        <EmptyState title="No table counts">
+          {run.status === 'stopped' || run.status === 'failed' ? 'The run did not finish, so nothing it read was kept.' : 'This run read no table.'}
+        </EmptyState>
       ) : (
         <DataTable
           label="Counts per source table"

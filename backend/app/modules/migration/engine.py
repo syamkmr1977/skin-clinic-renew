@@ -517,7 +517,11 @@ def _run_locked(
         run.status = status
         run.finished_at = now
         run.stop_reason = reason[:STOP_REASON_LEN] if reason else None
-        run.counts = ctx.counts if ctx else {"tables": {}, "value_maps": {}}
+        # A stopped or failed run kept nothing: the counts of the work its savepoint rolled back are
+        # not reported, so the report never reads as if rows were loaded (review #38 F4). A dry run
+        # keeps them: what it would have done is its purpose.
+        kept = ctx is not None and status in ("succeeded", "rolled_back")
+        run.counts = ctx.counts if ctx is not None and kept else {"tables": {}, "value_maps": {}}
         run.issues = ctx.issues if ctx else []
         run.masters_changed = changed
         if changed:
