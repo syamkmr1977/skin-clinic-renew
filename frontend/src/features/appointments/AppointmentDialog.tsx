@@ -121,6 +121,16 @@ function Body({
   const branch = options.branches.find((b) => b.id === current.branch_id)
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: keys.all })
+  // Passed its cut-off meanwhile (409 appointment_missed): say so and load the day and this
+  // appointment again, which now shows it Missed (Verify R11).
+  const missed = (err: unknown): boolean => {
+    if (!(err instanceof ApiError) || err.code !== 'appointment_missed') return false
+    setWarn(false)
+    setMode('view')
+    setError(err.message)
+    refresh()
+    return true
+  }
 
   const move = useMutation({
     mutationFn: (overbook: boolean) => {
@@ -141,6 +151,7 @@ function Body({
     },
     onError: (err) => {
       setWarn(false)
+      if (missed(err)) return
       if (!(err instanceof ApiError)) return setError(String(err))
       if (err.code === 'slot_taken') {
         void queryClient.invalidateQueries({ queryKey: ['appointments', 'slots'] })
@@ -163,7 +174,11 @@ function Body({
       refresh()
       onDone('Appointment cancelled.')
     },
-    onError: (err) => (err instanceof ApiError && err.field === 'reason' ? setReasonError(err.message) : setError(err instanceof ApiError ? err.message : String(err))),
+    onError: (err) => {
+      if (missed(err)) return
+      if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
 
   const arrive = useMutation({
@@ -177,7 +192,10 @@ function Body({
       onClose()
       onSlip(out.slip)
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : String(err)),
+    onError: (err) => {
+      if (missed(err)) return
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
 
   const reset = () => {

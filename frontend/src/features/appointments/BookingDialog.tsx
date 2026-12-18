@@ -12,7 +12,7 @@ import { formatDate } from '../../lib/format'
 import { useRequestId } from '../reception/idempotency'
 import { EMPTY_PATIENT, patientFieldOf, toBody, type PatientErrors, type PatientField, type PatientValues } from '../reception/patientValues'
 import { duplicatesOf, keys as receptionKeys, type DuplicateRow, type PatientRef, type Slip } from '../reception/receptionApi'
-import { keys, PERMISSION, slotFieldOf, useApptOptions, type Appointment, type ApptOptions } from './appointmentsApi'
+import { keys, NOT_MISSED_TEXT, PERMISSION, slotFieldOf, useApptOptions, type Appointment, type ApptOptions } from './appointmentsApi'
 import { ExistingPatient, NewPatient, type PatientMode } from './PatientPicker'
 import { OverbookWarning, SlotFields, type SlotErrors } from './SlotFields'
 
@@ -149,6 +149,11 @@ function BookingForm({
       if (!(err instanceof ApiError)) return setError(String(err))
       const found = duplicatesOf(err)
       if (found) return setDuplicates(found)
+      if (err.code === 'appointment_not_missed') {
+        // The missed appointment was rebooked or closed meanwhile (Verify R11).
+        void queryClient.invalidateQueries({ queryKey: keys.all })
+        return setError(NOT_MISSED_TEXT)
+      }
       if (err.code === 'slot_taken') {
         void queryClient.invalidateQueries({ queryKey: ['appointments', 'slots'] })
         if (err.details?.can_overbook === true) return setWarn(true)

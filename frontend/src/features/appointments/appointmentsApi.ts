@@ -220,6 +220,9 @@ export function addDays(iso: string, days: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/** A missed appointment that was rebooked or closed meanwhile (409 ``appointment_not_missed``). */
+export const NOT_MISSED_TEXT = 'This appointment is no longer in the missed list: it was already rebooked or closed. The list has been refreshed.'
+
 export const errorText = (err: unknown): string => (err instanceof ApiError ? err.message : String(err))
 
 /** Where the server's field names for a slot (doctor, date, time) land in a form. */

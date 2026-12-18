@@ -10,7 +10,7 @@ import { TextField } from '../../components/ui/TextField'
 import { api, ApiError } from '../../lib/api'
 import { formatDate } from '../../lib/format'
 import { useRequestId } from '../reception/idempotency'
-import { keys, useMissed, type Appointment } from './appointmentsApi'
+import { keys, NOT_MISSED_TEXT, useMissed, type Appointment } from './appointmentsApi'
 import type { BookPrefill } from './BookingDialog'
 
 // Missed (PRD #55 req. 15; tech spec decision 11): the appointments that were not kept, with Rebook
@@ -114,7 +114,15 @@ function CloseMissedDialog({ appointment, onClose, onDone }: { appointment: Appo
       void queryClient.invalidateQueries({ queryKey: keys.all })
       onDone(`${appointment.patient_name}'s missed appointment was closed.`)
     },
-    onError: (err) => (err instanceof ApiError && err.field === 'reason' ? setReasonError(err.message) : setError(err instanceof ApiError ? err.message : String(err))),
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'appointment_not_missed') {
+        // Rebooked or closed meanwhile: say so and load the list again (Verify R11).
+        void queryClient.invalidateQueries({ queryKey: keys.all })
+        return setError(NOT_MISSED_TEXT)
+      }
+      if (err instanceof ApiError && err.field === 'reason') return setReasonError(err.message)
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
   const submit = () => {
     setError(null)
