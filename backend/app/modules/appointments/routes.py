@@ -1,7 +1,9 @@
 """Appointments API (F-08-T1): the day view, the slots of a doctor, the Needs attention list, and clinic
-holidays and doctors' leave (tech spec #55 §Contracts, routes).
+holidays and doctors' leave; (F-08-T2) booking, reschedule, cancel, arrival, Arrived today and an
+appointment with its events (tech spec #55 §Contracts, routes).
 
-Every route declares one access rule (inv#3): ``appointments.view`` to read, and
+Every route declares one access rule (inv#3): ``appointments.view`` to read,
+``appointments.manage`` to book, reschedule, cancel and mark arrival, and
 ``appointments.schedule.manage`` to add, edit, deactivate and reactivate holidays and leave. Creates
 take an ``Idempotency-Key`` (inv#11); edits and (de)activations a ``version``. There is no delete
 route (inv#5). Only ids and dates travel in query strings.
@@ -11,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -19,11 +22,22 @@ from app.core.idempotency import HEADER, run_once
 from app.core.permissions import require
 from app.core.request_context import Actor
 from app.modules.appointments import service
-from app.modules.appointments.schemas import HolidayEditIn, HolidayIn, LeaveEditIn, LeaveIn, VersionIn
+from app.modules.appointments.schemas import (
+    AppointmentIn,
+    ArriveIn,
+    CancelIn,
+    HolidayEditIn,
+    HolidayIn,
+    LeaveEditIn,
+    LeaveIn,
+    RescheduleIn,
+    VersionIn,
+)
 
 router = APIRouter(tags=["appointments"])
 VIEW = "appointments.view"
 SCHEDULE = "appointments.schedule.manage"
+MANAGE = "appointments.manage"
 
 
 @router.get("/appointments/day")
@@ -156,3 +170,83 @@ def reactivate_leave(
     result = service.set_leave_active(db, actor, leave_id, body.version, active=True)
     db.commit()
     return result
+
+
+# --- Booking, reschedule, cancel and arrival (F-08-T2) --------------------------------------------
+
+
+@router.post("/appointments", status_code=201)
+def book(
+    body: AppointmentIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, "POST /appointments", body.model_dump(mode="json"),
+        lambda: service.book(db, actor, body),
+    )  # fmt: skip
+
+
+@router.get("/appointments/arrived")
+def arrived(
+    doctor_id: int | None = None, actor: Actor = require(VIEW), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return service.arrived_today(db, actor, doctor_id)
+
+
+@router.post("/appointments/{appointment_id}/reschedule")
+def reschedule(
+    appointment_id: int,
+    body: RescheduleIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /appointments/{appointment_id}/reschedule",
+        body.model_dump(mode="json"), lambda: service.reschedule(db, actor, appointment_id, body),
+        status_code=200,
+    )  # fmt: skip
+
+
+@router.post("/appointments/{appointment_id}/cancel")
+def cancel(
+    appointment_id: int,
+    body: CancelIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /appointments/{appointment_id}/cancel",
+        body.model_dump(mode="json"), lambda: service.cancel(db, actor, appointment_id, body),
+        status_code=200,
+    )  # fmt: skip
+
+
+@router.post("/appointments/{appointment_id}/arrive", status_code=201)
+def arrive(
+    appointment_id: int,
+    body: ArriveIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(MANAGE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    """201 when the visit is opened; 200 with the stored visit when the appointment already arrived
+    (a repeated click, with or without the same request id, opens one visit)."""
+    if service.already_arrived(db, actor, appointment_id):
+        stored = service.arrive(db, actor, appointment_id, body)
+        return JSONResponse(jsonable_encoder(stored), status_code=200)
+    return run_once(
+        db, actor, idempotency_key, f"POST /appointments/{appointment_id}/arrive",
+        body.model_dump(mode="json"), lambda: service.arrive(db, actor, appointment_id, body),
+    )  # fmt: skip
+
+
+# Last: the fixed paths above must match before this one.
+@router.get("/appointments/{appointment_id}")
+def details(
+    appointment_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return service.appointment_details(db, actor, appointment_id)

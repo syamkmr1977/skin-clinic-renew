@@ -164,6 +164,7 @@ def test_a_closed_or_inactive_patient_stops_the_arrival_and_changes_nothing(db, 
     other = _today_appointment(scene, who=scene.p3, doctor=scene.d2)
     scene.p3.is_active = False
     db.flush()
+    before = counts(db)
     error(_arrive(scene, other.id), 409, "patient_inactive")
     _unchanged(db, other, before, numbers)
 
