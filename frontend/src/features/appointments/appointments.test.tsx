@@ -1089,3 +1089,30 @@ describe('Verify R13: Close sends the version of the row', () => {
     expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')[0]?.body).toEqual({ reason: 'Invented reason', version: 3 })
   })
 })
+
+describe('Verify R14: Book and arrive through the overbooking warning', () => {
+  it('keeps the arrive flag, so the extra walk-in is booked and marked arrived', async () => {
+    let first = true
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/options', () => json(200, OVERBOOKABLE)),
+      on('POST', '/appointments', () => {
+        if (first) {
+          first = false
+          return failure(409, 'slot_taken', 'Slot taken', null, { can_overbook: true })
+        }
+        return json(201, { appointment: appt({ id: 312, overbooked: true, status: 'arrived', visit_id: 502 }), visit: { id: 502, visit_number: 'OP000013' }, slip: SLIP, patient: null })
+      }),
+    )
+    renderApp('/reception/appointments')
+    const dialog = await openBooking()
+    await choosePatient(dialog)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book and arrive' }))
+    await within(dialog).findByRole('alert')
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Book one more patient/ }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments')).toHaveLength(2))
+    expect(callsTo(fetch, 'POST', '/appointments')[0]?.body).toMatchObject({ arrive: true })
+    expect(callsTo(fetch, 'POST', '/appointments')[1]?.body).toMatchObject({ overbook: true, arrive: true })
+    expect(await screen.findByRole('dialog', { name: 'OP slip' })).toHaveTextContent('OP000013')
+  })
+})
