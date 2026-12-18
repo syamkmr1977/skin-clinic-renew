@@ -40,8 +40,12 @@ from tests.conftest import sign_in
 
 
 @pytest.fixture
-def scene(client, db, world) -> Scene:
-    return make_scene(client, db, world)
+def scene(client, db, world, set_setting) -> Scene:
+    made = make_scene(client, db, world)
+    # Today's 09:00 appointments must not be past their cut-off whatever the time of the run (F-08-T3):
+    # with the next-morning mode they become Missed only tomorrow.
+    set_setting("appointments.missed_cutoff", "next_morning", organisation_id=made.org)
+    return made
 
 
 def _arrive(scene: Scene, row_id: int, headers: dict[str, str] | None = None, **body: Any) -> Any:
