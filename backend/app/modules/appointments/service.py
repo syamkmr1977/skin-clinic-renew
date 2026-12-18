@@ -17,7 +17,7 @@ leave with their clashes, and the Needs attention list (PRD #55 req. 1 to 4, 16,
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -98,9 +98,18 @@ def _lock(db: Session, *parts: object, shared: bool = False) -> None:
 
 
 def _lock_doctor_day(db: Session, organisation_id: int, doctor_id: int, day: date) -> None:
-    """The lock every booking, reschedule and leave save takes for a doctor's day, so two of them
-    on one day run one after the other (PRD req. 11, 23; T1 review F2)."""
+    """The lock every booking and reschedule takes for a doctor's day, so two of them on one day run
+    one after the other (PRD req. 11, 23)."""
     _lock(db, "appointment.doctor_day", organisation_id, doctor_id, day)
+
+
+def _lock_doctor_leave(
+    db: Session, organisation_id: int, doctor_id: int, branch_id: int, *, shared: bool
+) -> None:
+    """A leave save holds this key alone; bookings and reschedules share it, so a leave saved while a
+    booking is in progress waits for it and lists it among its clashes. One lock per save, whatever
+    the leave's length (review #57 F1)."""
+    _lock(db, "doctor_leave", organisation_id, doctor_id, branch_id, shared=shared)
 
 
 def _lock_holiday_date(db: Session, organisation_id: int, branch_id: int, day: date, *, shared: bool) -> None:
@@ -785,14 +794,11 @@ def _leave_saved(
         _check_leave_values(row)
         db.add(row)
         if row.is_active:
-            # Saves for one doctor and branch run one after the other, so two overlapping leaves
-            # saved at once cannot both pass the check.
-            _lock(db, "doctor_leave", row.organisation_id, row.doctor_id, row.branch_id)
-            # And the doctor-day lock of every bookable day it covers, in date order, so a booking
-            # in progress on one of them is finished first and listed in the clashes (T1 review F2).
-            first = max(row.date_from, branch_today(db, row.organisation_id, row.branch_id))
-            for offset in range((row.date_to - first).days + 1):
-                _lock_doctor_day(db, row.organisation_id, row.doctor_id, first + timedelta(days=offset))
+            # One key per doctor and branch, held alone: two overlapping leaves saved at once cannot
+            # both pass the check, and a booking in progress for this doctor at this branch (which
+            # shares the key) is finished first and listed in the clashes (T1 review F2). One lock
+            # whatever the leave's length (review #57 F1).
+            _lock_doctor_leave(db, row.organisation_id, row.doctor_id, row.branch_id, shared=False)
             _check_no_overlap(db, row)
         _flush(db, _invalid("A value is not valid for this record.", "invalid_value", None))
 
@@ -937,6 +943,7 @@ def _take_slot(
     zone = branch_zone(db, org, branch.id)
     _lock_doctor_day(db, org, doctor.id, day)
     _lock_holiday_date(db, org, branch.id, day, shared=True)
+    _lock_doctor_leave(db, org, doctor.id, branch.id, shared=True)
     timings = _timings(db, actor, branch.id, [doctor.id])[doctor.id]
     offered = rules.slots_for(timings, day, _slot_minutes(db, org), doctor_minutes=doctor.slot_minutes)
     slot = next((s for s in offered if s.start == start), None)
