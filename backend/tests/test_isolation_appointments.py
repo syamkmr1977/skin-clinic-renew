@@ -202,6 +202,15 @@ def _day(s: Scene) -> None:
         assert body["holiday"] is None
 
 
+def _options(s: Scene) -> None:
+    r = s.get("/options")
+    assert r.status_code == 200, r.text
+    _clean(r)
+    body = r.json()
+    assert s.ours.branch.id not in {b["id"] for b in body["branches"]}
+    assert s.ours.doctor.id not in {d["id"] for b in body["branches"] for d in b["doctors"]}
+
+
 def _slots(s: Scene) -> None:
     _gone(s.get("/slots", doctor_id=s.ours.doctor.id, date=MON.isoformat()))
     _gone(s.get("/slots", doctor_id=s.own_doctor.id, date=MON.isoformat(), branch_id=s.ours.branch.id))
@@ -305,6 +314,7 @@ def _details(s: Scene) -> None:
 
 CASES: dict[tuple[str, str], Callable[[Scene], None]] = {
     ("GET", f"{A}/day"): _day,
+    ("GET", f"{A}/options"): _options,
     ("GET", f"{A}/slots"): _slots,
     ("GET", f"{A}/attention"): _attention,
     ("GET", f"{A}/holidays"): _holidays,

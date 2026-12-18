@@ -940,6 +940,7 @@ def _intruder_sees_nothing(
 
 ROUTES = (
     ("GET", "/appointments/day", None),
+    ("GET", "/appointments/options", None),  # F-08-T4
     ("GET", "/appointments/slots?doctor_id={d}&date={mon}", None),
     ("GET", "/appointments/attention", None),
     ("GET", "/appointments/holidays", None),
