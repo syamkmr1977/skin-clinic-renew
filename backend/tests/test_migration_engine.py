@@ -980,3 +980,22 @@ def test_odbc_reader_takes_a_configured_schema_and_refuses_one_it_cannot_quote()
     assert not any(s.startswith("SELECT SCHEMA_NAME()") for s in sqls)
     with pytest.raises(ReaderRefused):
         _odbc(_StubConnection(updateability="READ_ONLY", schema="odd]name")).tables()
+
+
+# --- Verify R9 and R10: the permission statement ------------------------------------------------------
+
+
+def _permission_branches() -> list[str]:
+    return re.split(r"\s+UNION\s+", source_module.PERMISSIONS_SQL)
+
+
+def test_a_grant_with_grant_option_is_reported_as_such_and_refused():
+    explicit = [b for b in _permission_branches() if "state IN ('G', 'W')" in b]
+    assert len(explicit) == 2  # database-level and server-level explicit grants
+    for branch in explicit:
+        pattern = r"WHEN \w+\.state = 'W' THEN \w+\.permission_name \+ ' WITH GRANT OPTION'"
+        assert re.search(pattern, branch), branch
+    held = ("GRANT OBJECT_OR_COLUMN", "SELECT WITH GRANT OPTION")
+    refused = source_module.write_refusal([*READ_ONLY_LOGIN, held])
+    assert refused == "the login holds SELECT WITH GRANT OPTION at GRANT OBJECT_OR_COLUMN scope"
+
