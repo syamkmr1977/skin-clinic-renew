@@ -105,13 +105,13 @@ export function DayTab({
           <DayGrid label="Day view" columns={columns} rows={rows} cells={cellsOf(day, canManage, onBook, onOpen)} />
         )}
       </Card>
-      <fieldset aria-label="Legend" className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0">
+      <div className="flex flex-wrap items-center gap-2">
         <Badge tone="teal">Scheduled</Badge>
         <Badge tone="amber">Arrived</Badge>
         <Badge tone="rose">Missed</Badge>
         <Badge tone="grey">Blocked</Badge>
         <Hint>Missed appears at the cut-off set in Settings.</Hint>
-      </fieldset>
+      </div>
       {day.cancelled.length > 0 ? (
         <Card>
           <CardHead title="Cancelled on this day" />

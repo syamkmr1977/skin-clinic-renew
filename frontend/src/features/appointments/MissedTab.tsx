@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
-import { Card } from '../../components/ui/Card'
+import { Card, CardBody } from '../../components/ui/Card'
 import { DataTable, NameCell, RowActions } from '../../components/ui/DataTable'
 import { Dialog } from '../../components/ui/Dialog'
 import { Badge, Hint, Note } from '../../components/ui/Misc'
@@ -31,11 +31,11 @@ export function MissedTab({
   const [closing, setClosing] = useState<Appointment | null>(null)
   const missed = useMissed(from, to)
   const range = (
-    <div className="flex flex-wrap items-end gap-3 border-b border-line-soft px-4 py-3">
+    <CardBody className="flex flex-wrap items-end gap-3">
       <TextField label="From" type="date" value={from ?? missed.data?.from ?? ''} onChange={(e) => e.target.value && setFrom(e.target.value)} />
       <TextField label="To" type="date" value={to ?? missed.data?.to ?? ''} onChange={(e) => e.target.value && setTo(e.target.value)} />
-      <Hint>Up to 31 days. Appointments missed on the way to the cut-off are listed too.</Hint>
-    </div>
+      <Hint>Up to 31 days.</Hint>
+    </CardBody>
   )
   return (
     <Card>
