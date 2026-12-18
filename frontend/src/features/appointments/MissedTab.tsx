@@ -30,6 +30,10 @@ export function MissedTab({
   const [to, setTo] = useState<string | null>(null)
   const [closing, setClosing] = useState<Appointment | null>(null)
   const missed = useMissed(from, to)
+  // The row is read by id from the list as last loaded, so after a reload (a stale refusal, the job)
+  // the dialog shows and sends the fresh version, with a new request id (Verify R13b). A row that
+  // has left the list keeps the copy it was opened with, so the dialog can still say why.
+  const closingRow = closing ? (missed.data?.items.find((a) => a.id === closing.id) ?? closing) : null
   const range = (
     <CardBody className="flex flex-wrap items-end gap-3">
       <TextField label="From" type="date" value={from ?? missed.data?.from ?? ''} onChange={(e) => e.target.value && setFrom(e.target.value)} />
@@ -93,7 +97,7 @@ export function MissedTab({
           ]}
         />
       )}
-      {closing ? <CloseMissedDialog appointment={closing} onClose={() => setClosing(null)} onDone={(text) => { setClosing(null); onDone(text) }} /> : null}
+      {closingRow ? <CloseMissedDialog appointment={closingRow} onClose={() => setClosing(null)} onDone={(text) => { setClosing(null); onDone(text) }} /> : null}
     </Card>
   )
 }
