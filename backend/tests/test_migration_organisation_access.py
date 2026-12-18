@@ -596,3 +596,25 @@ def test_load_setting_value_answers_404_for_a_target_of_another_organisation(
         select(SettingValue).where(SettingValue.organisation_id == world.organisation.id, SettingValue.key == key)
     ).all()
     assert load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=own) == "added"
+
+
+# --- Verify R12: a suffixed username that is itself taken gets a further suffix ------------------------
+
+
+def test_a_username_clash_after_the_suffix_takes_a_further_one_and_never_fails_the_run(db, world, other_world, source):
+    from app.devdata.synthetic import Synthetic
+    from tests.conftest import PASSWORD
+
+    maker = Synthetic(db, seed=45)
+    maker.user(other_world.organisation, "invented.user", PASSWORD, roles=[], branches=other_world.branches)
+    maker.user(other_world.organisation, "invented.user.7", PASSWORD, roles=[], branches=other_world.branches)
+    run, _ = _run(db, world, source)
+    assert run.status == "succeeded", run.stop_reason
+    user = db.get(AppUser, engine.resolve_in(db, world.organisation.id, "tbl_Login", 7, "app_user"))
+    assert user.username.lower() not in {"invented.user", "invented.user.7"}
+    assert user.username.startswith("invented.user.7") and not user.is_active
+    assert [i["legacy_id"] for i in _issues(run, "duplicate_value") if i["field"] == "username"] == ["7"]
+    second, _ = _run(db, world, source)  # a repeat run keeps the name it found
+    assert second.status == "succeeded", second.stop_reason
+    db.refresh(user)
+    assert user.username.startswith("invented.user.7")
