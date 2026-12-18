@@ -589,3 +589,18 @@ def test_a_rate_a_run_added_today_is_corrected_by_a_later_run_the_same_day(db, w
     assert [r.amount for r in again] == [Decimal("1250.50"), Decimal("1350.00")]
     assert run.counts["tables"]["tbl_Treatment"].get("rate_corrected") == 1
     assert _issues(run, "rate_conflict") == []
+
+
+# --- Verify R16: an existing material is still deactivated by a broken rule ----------------------------
+
+
+def test_an_existing_material_is_deactivated_when_its_row_breaks_a_rule(db, world, source, tmp_path):
+    _run(db, world, source)
+    gauze = _by_legacy(db, world, Medicine, "tbl_Material", 1)
+    gauze.is_active = True  # an administrator's reactivation
+    db.flush()
+    rows = [{**fake_source.ROWS["tbl_Material"][0], "matname": ""}]
+    run, _ = _run(db, world, fake_source.build(tmp_path / "broken.db", rows={"tbl_Material": rows}))
+    db.refresh(gauze)
+    assert gauze.is_active is False
+    assert ("1", "name") in {(i["legacy_id"], i["field"]) for i in _issues(run, "required", "tbl_Material")}

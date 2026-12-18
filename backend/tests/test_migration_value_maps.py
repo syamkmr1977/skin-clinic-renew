@@ -468,3 +468,21 @@ def test_a_value_map_refuses_a_column_without_a_readable_disposition(db, world, 
     )
     assert run.status == "stopped" and f"{table}.{column}" in (run.stop_reason or ""), run.stop_reason
     assert not [s for s in readers[0].selects if s[0] == table]
+
+
+# --- Verify R16: a category changed by a reviewed map keeps the treatment's own fields ----------------
+
+
+def test_a_category_changed_by_a_reviewed_map_keeps_consent_photos_and_sessions(db, world, source):
+    _run(db, world, source)
+    laser = _treatment(db, world, 1)
+    peels = _named(db, world, TreatmentCategory, "Peels")
+    assert laser.treatment_category_id != peels.id
+    kept = (not peels.consent_required, not peels.photos_required, 7)
+    laser.consent_required, laser.photos_required, laser.default_sessions = kept
+    db.flush()
+    _review(db, world, _maps(db, world, "treatment_category")["invented upper lip laser"], peels.id)
+    _run(db, world, source)
+    db.refresh(laser)
+    assert laser.treatment_category_id == peels.id
+    assert (laser.consent_required, laser.photos_required, laser.default_sessions) == kept
