@@ -1079,8 +1079,11 @@ def test_patient_fields_need_patients_view(db, scene):
     assert SECRET_NAME not in r.text and SECRET_NUMBER not in r.text
 
 
-def test_no_patient_name_reaches_a_log(db, scene, caplog):
+def test_no_patient_name_reaches_a_log(db, scene, caplog, monkeypatch):
     _appointment(db, scene.patient, scene.d1, MON, time(9))
+    # The migration's logging configuration disables the existing loggers; turn them back on here.
+    for name in ("app.request", "app.errors"):
+        monkeypatch.setattr(logging.getLogger(name), "disabled", False)
     caplog.set_level(logging.DEBUG)
     _ok(scene.client.get(f"{API}/appointments/day", params={"date": MON.isoformat()}, headers=scene.admin))
     made = _ok(_holiday(scene, MON), 201)

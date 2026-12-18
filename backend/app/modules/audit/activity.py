@@ -100,6 +100,11 @@ TABLE_LABELS: dict[str, str] = {
     "visit": "Visit",
     "patient_ledger": "Patient opening balance",
     "patient_document": "Patient document",
+    # F-08: appointments.
+    "appointment": "Appointment",
+    "appointment_status_event": "Appointment history",
+    "holiday": "Clinic holiday",
+    "doctor_leave": "Doctor leave",
 }
 
 

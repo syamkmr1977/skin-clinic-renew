@@ -252,11 +252,9 @@ def find_possible_duplicates(
     return rows
 
 
-def branch_today(
-    db: Session, organisation_id: int, branch_id: int | None, *, now: datetime | None = None
-) -> date:
-    """Today in the branch's time zone, or the organisation's (setting ``org.time_zone``) when no
-    branch is given (review #45 F3: ages and dates of birth count on the branch's local date)."""
+def branch_zone(db: Session, organisation_id: int, branch_id: int | None) -> str:
+    """The branch's time zone, or the organisation's (setting ``org.time_zone``) when no branch is
+    given or it has none (Dates are the branch's; also used by appointments, F-08)."""
     zone = None
     if branch_id is not None:
         zone = db.scalar(
@@ -264,6 +262,15 @@ def branch_today(
         )
     if not zone:
         zone = str(get_setting("org.time_zone", organisation_id=organisation_id, db=db))
+    return zone
+
+
+def branch_today(
+    db: Session, organisation_id: int, branch_id: int | None, *, now: datetime | None = None
+) -> date:
+    """Today in the branch's time zone, or the organisation's (setting ``org.time_zone``) when no
+    branch is given (review #45 F3: ages and dates of birth count on the branch's local date)."""
+    zone = branch_zone(db, organisation_id, branch_id)
     return (now or datetime.now(UTC)).astimezone(ZoneInfo(zone)).date()
 
 
