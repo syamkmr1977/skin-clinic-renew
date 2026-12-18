@@ -8,7 +8,9 @@ One authority for each meaning, unit-tested directly:
 - ``moment`` and ``is_past``: a slot's local time on the branch clock as a UTC moment, and "past"
   meaning its end is at or before now, so the current slot can still be booked (BR-APT-012);
 - ``blocked_by``: whether a period of a doctor falls in a clinic holiday or the doctor's leave;
-- ``MOVES`` and ``can_move``: the allowed status moves. Completed is F-09's and never reachable here.
+- ``MOVES`` and ``can_move``: the allowed status moves. Completed is F-09's and never reachable here;
+- ``last_end`` and ``missed_cutoff`` (F-08-T3): the moment an appointment not arrived for becomes
+  Missed, in each mode of D-31. The screens, the writes and the ``mark-missed`` job share it.
 """
 
 from collections.abc import Iterable
@@ -196,3 +198,28 @@ def leave_overlaps(a: LeavePeriod, b: LeavePeriod) -> bool:
 
 def can_move(current: str, target: str) -> bool:
     return target in MOVES.get(current, frozenset())
+
+
+# --- The missed cut-off (F-08-T3; PRD #55 req. 15; D-31; REQ-APT-011, BR-APT-014) -----------------
+
+END_OF_DAY = "end_of_day"
+MINUTES_AFTER_SLOT = "minutes_after_slot"
+NEXT_MORNING = "next_morning"
+CUTOFF_MODES = (END_OF_DAY, MINUTES_AFTER_SLOT, NEXT_MORNING)
+
+
+def last_end(timings: Iterable[Any], day: date) -> time | None:
+    """The end of the doctor's last timing that applies on ``day`` (STUB, F-08-T3)."""
+    return None
+
+
+def missed_cutoff(
+    mode: str,
+    minutes: int,
+    morning_time: time,
+    appointment: Any,
+    last_timing_end: time | None,
+    zone: str,
+) -> datetime:
+    """The cut-off moment (UTC) of one appointment (STUB, F-08-T3)."""
+    return datetime.max.replace(tzinfo=UTC)
