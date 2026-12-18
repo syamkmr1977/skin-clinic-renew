@@ -923,3 +923,25 @@ def test_a_booking_racing_a_close_as_duplicate_waits_and_is_refused(engine):
         assert second == "patient_closed"
         assert waited, "the booking did not wait for the close's lock on the patient"
         assert _holders(engine, diary) == []
+
+
+def test_two_overlapping_leaves_saved_at_once_give_one_save_and_one_leave_overlap(engine):
+    """Verify R10 (review #56 F3): leave overlap has no database backstop, so the save's lock is its
+    guard. Two overlapping leaves for one doctor saved at once: the second waits for the first and is
+    refused with leave_overlap; one leave is stored."""
+    with _committed_diary(engine) as diary:
+        two_days = LeaveIn(doctor_id=diary.doctor_id, date_from=MON, date_to=TUE)
+        second_day = LeaveIn(doctor_id=diary.doctor_id, date_from=TUE)
+        first, second, waited, _ = _race(
+            engine, diary,
+            lambda s: service.add_leave(s, diary.actor, two_days),
+            lambda s: service.add_leave(s, diary.actor, second_day),
+        )  # fmt: skip
+        assert first == "ok"
+        assert waited, "the second leave save did not wait for the first one's lock"
+        assert second == "leave_overlap"
+        with _own_session(engine) as check:
+            stored = check.scalars(
+                select(DoctorLeave).where(DoctorLeave.organisation_id == diary.actor.organisation_id)
+            ).all()
+            assert [(row.date_from, row.date_to) for row in stored] == [(MON, TUE)]
