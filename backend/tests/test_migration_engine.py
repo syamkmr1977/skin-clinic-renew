@@ -1000,3 +1000,12 @@ def test_a_grant_with_grant_option_is_reported_as_such_and_refused():
     refused = source_module.write_refusal([*READ_ONLY_LOGIN, held])
     assert refused == "the login holds SELECT WITH GRANT OPTION at GRANT OBJECT_OR_COLUMN scope"
 
+
+
+def test_every_text_column_of_the_permission_statement_takes_the_database_collation():
+    branches = _permission_branches()
+    assert len(branches) == 9
+    for branch in branches:
+        selected = branch.split(" FROM ", 1)[0]
+        assert selected.count("COLLATE DATABASE_DEFAULT") == 2, branch
+    assert source_module.PERMISSIONS_SQL.lstrip().startswith("SELECT ")
