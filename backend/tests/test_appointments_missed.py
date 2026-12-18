@@ -476,6 +476,7 @@ def test_a_run_while_another_holds_the_lock_reports_in_progress_and_changes_noth
             assert missed.try_lock(one)
             result = missed.run(two, now=at(today(), "00:01"))
             assert result.in_progress and result.organisations == []
+            assert not two.in_transaction(), "a run in progress left its transaction open (Verify R7)"
             one.rollback()
         assert _state(engine, ids) == [("scheduled", [])] * 2
 
