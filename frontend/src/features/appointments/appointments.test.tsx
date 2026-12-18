@@ -563,7 +563,7 @@ describe('the appointment dialog', () => {
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Reschedule' }))
     await waitFor(() => expect(within(dialog).getByLabelText('Time')).toHaveValue('09:00'))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move appointment' }))
-    expect(await within(dialog).findByText('This record was changed by someone else. Reload it.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(STALE_TEXT)).toBeInTheDocument()
   })
 
   it('cancels only with a reason', async () => {
@@ -1037,5 +1037,38 @@ describe('Verify R11: missed and no-longer-missed refusals', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
     expect(await within(dialog).findByText(NOT_MISSED_TEXT)).toBeInTheDocument()
     await waitFor(() => expect(missedCalls(fetch)).toBeGreaterThan(before))
+  })
+})
+
+const STALE_TEXT = 'This appointment was changed by someone else. It has been loaded again: check it and try again.'
+
+describe('Verify R12: an outdated copy is loaded again and can be retried', () => {
+  it.each(['arrive', 'reschedule', 'cancel'])('%s refused as stale_record loads the appointment and retries with its new version', async (action) => {
+    let refused = false
+    const fresh = () => appt({ version: refused ? 2 : 1 })
+    const done = action === 'arrive'
+      ? { appointment: appt({ status: 'arrived', visit_id: 502, version: 3 }), visit: { id: 502, visit_number: 'OP000013' }, slip: SLIP }
+      : { appointment: appt({ status: action === 'cancel' ? 'cancelled' : 'scheduled', version: 3 }) }
+    const fetch = apptApi(
+      DESK,
+      on('GET', '/appointments/301', () => json(200, { appointment: fresh(), events: EVENTS })),
+      on('POST', `/appointments/301/${action}`, () => {
+        if (refused) return json(action === 'arrive' ? 201 : 200, done)
+        refused = true
+        return failure(409, 'stale_record', 'This record was changed by someone else. Reload it.')
+      }),
+    )
+    renderApp('/reception/appointments')
+    const dialog = await openAppointment()
+    await runAction(dialog, action)
+    expect(await within(dialog).findByText(STALE_TEXT)).toBeInTheDocument()
+    await waitFor(() => expect(callsTo(fetch, 'GET', '/appointments/301').length).toBeGreaterThan(1))
+    const again = { arrive: 'Mark arrived', reschedule: 'Move appointment', cancel: 'Cancel this appointment' }[action]!
+    await userEvent.click(within(dialog).getByRole('button', { name: again }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', `/appointments/301/${action}`)).toHaveLength(2))
+    const [first, second] = callsTo(fetch, 'POST', `/appointments/301/${action}`)
+    expect(first?.body.version).toBe(1)
+    expect(second?.body.version).toBe(2)
+    expect(second?.headers['Idempotency-Key']).not.toBe(first?.headers['Idempotency-Key'])
   })
 })
