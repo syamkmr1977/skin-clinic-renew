@@ -557,12 +557,17 @@ def _active_codes(db, role_id) -> set[str]:
 def test_load_setting_value_refuses_a_setting_of_the_installation(db, world):
     with pytest.raises(AppError) as refused:
         load_setting_value(
-            db, organisation_id=world.organisation.id, key="security.password_min_length", value=10, target=Target()
+            db,
+            organisation_id=world.organisation.id,
+            key="security.password_min_length",
+            value=10,
+            target=Target(),
         )
     assert refused.value.code == "setting_installation_only"
     assert not db.scalars(
         select(SettingValue).where(
-            SettingValue.organisation_id == world.organisation.id, SettingValue.key == "security.password_min_length"
+            SettingValue.organisation_id == world.organisation.id,
+            SettingValue.key == "security.password_min_length",
         )
     ).all()
 
@@ -593,15 +598,22 @@ def test_load_setting_value_answers_404_for_a_target_of_another_organisation(
         load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=foreign)
     assert refused.value.status_code == 404
     assert not db.scalars(
-        select(SettingValue).where(SettingValue.organisation_id == world.organisation.id, SettingValue.key == key)
+        select(SettingValue).where(
+            SettingValue.organisation_id == world.organisation.id, SettingValue.key == key
+        )
     ).all()
-    assert load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=own) == "added"
+    assert (
+        load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=own)
+        == "added"
+    )
 
 
 # --- Verify R12: a suffixed username that is itself taken gets a further suffix ------------------------
 
 
-def test_a_username_clash_after_the_suffix_takes_a_further_one_and_never_fails_the_run(db, world, other_world, source):
+def test_a_username_clash_after_the_suffix_takes_a_further_one_and_never_fails_the_run(
+    db, world, other_world, source
+):
     from app.devdata.synthetic import Synthetic
     from tests.conftest import PASSWORD
 
@@ -635,12 +647,18 @@ def test_a_role_mapped_to_a_template_without_grants_is_listed(db, world, source)
             )
         ).all()
     )
-    desk.target_id, desk.reviewed_by, desk.reviewed_at = template.id, world.users["admin"].id, datetime.now(UTC)
+    desk.target_id, desk.reviewed_by, desk.reviewed_at = (
+        template.id,
+        world.users["admin"].id,
+        datetime.now(UTC),
+    )
     db.flush()
     run, _ = _run(db, world, source)
     assert run.status == "succeeded", run.stop_reason
     desk_role = _legacy_role(db, "3")
     assert _role_codes(db, desk_role.id) == set()
     empty = _issues(run, "role_template_empty")
-    assert [(i["legacy_id"], i["target_table"], i["target_id"]) for i in empty] == [("3", "role", desk_role.id)]
+    assert [(i["legacy_id"], i["target_table"], i["target_id"]) for i in empty] == [
+        ("3", "role", desk_role.id)
+    ]
     assert _issues(run, "role_template_unmatched") == []

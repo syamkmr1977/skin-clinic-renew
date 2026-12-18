@@ -603,7 +603,9 @@ def test_not_a_value_is_refused_for_bill_series_and_role_templates(client, admin
         db.refresh(row)
         assert (row.not_a_value, row.version, row.reviewed_at) == (False, item["version"], None), kind
         # Mapping it to a value is accepted.
-        r = _patch(client, admin, item["id"], {"target_id": data["targets"][0]["id"], "version": item["version"]})
+        r = _patch(
+            client, admin, item["id"], {"target_id": data["targets"][0]["id"], "version": item["version"]}
+        )
         assert r.status_code == 200, r.text
 
 
@@ -638,7 +640,8 @@ def test_a_reviewed_category_map_counts_as_the_treatments_category(client, admin
     fields = {f["field"]: f for f in {m["key"]: m for m in before["masters"]}["treatments"]["added_fields"]}
     missing = fields["treatment_category_id"]["missing"]
     assert any(
-        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in before["to_fill"]
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id"
+        for t in before["to_fill"]
     )
     peels = db.scalar(
         select(TreatmentCategory).where(
@@ -653,7 +656,8 @@ def test_a_reviewed_category_map_counts_as_the_treatments_category(client, admin
     fields = {f["field"]: f for f in {m["key"]: m for m in after["masters"]}["treatments"]["added_fields"]}
     assert fields["treatment_category_id"]["missing"] == missing - 1
     assert not any(
-        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in after["to_fill"]
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id"
+        for t in after["to_fill"]
     )
     assert after["signoff"]["open"]["required_fields"] == before["signoff"]["open"]["required_fields"] - 1
     # The treatment itself is not changed until a run applies the map; the review still signs off.
@@ -668,7 +672,9 @@ def _complete_without_categories(client, headers, db, world) -> None:
     """``_complete``, but each treatment without a category is answered on its category map."""
     org = world.organisation.id
     peels = db.scalar(
-        select(TreatmentCategory).where(TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels")
+        select(TreatmentCategory).where(
+            TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels"
+        )
     )
     for item in _maps(client, headers, "treatment_category")["items"]:
         if item["target_id"] is None and not item["not_a_value"]:

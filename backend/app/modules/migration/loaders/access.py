@@ -14,8 +14,9 @@ applied.
 Users (``tbl_Login``): username, full name, status, last sign-in (local time of the branch, stored
 in UTC; a later sign-in in the new system is kept), employee flag and code, doctor link, the role of
 the user type and the branch. A username already in use gets the legacy key appended (and a
-counter, while that is taken too) and the user is loaded inactive and listed. A new user takes the source's status; an existing user is only ever
-deactivated by the source or a broken rule, never re-activated (review F2).
+counter, while that is taken too) and the user is loaded inactive and listed. A new user takes the
+source's status; an existing user is only ever deactivated by the source or a broken rule, never
+re-activated (review F2).
 
 Passwords (``tbl_Login.password``, a ``secret`` column):
 - a trial or dry run never selects the column; a new user has no usable password (null hash) and an

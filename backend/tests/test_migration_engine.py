@@ -916,7 +916,9 @@ def test_a_stopped_or_failed_run_reports_no_rolled_back_counts(db, world, source
             raise engine.RunStopped("invented stop after the genders")
         raise RuntimeError("invented failure after the genders")
 
-    run, _ = _run(db, world, source, sections=[*engine.SECTIONS, _gender_section(), engine.Section("s", fail)])
+    run, _ = _run(
+        db, world, source, sections=[*engine.SECTIONS, _gender_section(), engine.Section("s", fail)]
+    )
     assert run.status == failure
     assert run.counts == {"tables": {}, "value_maps": {}}, run.counts
     assert "archived" not in "\n".join(run_report(run))
@@ -999,7 +1001,6 @@ def test_a_grant_with_grant_option_is_reported_as_such_and_refused():
     held = ("GRANT OBJECT_OR_COLUMN", "SELECT WITH GRANT OPTION")
     refused = source_module.write_refusal([*READ_ONLY_LOGIN, held])
     assert refused == "the login holds SELECT WITH GRANT OPTION at GRANT OBJECT_OR_COLUMN scope"
-
 
 
 def test_every_text_column_of_the_permission_statement_takes_the_database_collation():

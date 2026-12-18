@@ -422,7 +422,9 @@ def test_values_built_from_old_values_go_through_the_master_rules(db, world, sou
         select(Gender).where(Gender.organisation_id == world.organisation.id, Gender.name == "Invented other")
     ).all()
     assert {
-        (i["table"], i["rule"], i["field"], i["target_table"]) for i in run.issues if i["rule"] == "invalid_value"
+        (i["table"], i["rule"], i["field"], i["target_table"])
+        for i in run.issues
+        if i["rule"] == "invalid_value"
     } >= {("Tbl_Patient", "invalid_value", "name", "gender")}
     # A bill category built from an old value still gets its bill series (F-04's on_activate).
     category = db.get(BillCategory, _maps(db, world, "bill_category")["consumables"].target_id)
