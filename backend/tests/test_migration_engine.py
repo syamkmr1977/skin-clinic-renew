@@ -915,3 +915,32 @@ def test_a_stopped_or_failed_run_reports_no_rolled_back_counts(db, world, source
     assert run.counts == {"tables": {}, "value_maps": {}}, run.counts
     assert "archived" not in "\n".join(run_report(run))
     assert db.scalar(select(func.count()).select_from(Gender).where(Gender.legacy_table.isnot(None))) == 0
+
+
+# --- Verify R5: a run left running by a crash is marked when the next run starts ----------------------
+
+
+def test_a_run_left_running_is_marked_interrupted_by_the_next_run(db, world, other_world, source):
+    from datetime import UTC, datetime
+
+    def stale(org, operator):
+        run = MigrationRun(
+            organisation_id=org.id,
+            operator_id=operator.id,
+            kind="trial",
+            status="running",
+            started_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+        )
+        db.add(run)
+        db.flush()
+        return run
+
+    left = stale(world.organisation, world.users["admin"])
+    foreign = stale(other_world.organisation, other_world.users["admin"])
+    run, _ = _run(db, world, source, sections=engine.SECTIONS)
+    assert run.status == "succeeded", run.stop_reason
+    db.refresh(left)
+    db.refresh(foreign)
+    assert left.status == "failed" and left.finished_at is not None
+    assert left.stop_reason and "did not finish" in left.stop_reason and str(run.id) in left.stop_reason
+    assert foreign.status == "running"  # another organisation's run is not touched
