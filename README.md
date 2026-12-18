@@ -135,11 +135,13 @@ schtasks /Query /TN "Renew mark missed"     # /Run runs it now, /Delete removes 
 
 **Ubuntu server: cron.** The sample `deploy/cron/renew-mark-missed` is in `/etc/cron.d` format:
 
-1. Copy it to `/etc/cron.d/renew-mark-missed` (`sudo install -o root -g root -m 0644
-   deploy/cron/renew-mark-missed /etc/cron.d/renew-mark-missed`).
-2. Fill in `<app-user>`, `<app-dir>` and `<log-dir>`. Keep the venv line, or, when the API runs
-   from the compose file, use the `docker compose exec -T api python -m app.cli mark-missed` line
-   instead (`-T`: cron has no terminal).
+1. Copy the sample to a working file (`cp deploy/cron/renew-mark-missed /tmp/renew-mark-missed`).
+   Fill in `<app-user>`, `<app-dir>` and `<log-dir>` in that copy. Keep the venv line, or, when the
+   API runs from the compose file, use the `docker compose exec -T api python -m app.cli mark-missed`
+   line instead (`-T`: cron has no terminal). The compose line runs as `<app-user>`, who must be in
+   the `docker` group (`sudo usermod -aG docker <app-user>`) to reach the Docker daemon.
+2. Install the filled copy, never the sample with its placeholders: `sudo install -o root -g root
+   -m 0644 /tmp/renew-mark-missed /etc/cron.d/renew-mark-missed`.
 3. Check that it runs: `grep CRON /var/log/syslog`, and the counts in `<log-dir>/mark-missed.log`.
 
 For a user crontab (`crontab -e`, no user field):
