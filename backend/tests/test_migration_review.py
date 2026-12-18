@@ -24,6 +24,7 @@ from tests.migration import fake_source
 
 API = "/api/v1/admin/migration"
 MONEY_CATEGORY = "Not a treatment (money entries)"
+MUST_MAP = ("bill_series", "role_template")
 
 
 @pytest.fixture
@@ -96,9 +97,16 @@ def _complete(client, headers, db, world) -> None:
     """Resolve what keeps the review open: every value map without a target is marked as not a
     value, a treatment without a category gets one and a money entry stops counting as a treatment."""
     for kind in _review(client, headers)["value_maps"]:
-        for item in _maps(client, headers, kind["kind"])["items"]:
-            if item["target_id"] is None and not item["not_a_value"]:
-                r = _patch(client, headers, item["id"], {"not_a_value": True, "version": item["version"]})
+        data = _maps(client, headers, kind["kind"])
+        for item in data["items"]:
+            if item["target_id"] is None and (kind["kind"] in MUST_MAP or not item["not_a_value"]):
+                # Bill number series and role templates must be mapped (Product Owner decision).
+                body = (
+                    {"target_id": data["targets"][0]["id"], "version": item["version"]}
+                    if kind["kind"] in MUST_MAP
+                    else {"not_a_value": True, "version": item["version"]}
+                )
+                r = _patch(client, headers, item["id"], body)
                 assert r.status_code == 200, r.text
     org = world.organisation.id
     peels = db.scalar(
@@ -573,3 +581,45 @@ def test_the_review_version_changes_with_a_run_a_sign_off_and_a_clear(
     _run(db, world, fake_source.build(tmp_path / "changed.db", rows={"tbl_Enqsource": changed}))
     seen.append(_review(client, admin).get("version"))  # a new run that cleared the sign-off
     assert None not in seen and len(set(seen)) == len(seen)
+
+
+# --- Verify R1: bill number series and role templates must be mapped ----------------------------------
+
+
+def test_not_a_value_is_refused_for_bill_series_and_role_templates(client, admin, db, world, source):
+    _run(db, world, source)
+    assert _maps(client, admin, "payment_mode")["not_a_value_allowed"] is True
+    for kind in MUST_MAP:
+        data = _maps(client, admin, kind)
+        assert data["not_a_value_allowed"] is False, kind
+        item = data["items"][0]
+        r = _patch(client, admin, item["id"], {"not_a_value": True, "version": item["version"]})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "value_required", (kind, r.text)
+        row = db.get(MigrationValueMap, item["id"])
+        db.refresh(row)
+        assert (row.not_a_value, row.version, row.reviewed_at) == (False, item["version"], None), kind
+        # Mapping it to a value is accepted.
+        r = _patch(client, admin, item["id"], {"target_id": data["targets"][0]["id"], "version": item["version"]})
+        assert r.status_code == 200, r.text
+
+
+def test_a_series_or_role_left_as_not_a_value_keeps_the_review_open(client, admin, db, world, source):
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    assert _review(client, admin)["signoff"]["complete"]
+    # A row marked "not a value" before the rule (or by a rule) still needs a value.
+    for kind in MUST_MAP:
+        row = db.scalar(
+            select(MigrationValueMap).where(
+                MigrationValueMap.organisation_id == world.organisation.id, MigrationValueMap.kind == kind
+            )
+        )
+        row.target_id, row.not_a_value = None, True
+    db.flush()
+    review = _review(client, admin)
+    assert review["signoff"]["open"]["value_maps_without_target"] == 2 and not review["signoff"]["complete"]
+    kinds = {k["kind"]: k for k in review["value_maps"]}
+    assert kinds["bill_series"]["without_target"] == 1 and kinds["role_template"]["without_target"] == 1
+    r = _sign(client, admin, run.id)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "review_incomplete"
+    assert _active_signoffs(db, world) == []
