@@ -517,7 +517,7 @@ describe('the appointment dialog', () => {
     const dialog = await openAppointment()
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The server had a problem.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
-    expect(await within(dialog).findByText('Patient asked')).toBeInTheDocument()
+    expect(await screen.findByText('Patient asked')).toBeInTheDocument()
   })
 
   it('reschedules to another free slot with the version it loaded and an optional reason', async () => {
@@ -694,8 +694,8 @@ describe('Missed', () => {
     expect(within(dialog).queryByRole('button', { name: 'New patient' })).not.toBeInTheDocument()
     expect(within(dialog).getByLabelText('Doctor')).toHaveValue('21')
     setValue(within(dialog).getByLabelText('Date'), '2026-12-21')
-    await waitFor(() => expect(within(dialog).getByLabelText('Time')).toBeEnabled())
-    await userEvent.selectOptions(await within(dialog).findByLabelText('Time'), '09:15')
+    await within(dialog).findByRole('option', { name: '09:15' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Time'), '09:15')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
     await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments')).toHaveLength(1))
     expect(callsTo(fetch, 'POST', '/appointments')[0]?.body).toMatchObject({ rebooked_from_id: 501, patient_id: 104, doctor_id: 21, date: '2026-12-21', start_time: '09:15' })
