@@ -23,7 +23,10 @@ The contract later loaders (T2, T3, F-22) use: ``RunContext``, ``Section``, ``up
 """
 
 import base64
+import hashlib
+import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
@@ -303,26 +306,47 @@ def archive_row(ctx: RunContext, table: str, legacy_id: Any, row: dict[str, Any]
     return outcome
 
 
+CONTENT_KEY_LEN = 16  # hex digits of the content digest that keys a row without a usable key
+
+
+def _content_key(row: dict[str, Any]) -> str:
+    """A digest of a row's content: the same row gets the same key whatever order it is read in."""
+    material = json.dumps({k.lower(): _json_value(v) for k, v in row.items()}, sort_keys=True)
+    return hashlib.sha256(material.encode()).hexdigest()[:CONTENT_KEY_LEN]
+
+
 def archive_tables(ctx: RunContext) -> None:
-    """Archive every row of every A.1 table the run reads (secret columns never selected)."""
+    """Archive every row of every A.1 table the run reads (secret columns never selected).
+
+    A row without a key is archived as ``#<digest of its content>`` and every row of a key that
+    appears more than once as ``<key>#<digest>``, each listed, so a repeat run finds them again
+    whatever order the source returns them in (SQL Server does not guarantee the order of an
+    unordered read; review #38 F3). Two identical rows are told apart by a counter."""
     for source_table in ctx.tables:
         known = entry(source_table)
         table = known.name if known else source_table
         key_cols = [k.lower() for k in colreg.key_columns(table)]
-        seen: set[str] = set()
-        for n, row in enumerate(ctx.read(source_table), start=1):
+        rows: list[tuple[str | None, dict[str, Any]]] = []
+        for row in ctx.read(source_table):  # A.1 masters: small enough to hold for one table
             ctx.count(table, "read")
             lower = {k.lower(): v for k, v in row.items()}
             parts = [lower.get(k) for k in key_cols]
-            if not key_cols or any(p is None or str(p).strip() == "" for p in parts):
-                key = f"#row{n}"
-                ctx.issue(table, key, "missing_legacy_key")
+            usable = key_cols and all(p is not None and str(p).strip() != "" for p in parts)
+            rows.append(("|".join(str(p).strip() for p in parts) if usable else None, row))
+        repeated = Counter(key for key, _ in rows if key is not None)
+        used: set[str] = set()
+        for natural, row in sorted(rows, key=lambda item: (item[0] or "", _content_key(item[1]))):
+            if natural is not None and repeated[natural] == 1:
+                key = natural
             else:
-                key = "|".join(str(p).strip() for p in parts)
-                if key in seen:
-                    ctx.issue(table, key, "duplicate_legacy_key")
-                    key = f"{key}#row{n}"
-            seen.add(key)
+                prefix = "" if natural is None else natural[: 64 - CONTENT_KEY_LEN - 4]
+                key = base = f"{prefix}#{_content_key(row)}"
+                n = 1
+                while key in used:
+                    n += 1
+                    key = f"{base}~{n}"
+                ctx.issue(table, key, "missing_legacy_key" if natural is None else "duplicate_legacy_key")
+            used.add(key)
             archive_row(ctx, table, key, row)
         ctx.db.flush()
 
