@@ -7,7 +7,8 @@ that finds a template for a role that has never held a grant (grants are deactiv
 so a role the copy or an administrator has touched is never copied into again; review F3). The map
 is proposed by name (a seeded role's code or name, or a part of a name such as "Owner" of
 "Manager / Owner") and the clinic may change it on the review before a later run. A role whose user
-type has no template has no permissions and is listed on every run until its permissions are
+type has no template (``role_template_unmatched``), or whose template holds no active grant
+(``role_template_empty``), has no permissions and is listed on every run until its permissions are
 applied.
 
 Users (``tbl_Login``): username, full name, status, last sign-in (local time of the branch, stored
@@ -122,11 +123,15 @@ def load_roles(ctx: RunContext) -> None:
             continue
         if template_id is None:
             ctx.issue(USERTYPE, key, "role_template_unmatched", target_table="role", target_id=role.id)
-        else:
-            _copy_permissions(ctx, template_id, role.id)
+        elif _copy_permissions(ctx, template_id, role.id) == 0:
+            # The template holds no active grant: the role is still without permissions, so it is
+            # listed until a run copies some (review #39 F1 of 7811605443).
+            ctx.issue(USERTYPE, key, "role_template_empty", target_table="role", target_id=role.id)
 
 
-def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> None:
+def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> int:
+    """Copy the template's active grants to the role; returns how many were copied."""
+    copied = 0
     for permission_id in ctx.db.scalars(
         select(RolePermission.permission_id).where(
             RolePermission.role_id == template_id, RolePermission.is_active.is_(True)
@@ -135,7 +140,9 @@ def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> None:
         ctx.db.add(
             RolePermission(organisation_id=ctx.organisation_id, role_id=role_id, permission_id=permission_id)
         )
+        copied += 1
     ctx.db.flush()
+    return copied
 
 
 def _password(plain: Any, current: AppUser | None, must_change: bool) -> tuple[dict[str, Any], str]:
