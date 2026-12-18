@@ -404,8 +404,9 @@ class _StubConnection:
     statement the stub does not know answers 0, meaning "nothing granted". ``fail_permissions``
     makes the permission statement raise with a driver-like text carrying a sentinel."""
 
-    def __init__(self, updateability="READ_WRITE", permissions=None, fail_permissions=False):
+    def __init__(self, updateability="READ_WRITE", permissions=None, fail_permissions=False, schema="dbo"):
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
+        self.schema = schema
         self.updateability = updateability
         self.permissions = list(READ_ONLY_LOGIN if permissions is None else permissions)
         self.fail_permissions = fail_permissions
@@ -416,6 +417,8 @@ class _StubConnection:
             if self.fail_permissions:
                 raise RuntimeError("driver error near SENTINEL-DRIVER-6610 for SENTINEL-CONN-5521")
             return list(self.permissions)
+        if sql.startswith("SELECT SCHEMA_NAME()"):
+            return [(self.schema,)]
         if sql.startswith("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"):
             return [("tbl_Hospital",)]
         if sql.startswith("SELECT COUNT(*)"):
@@ -424,8 +427,10 @@ class _StubConnection:
             return [("projectid",), ("projectname",)]
         if "Updateability" in sql:
             return [(self.updateability,)]
+        if sql.startswith("SELECT [") and "GROUP BY" in sql:
+            return [(1, 1)]
         if sql.startswith("SELECT ["):
-            return [(1, "Invented")]
+            return [(1, "Invented")[: sql.split(" FROM ")[0].count("[")]]
         return [(0,)]
 
     def cursor(self):
@@ -944,3 +949,34 @@ def test_a_run_left_running_is_marked_interrupted_by_the_next_run(db, world, oth
     assert left.status == "failed" and left.finished_at is not None
     assert left.stop_reason and "did not finish" in left.stop_reason and str(run.id) in left.stop_reason
     assert foreign.status == "running"  # another organisation's run is not touched
+
+
+# --- Verify R6: the ODBC reader reads one schema only ---------------------------------------------------
+
+
+def test_odbc_reader_reads_the_default_schema_only():
+    stub = _StubConnection(updateability="READ_ONLY", schema="dbo")
+    reader = _odbc(stub)
+    assert list(reader.rows("tbl_hospital", ["projectid"])) == [{"projectid": 1}]
+    assert reader.distinct("tbl_hospital", "projectid") is not None
+    sqls = [s for s, _ in stub.statements]
+    tables_sql = next(s for s in sqls if "INFORMATION_SCHEMA.TABLES" in s)
+    columns = [(s, p) for s, p in stub.statements if "INFORMATION_SCHEMA.COLUMNS" in s]
+    assert "TABLE_SCHEMA = ?" in tables_sql
+    assert ("dbo",) == next(p for s, p in stub.statements if s == tables_sql)
+    assert columns and all("TABLE_SCHEMA = ?" in s and p == ("dbo", "tbl_Hospital") for s, p in columns)
+    assert "SELECT COUNT(*) FROM [dbo].[tbl_Hospital]" in sqls
+    assert "SELECT [projectid] FROM [dbo].[tbl_Hospital]" in sqls
+    assert "SELECT [projectid], COUNT(*) FROM [dbo].[tbl_Hospital] GROUP BY [projectid]" in sqls
+    assert all(s.startswith("SELECT ") for s in sqls)
+
+
+def test_odbc_reader_takes_a_configured_schema_and_refuses_one_it_cannot_quote():
+    stub = _StubConnection(updateability="READ_ONLY", schema="dbo")
+    reader = OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub, schema="clinic")
+    list(reader.rows("tbl_hospital", ["projectid"]))
+    sqls = [s for s, _ in stub.statements]
+    assert "SELECT [projectid] FROM [clinic].[tbl_Hospital]" in sqls
+    assert not any(s.startswith("SELECT SCHEMA_NAME()") for s in sqls)
+    with pytest.raises(ReaderRefused):
+        _odbc(_StubConnection(updateability="READ_ONLY", schema="odd]name")).tables()
