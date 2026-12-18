@@ -189,7 +189,9 @@ class SourceReader:
 #   ownership, server-level implication and column grants) at SERVER and DATABASE level, on every
 #   schema and on every user object of any type;
 # - explicit GRANT / GRANT WITH GRANT on every other securable class (users, roles, logins, ...),
-#   database-level through sys.user_token and server-level through sys.login_token;
+#   database-level through sys.user_token and server-level through sys.login_token; a grant WITH
+#   GRANT OPTION is returned as "<permission> WITH GRANT OPTION", which the allow-list refuses
+#   (review #38 F1 of 7805640143);
 # - ownership of a database role or application role (an owner can add members);
 # - role membership, of which only public, db_datareader and db_denydatawriter are allowed.
 # The check fails closed: no visible DATABASE CONNECT row, a row without a name, or an error.
@@ -206,9 +208,13 @@ PERMISSIONS_SQL = (
     " UNION SELECT 'OBJECT', p.permission_name FROM sys.objects o"
     " CROSS APPLY fn_my_permissions(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name),"
     " 'OBJECT') p WHERE o.is_ms_shipped = 0 AND o.parent_object_id = 0"
-    " UNION SELECT 'GRANT ' + dp.class_desc, dp.permission_name FROM sys.database_permissions dp"
+    " UNION SELECT 'GRANT ' + dp.class_desc,"
+    " CASE WHEN dp.state = 'W' THEN dp.permission_name + ' WITH GRANT OPTION' ELSE dp.permission_name END"
+    " FROM sys.database_permissions dp"
     " JOIN sys.user_token ut ON ut.principal_id = dp.grantee_principal_id WHERE dp.state IN ('G', 'W')"
-    " UNION SELECT 'GRANT ' + sp.class_desc, sp.permission_name FROM sys.server_permissions sp"
+    " UNION SELECT 'GRANT ' + sp.class_desc,"
+    " CASE WHEN sp.state = 'W' THEN sp.permission_name + ' WITH GRANT OPTION' ELSE sp.permission_name END"
+    " FROM sys.server_permissions sp"
     " JOIN sys.login_token lt ON lt.principal_id = sp.grantee_principal_id WHERE sp.state IN ('G', 'W')"
     " UNION SELECT 'OWNER', 'OWNERSHIP' FROM sys.database_principals r WHERE r.type IN ('R', 'A')"
     " AND r.owning_principal_id IN (SELECT principal_id FROM sys.user_token)"

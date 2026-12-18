@@ -505,7 +505,8 @@ def test_permission_allow_list_accepts_a_read_only_login_on_a_read_write_copy():
     assert len(statements) == 1
     statement = statements[0]
     assert statement == source_module.PERMISSIONS_SQL
-    assert statement.startswith("SELECT ") and " WITH " not in f" {statement} "
+    # No CTE: WITH appears only inside a text literal (" WITH GRANT OPTION").
+    assert statement.startswith("SELECT ") and " WITH " not in re.sub(r"'[^']*'", "''", f" {statement} ")
     params = [p for s, p in stub.statements if "fn_my_permissions" in s]
     assert params == [()]
     for part in (
