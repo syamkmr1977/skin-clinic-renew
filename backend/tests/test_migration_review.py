@@ -93,10 +93,15 @@ def _sign(client, headers, run_id, key=None, version="current") -> Any:
     return client.post(f"{API}/review/sign-off", json=body, headers={**headers, **(key or _key())})
 
 
-def _complete(client, headers, db, world, *, categories: bool = True) -> None:
+def _complete(client, headers, db, world, *, categories: bool = True, via_api: bool = True) -> None:
     """Resolve what keeps the review open: every value map without a target is marked as not a
-    value, a treatment without a category gets one and a money entry stops counting as a treatment."""
-    for kind in _review(client, headers)["value_maps"]:
+    value, a treatment without a category gets one and a money entry stops counting as a treatment.
+    ``via_api=False`` answers the value maps in the database instead of through the PATCH: a PATCH
+    takes the organisation's lock for its transaction, which this harness keeps open for the whole
+    test, so a test that then holds the lock from another connection would wait for itself."""
+    if not via_api:
+        _complete_in_db(client, headers, db, world)
+    for kind in _review(client, headers)["value_maps"] if via_api else []:
         data = _maps(client, headers, kind["kind"])
         for item in data["items"]:
             if item["target_id"] is None and (kind["kind"] in MUST_MAP or not item["not_a_value"]):
@@ -680,6 +685,29 @@ def test_a_reviewed_category_map_counts_as_the_treatments_category(client, admin
     assert _sign(client, admin, run.id).status_code == 201
 
 
+def _complete_in_db(client, headers, db, world) -> None:
+    """The value-map answers of ``_complete``, written as the PATCH writes them, without its lock."""
+    from datetime import UTC, datetime
+
+    for kind in _review(client, headers)["value_maps"]:
+        targets = _maps(client, headers, kind["kind"])["targets"]
+        for row in db.scalars(
+            select(MigrationValueMap).where(
+                MigrationValueMap.organisation_id == world.organisation.id,
+                MigrationValueMap.kind == kind["kind"],
+                MigrationValueMap.target_id.is_(None),
+            )
+        ):
+            if kind["kind"] in MUST_MAP:
+                row.target_id, row.not_a_value = targets[0]["id"], False
+            elif row.not_a_value:
+                continue
+            else:
+                row.not_a_value = True
+            row.reviewed_by, row.reviewed_at = world.users["admin"].id, datetime.now(UTC)
+    db.flush()
+
+
 def _complete_without_categories(client, headers, db, world) -> None:
     """``_complete``, but each treatment without a category is answered on its category map."""
     org = world.organisation.id
@@ -733,7 +761,7 @@ def test_sign_off_is_refused_while_a_run_holds_the_organisations_lock(
     from sqlalchemy import text
 
     run = _run(db, world, source)
-    _complete(client, admin, db, world)
+    _complete(client, admin, db, world, via_api=False)
     params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
     other_connection.execute(text("SELECT pg_advisory_lock(:ns, :org)"), params)
     try:

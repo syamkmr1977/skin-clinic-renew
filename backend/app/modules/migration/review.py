@@ -505,6 +505,20 @@ def _item(row: MigrationValueMap, target_name: str | None) -> dict[str, Any]:
     }
 
 
+def take_review_lock(db: Session, actor: Actor) -> None:
+    """The organisation's run lock (``engine.LOCK_NAMESPACE``) for this transaction, or 409
+    ``migration_running``. Taken by every write that changes the sign-off or what it covers (the
+    sign-off and a value-map change); a run holds it for its whole length. Transaction-level, so
+    PostgreSQL releases it at the request's commit or rollback (Verify D1). It is tried, not waited
+    for: a run can take minutes, and a user's edit should not hang behind it."""
+    params = {"ns": LOCK_NAMESPACE, "org": actor.organisation_id}
+    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:ns, :org)"), params).scalar():
+        raise Conflict(
+            "A migration run, a sign-off or a value-map change is in progress. Try again in a moment.",
+            code="migration_running",
+        )
+
+
 def change_value_map(
     db: Session,
     actor: Actor,
@@ -515,7 +529,12 @@ def change_value_map(
     version: int | None,
 ) -> dict[str, Any]:
     """Map an old value to a value of the kind's master (active, of this organisation) or mark it as
-    not a value; the version loaded must be current. Clears the sign-off."""
+    not a value; the version loaded must be current. Clears the sign-off.
+
+    It takes the organisation's run lock for its transaction first, as ``sign_off`` does, so a
+    value-map change and a sign-off are taken one at a time: a sign-off can never be recorded over
+    a review a concurrent change has already altered (final acceptance S1)."""
+    take_review_lock(db, actor)
     row = ensure_visible(db.get(MigrationValueMap, entry_id), actor)
     if (target_id is None) == (not_a_value is not True):
         raise AppError(
@@ -654,12 +673,7 @@ def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dic
     transaction-level (``pg_try_advisory_xact_lock``): PostgreSQL releases it at the request's
     commit or rollback on the same connection, so it can never be left on a pooled connection
     (Verify D1). The unique index ``uq_master_review_signoff_active`` backs it up."""
-    params = {"ns": LOCK_NAMESPACE, "org": actor.organisation_id}
-    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:ns, :org)"), params).scalar():
-        raise Conflict(
-            "A migration run or another sign-off is in progress. Try again when it has finished.",
-            code="migration_running",
-        )
+    take_review_lock(db, actor)
     return _sign_off_locked(db, actor, run_id, version)
 
 
