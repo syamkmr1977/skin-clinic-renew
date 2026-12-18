@@ -1211,6 +1211,22 @@ def _new_patient_values(
         raise
 
 
+def _locked_patient(db: Session, actor: Actor, patient_id: int) -> Patient:
+    """An existing patient the actor may see, read afresh and locked for this transaction (404
+    otherwise), so a close as duplicate or a deactivation racing the booking is seen before the
+    appointment is saved (inv#22; Verify R1). Taken before the doctor-day lock, as ``open_visit``
+    takes it before a visit: patient, then doctor-day, keeps the lock order acyclic."""
+    patient = db.scalar(
+        patients.clinic_patients(actor)
+        .where(Patient.id == patient_id)
+        .with_for_update(of=Patient)
+        .execution_options(populate_existing=True)
+    )
+    if patient is None:
+        raise NotFound("Record not found.")
+    return patient
+
+
 def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
     """Book an existing or a new patient into a slot (with ``arrive``: and mark arrival); 201
     ``{appointment, visit, slip, patient}``. The patient and the appointment are saved together or
@@ -1229,7 +1245,7 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
     if body.new_patient is not None:
         prepared = _new_patient_values(db, actor, branch, body.new_patient)
     elif patient_id is not None:
-        patient = patients.get_visible(db, actor, patient_id)
+        patient = _locked_patient(db, actor, patient_id)
         patients.check_open(patient)
     else:
         raise _required("patient_id", "Patient")
