@@ -339,12 +339,9 @@ class Cutoffs:
 
     def status(self, row: Appointment, now: datetime) -> str:
         """The effective status: ``missed`` for a Scheduled appointment past its cut-off, else the
-        stored one."""
+        stored one. The one entry point every reader uses (the tech spec's ``effective_status``;
+        Verify R8)."""
         return MISSED if self.missed(row, now) else row.status
-
-
-def effective_status(db: Session, row: Appointment, now: datetime | None = None) -> str:
-    return Cutoffs(db, row.organisation_id).status(row, now or _now())
 
 
 def store_missed(db: Session, row: Appointment, cutoff: datetime, now: datetime) -> None:
