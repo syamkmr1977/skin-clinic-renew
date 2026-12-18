@@ -549,3 +549,116 @@ def _active_codes(db, role_id) -> set[str]:
             .where(RolePermission.role_id == role_id, RolePermission.is_active.is_(True))
         )
     )
+
+
+# --- Verify R11: load_setting_value refuses installation settings and other organisations' targets ----
+
+
+def test_load_setting_value_refuses_a_setting_of_the_installation(db, world):
+    with pytest.raises(AppError) as refused:
+        load_setting_value(
+            db,
+            organisation_id=world.organisation.id,
+            key="security.password_min_length",
+            value=10,
+            target=Target(),
+        )
+    assert refused.value.code == "setting_installation_only"
+    assert not db.scalars(
+        select(SettingValue).where(
+            SettingValue.organisation_id == world.organisation.id,
+            SettingValue.key == "security.password_min_length",
+        )
+    ).all()
+
+
+@pytest.mark.parametrize("scope", ["branch", "role", "user"])
+def test_load_setting_value_answers_404_for_a_target_of_another_organisation(
+    db, world, other_world, monkeypatch, scope
+):
+    from dataclasses import replace
+
+    from app.modules.settings.catalogue import CATALOGUE
+
+    key = "procedures.discount_limit_percent" if scope == "role" else "org.clinic_type"
+    if scope != "role":  # the catalogue has no branch or user setting yet: one stands in for it
+        monkeypatch.setitem(CATALOGUE, key, replace(CATALOGUE[key], scope=scope))
+    value = Decimal("5") if scope == "role" else "Invented"
+    foreign = {
+        "branch": Target(branch_id=other_world.branches[0].id),
+        "role": Target(role_id=other_world.roles["manager"].id),
+        "user": Target(user_id=other_world.users["admin"].id),
+    }[scope]
+    own = {
+        "branch": Target(branch_id=world.branches[0].id),
+        "role": Target(role_id=world.roles["manager"].id),
+        "user": Target(user_id=world.users["admin"].id),
+    }[scope]
+    with pytest.raises(AppError) as refused:
+        load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=foreign)
+    assert refused.value.status_code == 404
+    assert not db.scalars(
+        select(SettingValue).where(
+            SettingValue.organisation_id == world.organisation.id, SettingValue.key == key
+        )
+    ).all()
+    assert (
+        load_setting_value(db, organisation_id=world.organisation.id, key=key, value=value, target=own)
+        == "added"
+    )
+
+
+# --- Verify R12: a suffixed username that is itself taken gets a further suffix ------------------------
+
+
+def test_a_username_clash_after_the_suffix_takes_a_further_one_and_never_fails_the_run(
+    db, world, other_world, source
+):
+    from app.devdata.synthetic import Synthetic
+    from tests.conftest import PASSWORD
+
+    maker = Synthetic(db, seed=45)
+    maker.user(other_world.organisation, "invented.user", PASSWORD, roles=[], branches=other_world.branches)
+    maker.user(other_world.organisation, "invented.user.7", PASSWORD, roles=[], branches=other_world.branches)
+    run, _ = _run(db, world, source)
+    assert run.status == "succeeded", run.stop_reason
+    user = db.get(AppUser, engine.resolve_in(db, world.organisation.id, "tbl_Login", 7, "app_user"))
+    assert user.username.lower() not in {"invented.user", "invented.user.7"}
+    assert user.username.startswith("invented.user.7") and not user.is_active
+    assert [i["legacy_id"] for i in _issues(run, "duplicate_value") if i["field"] == "username"] == ["7"]
+    second, _ = _run(db, world, source)  # a repeat run keeps the name it found
+    assert second.status == "succeeded", second.stop_reason
+    db.refresh(user)
+    assert user.username.startswith("invented.user.7")
+
+
+# --- Verify R13: a role mapped to a template with no active grants is listed ---------------------------
+
+
+def test_a_role_mapped_to_a_template_without_grants_is_listed(db, world, source):
+    template = world.roles["reception"]
+    for grant in db.scalars(select(RolePermission).where(RolePermission.role_id == template.id)):
+        grant.is_active = False
+    _run(db, world, source)
+    desk = _one(
+        db.scalars(
+            select(MigrationValueMap).where(
+                MigrationValueMap.kind == "role_template", MigrationValueMap.old_value == "Invented Desk Role"
+            )
+        ).all()
+    )
+    desk.target_id, desk.reviewed_by, desk.reviewed_at = (
+        template.id,
+        world.users["admin"].id,
+        datetime.now(UTC),
+    )
+    db.flush()
+    run, _ = _run(db, world, source)
+    assert run.status == "succeeded", run.stop_reason
+    desk_role = _legacy_role(db, "3")
+    assert _role_codes(db, desk_role.id) == set()
+    empty = _issues(run, "role_template_empty")
+    assert [(i["legacy_id"], i["target_table"], i["target_id"]) for i in empty] == [
+        ("3", "role", desk_role.id)
+    ]
+    assert _issues(run, "role_template_unmatched") == []

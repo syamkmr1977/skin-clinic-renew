@@ -61,6 +61,10 @@ export type Review = {
   masters: MasterCount[]
   inactive: InactiveRow[]
   to_fill: FieldToFill[]
+  /** The lists stop at a technical limit; the totals and flags say when rows were left out. */
+  inactive_total: number
+  to_fill_total: number
+  truncated: { inactive: boolean; to_fill: boolean }
   value_maps: ValueMapSummary[]
   seeded: SeededList[]
   signoff: Signoff
@@ -78,7 +82,14 @@ export type ValueMapItem = {
   reviewed: boolean
   version: number
 }
-export type ValueMapList = { kind: string; title: string; items: ValueMapItem[]; targets: { id: number; name: string }[] }
+export type ValueMapList = {
+  kind: string
+  title: string
+  items: ValueMapItem[]
+  targets: { id: number; name: string }[]
+  /** False for a list whose every old value must be mapped (bill number series, role templates). */
+  not_a_value_allowed: boolean
+}
 
 export const migrationKeys = {
   review: ['migration', 'review'] as const,

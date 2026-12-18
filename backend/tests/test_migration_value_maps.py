@@ -392,3 +392,99 @@ def test_a_treatment_category_set_by_hand_is_kept_over_a_reviewed_map(db, world,
     _run(db, world, source)
     db.refresh(laser)
     assert laser.treatment_category_id == facials.id
+
+
+# --- Verify R7: a master value built from an old value goes through F-04's rules ----------------------
+
+
+def test_values_built_from_old_values_go_through_the_master_rules(db, world, source, monkeypatch):
+    from app.modules.masters.framework import FieldError, validate_row
+    from app.modules.migration import value_maps
+
+    seen: list[tuple[str, Any]] = []
+
+    def checked(db_, actor, mdef, data, **kw):
+        seen.append((mdef.key, data.get("name")))
+        if data.get("name") == "Invented other":  # stands for a value that breaks a master rule
+            return {}, [FieldError("name", "invalid_value", "Invented rule.")]
+        return validate_row(db_, actor, mdef, data, **kw)
+
+    monkeypatch.setattr(value_maps, "validate_row", checked, raising=False)
+    run, _ = _run(db, world, source)
+    assert ("genders", "Female") in seen and ("payment-modes", "CARD") in seen
+    assert any(key == "bill-categories" for key, _ in seen)
+    maps = _maps(db, world, "gender")
+    assert maps["female"].target_id == _named(db, world, Gender, "Female").id
+    # The value that breaks the rule is not created: it is left for the clinic and listed.
+    other = maps["invented other"]
+    assert (other.target_id, other.proposed_by) == (None, "none")
+    assert not db.scalars(
+        select(Gender).where(Gender.organisation_id == world.organisation.id, Gender.name == "Invented other")
+    ).all()
+    assert {
+        (i["table"], i["rule"], i["field"], i["target_table"])
+        for i in run.issues
+        if i["rule"] == "invalid_value"
+    } >= {("Tbl_Patient", "invalid_value", "name", "gender")}
+    # A bill category built from an old value still gets its bill series (F-04's on_activate).
+    category = db.get(BillCategory, _maps(db, world, "bill_category")["consumables"].target_id)
+    assert category is not None and category.code == "CONSUMABLES"
+
+
+# --- Verify R8: the history columns read for value maps have dispositions ------------------------------
+
+
+def test_every_history_column_a_run_reads_has_a_disposition():
+    from app.modules.migration import columns as colreg
+    from app.modules.migration.loaders import access, lists, treatments
+
+    read = {source for kind in (*lists.KINDS, access.ROLE_TEMPLATE) for source in kind.sources}
+    read |= {(treatments.LINES, column) for column in treatments.LINE_COLUMNS}
+    for table, column in sorted(read):
+        found = colreg.disposition(table, column)
+        assert found is not None and found.kind != "secret", (table, column)
+    assert colreg.disposition("Tbl_PaymentDetails", "mode").kind == "mapped"
+    assert colreg.disposition("Tbl_Patient", "pname") is None  # a patient's name is never read
+
+
+@pytest.mark.parametrize(
+    ("table", "column"), [("Tbl_Patient", "pname"), ("tbl_Login", "password")], ids=["unregistered", "secret"]
+)
+def test_a_value_map_refuses_a_column_without_a_readable_disposition(db, world, source, table, column):
+    from app.modules.migration.value_maps import ValueMapKind, build_value_map
+
+    kind = ValueMapKind(code="gender", sources=((table, column),), target_model=Gender)
+    readers: list[Any] = []
+
+    def factory():
+        readers.append(fake_source.reader(source))
+        return readers[-1]
+
+    run = engine.run_migration(
+        db,
+        organisation_id=world.organisation.id,
+        operator_id=world.users["admin"].id,
+        kind="trial",
+        reader_factory=factory,
+        sections=[engine.Section("vm", lambda ctx: build_value_map(ctx, kind))],
+    )
+    assert run.status == "stopped" and f"{table}.{column}" in (run.stop_reason or ""), run.stop_reason
+    assert not [s for s in readers[0].selects if s[0] == table]
+
+
+# --- Verify R16: a category changed by a reviewed map keeps the treatment's own fields ----------------
+
+
+def test_a_category_changed_by_a_reviewed_map_keeps_consent_photos_and_sessions(db, world, source):
+    _run(db, world, source)
+    laser = _treatment(db, world, 1)
+    peels = _named(db, world, TreatmentCategory, "Peels")
+    assert laser.treatment_category_id != peels.id
+    kept = (not peels.consent_required, not peels.photos_required, 7)
+    laser.consent_required, laser.photos_required, laser.default_sessions = kept
+    db.flush()
+    _review(db, world, _maps(db, world, "treatment_category")["invented upper lip laser"], peels.id)
+    _run(db, world, source)
+    db.refresh(laser)
+    assert laser.treatment_category_id == peels.id
+    assert (laser.consent_required, laser.photos_required, laser.default_sessions) == kept

@@ -524,3 +524,83 @@ def test_an_administrators_reactivation_of_a_material_is_kept(db, world, source)
     _run(db, world, source)
     db.refresh(gauze)
     assert gauze.is_active
+
+
+# --- Verify R15: the same-day rate correction applies only to a rate the migration created --------------
+
+
+def _laser_rates(db, world) -> tuple[ProcedureMaster, list[ProcedureRate]]:
+    laser = _by_legacy(db, world, ProcedureMaster, "tbl_Treatment", 1)
+    rates = db.scalars(
+        select(ProcedureRate).where(ProcedureRate.procedure_master_id == laser.id).order_by(ProcedureRate.id)
+    ).all()
+    return laser, list(rates)
+
+
+def _cost(tmp_path, name, cost):
+    rows = [dict(r) for r in fake_source.ROWS["tbl_Treatment"]]
+    rows[0]["tcost"] = cost
+    return fake_source.build(tmp_path / name, rows={"tbl_Treatment": rows})
+
+
+def test_a_rate_the_clinic_added_today_is_never_edited_by_a_run(db, world, source):
+    from datetime import timedelta
+
+    from app.modules.masters.billing import local_today
+
+    today = local_today(db, world.organisation.id)
+    _run(db, world, source)
+    laser, [migrated] = _laser_rates(db, world)
+    migrated.effective_from = today - timedelta(days=1)  # loaded by an earlier day's run
+    clinic = ProcedureRate(
+        organisation_id=world.organisation.id,
+        procedure_master_id=laser.id,
+        amount=Decimal("1400.00"),
+        effective_from=today,
+        is_active=True,
+    )
+    db.add(clinic)
+    db.flush()
+    run, _ = _run(db, world, source)  # the source still says 1250.50
+    db.refresh(clinic)
+    assert clinic.amount == Decimal("1400.00")
+    conflicts = _issues(run, "rate_conflict", "tbl_Treatment")
+    assert [(i["legacy_id"], i["target_table"], i["target_id"]) for i in conflicts] == [
+        ("1", "procedure_rate", clinic.id)
+    ]
+    assert len(_laser_rates(db, world)[1]) == 2
+
+
+def test_a_rate_a_run_added_today_is_corrected_by_a_later_run_the_same_day(db, world, source, tmp_path):
+    from datetime import timedelta
+
+    from app.modules.masters.billing import local_today
+
+    today = local_today(db, world.organisation.id)
+    _run(db, world, source)
+    _, [migrated] = _laser_rates(db, world)
+    migrated.effective_from = today - timedelta(days=1)
+    db.flush()
+    _run(db, world, _cost(tmp_path, "a.db", "1300.00"))
+    _, rates = _laser_rates(db, world)
+    assert [r.amount for r in rates] == [Decimal("1250.50"), Decimal("1300.00")]
+    run, _ = _run(db, world, _cost(tmp_path, "b.db", "1350.00"))
+    _, again = _laser_rates(db, world)
+    assert [r.amount for r in again] == [Decimal("1250.50"), Decimal("1350.00")]
+    assert run.counts["tables"]["tbl_Treatment"].get("rate_corrected") == 1
+    assert _issues(run, "rate_conflict") == []
+
+
+# --- Verify R16: an existing material is still deactivated by a broken rule ----------------------------
+
+
+def test_an_existing_material_is_deactivated_when_its_row_breaks_a_rule(db, world, source, tmp_path):
+    _run(db, world, source)
+    gauze = _by_legacy(db, world, Medicine, "tbl_Material", 1)
+    gauze.is_active = True  # an administrator's reactivation
+    db.flush()
+    rows = [{**fake_source.ROWS["tbl_Material"][0], "matname": ""}]
+    run, _ = _run(db, world, fake_source.build(tmp_path / "broken.db", rows={"tbl_Material": rows}))
+    db.refresh(gauze)
+    assert gauze.is_active is False
+    assert ("1", "name") in {(i["legacy_id"], i["field"]) for i in _issues(run, "required", "tbl_Material")}

@@ -7,14 +7,16 @@ that finds a template for a role that has never held a grant (grants are deactiv
 so a role the copy or an administrator has touched is never copied into again; review F3). The map
 is proposed by name (a seeded role's code or name, or a part of a name such as "Owner" of
 "Manager / Owner") and the clinic may change it on the review before a later run. A role whose user
-type has no template has no permissions and is listed on every run until its permissions are
+type has no template (``role_template_unmatched``), or whose template holds no active grant
+(``role_template_empty``), has no permissions and is listed on every run until its permissions are
 applied.
 
 Users (``tbl_Login``): username, full name, status, last sign-in (local time of the branch, stored
 in UTC; a later sign-in in the new system is kept), employee flag and code, doctor link, the role of
-the user type and the branch. A username already in use gets the legacy key appended and the user
-is loaded inactive and listed. A new user takes the source's status; an existing user is only ever
-deactivated by the source or a broken rule, never re-activated (review F2).
+the user type and the branch. A username already in use gets the legacy key appended (and a
+counter, while that is taken too) and the user is loaded inactive and listed. A new user takes the
+source's status; an existing user is only ever deactivated by the source or a broken rule, never
+re-activated (review F2).
 
 Passwords (``tbl_Login.password``, a ``secret`` column):
 - a trial or dry run never selects the column; a new user has no usable password (null hash) and an
@@ -122,11 +124,15 @@ def load_roles(ctx: RunContext) -> None:
             continue
         if template_id is None:
             ctx.issue(USERTYPE, key, "role_template_unmatched", target_table="role", target_id=role.id)
-        else:
-            _copy_permissions(ctx, template_id, role.id)
+        elif _copy_permissions(ctx, template_id, role.id) == 0:
+            # The template holds no active grant: the role is still without permissions, so it is
+            # listed until a run copies some (review #39 F1 of 7811605443).
+            ctx.issue(USERTYPE, key, "role_template_empty", target_table="role", target_id=role.id)
 
 
-def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> None:
+def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> int:
+    """Copy the template's active grants to the role; returns how many were copied."""
+    copied = 0
     for permission_id in ctx.db.scalars(
         select(RolePermission.permission_id).where(
             RolePermission.role_id == template_id, RolePermission.is_active.is_(True)
@@ -135,7 +141,9 @@ def _copy_permissions(ctx: RunContext, template_id: int, role_id: int) -> None:
         ctx.db.add(
             RolePermission(organisation_id=ctx.organisation_id, role_id=role_id, permission_id=permission_id)
         )
+        copied += 1
     ctx.db.flush()
+    return copied
 
 
 def _password(plain: Any, current: AppUser | None, must_change: bool) -> tuple[dict[str, Any], str]:
@@ -165,14 +173,22 @@ def _username(ctx: RunContext, key: str, value: Any, current_id: int | None) -> 
         name = MISSING.format(field="username")
     elif len(name) > USERNAME_LEN:
         ctx.issue(LOGIN, key, "too_long", field="username", target_table="app_user")
-    clash = select(AppUser.id).where(func.lower(AppUser.username) == name.lower()[:USERNAME_LEN])
-    if current_id is not None:
-        clash = clash.where(AppUser.id != current_id)
-    if ctx.db.scalar(clash.limit(1)) is not None or not ok:
+
+    def taken(candidate: str) -> bool:
+        clash = select(AppUser.id).where(func.lower(AppUser.username) == candidate.lower())
+        if current_id is not None:
+            clash = clash.where(AppUser.id != current_id)
+        return ctx.db.scalar(clash.limit(1)) is not None
+
+    if taken(name[:USERNAME_LEN]) or not ok:
         if ok:
             ctx.issue(LOGIN, key, "duplicate_value", field="username", target_table="app_user")
-        suffix = f".{key}"
-        name, ok = name[: USERNAME_LEN - len(suffix)] + suffix, False
+        # The legacy key appended, then a counter, until the name is free (review #39 F7).
+        n, suffix = 1, f".{key}"
+        while taken(candidate := name[: USERNAME_LEN - len(suffix)] + suffix):
+            n += 1
+            suffix = f".{key}.{n}"
+        name, ok = candidate, False
     return name[:USERNAME_LEN], ok
 
 

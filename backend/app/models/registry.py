@@ -57,6 +57,7 @@ from app.modules.migration.models import (
 )
 from app.modules.notifications.models import Notification
 from app.modules.org.models import Branch, Department, Organisation
+from app.modules.patients.models import Patient, PatientDocument, PatientLedger, Visit
 from app.modules.settings.models import NumberSeries, NumberSeriesCounter, SettingValue
 
 __all__ = [
@@ -109,6 +110,9 @@ __all__ = [
     "NumberSeries",
     "NumberSeriesCounter",
     "Organisation",
+    "Patient",
+    "PatientDocument",
+    "PatientLedger",
     "Permission",
     "Role",
     "RolePermission",
@@ -117,4 +121,5 @@ __all__ = [
     "UserDepartment",
     "StoredFile",
     "UserRole",
+    "Visit",
 ]

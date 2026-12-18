@@ -1,12 +1,12 @@
 """F-05 migration records: migration_run, migration_map, migration_value_map, legacy_record and
 master_review_signoff
 
-The one migration of F-05 (tech spec #36 §Contracts; task #38), on F-04's fd9f6ab5856b. Every table
+The one migration of F-05 (tech spec #36 §Contracts; task #38), on F-06's 8e2d5c1f7a43. Every table
 has the shared columns and organisation_id; all foreign keys ON DELETE RESTRICT. No data (inv#8):
 real masters arrive only through a migration run.
 
 Revision ID: 2683f83be5f8
-Revises: fd9f6ab5856b
+Revises: 8e2d5c1f7a43
 Create Date: 2026-12-17 14:50:14.893235
 """
 
@@ -18,7 +18,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "2683f83be5f8"
-down_revision: str | None = "fd9f6ab5856b"
+down_revision: str | None = "8e2d5c1f7a43"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

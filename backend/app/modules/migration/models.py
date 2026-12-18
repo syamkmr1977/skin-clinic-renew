@@ -14,7 +14,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +34,10 @@ VALUE_MAP_KINDS = (
     "role_template",
     "treatment_category",
 )
+# Kinds whose old values must each be mapped to a value: "not a value" is refused for them, and an
+# entry left so still keeps the review open (Product Owner decision at F-05 Verify: a bill counter
+# left out would break the numbering, a user type left out would leave its role without a template).
+MUST_MAP_KINDS = ("bill_series", "role_template")
 PROPOSED_BY = ("rule", "created", "none")
 
 
@@ -152,3 +156,14 @@ class MasterReviewSignoff(CoreColumns, OrgScoped, Base):
     cleared_at: Mapped[datetime | None] = mapped_column()
     cleared_by_run_id: Mapped[int | None] = mapped_column(BigInteger, _fk("migration_run"))
     cleared_by_user_id: Mapped[int | None] = mapped_column(BigInteger, _fk("app_user"))
+
+    __table_args__ = (
+        # At most one active sign-off per organisation, whatever two requests do at once (review
+        # #41 F2).
+        Index(
+            "uq_master_review_signoff_active",
+            "organisation_id",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+    )

@@ -1064,9 +1064,34 @@ def _list_value_maps(ctx: Ctx) -> None:
             select(PaymentMode).where(PaymentMode.organisation_id == ctx.foreign.organisation.id)
         )
     }
+    # ORGA has a value map of its own, so the list and its targets are not empty by default.
+    own_modes = {
+        p.id: p.name
+        for p in ctx.db.scalars(
+            select(PaymentMode).where(
+                PaymentMode.organisation_id == ctx.world.organisation.id, PaymentMode.is_active.is_(True)
+            )
+        )
+    }
+    assert own_modes
+    own = MigrationValueMap(
+        organisation_id=ctx.world.organisation.id,
+        kind="payment_mode",
+        source="Tbl_PaymentDetails.mode",
+        old_value="Invented Own Mode",
+        old_value_key="invented own mode",
+        row_count=1,
+        target_table="payment_mode",
+        target_id=next(iter(own_modes)),
+        proposed_by="rule",
+    )
+    ctx.db.add(own)
+    ctx.db.flush()
     data = ctx.ok("GET", f"{MIGRATION}/value-maps?kind=payment_mode").json()
-    assert data["items"] == []
-    assert not {t["id"] for t in data["targets"]} & foreign_modes
+    assert [i["id"] for i in data["items"]] == [own.id]
+    targets = {t["id"] for t in data["targets"]}
+    assert targets and targets <= set(own_modes)
+    assert not targets & foreign_modes
 
 
 def _update_value_map(ctx: Ctx) -> None:

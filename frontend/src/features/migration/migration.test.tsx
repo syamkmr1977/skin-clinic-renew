@@ -50,6 +50,9 @@ const REVIEW = {
   to_fill: [
     { master: 'treatments', field: 'treatment_category_id', label: 'Category', record_id: 55, name: 'Invented Mystery Service', proposed: null },
   ],
+  inactive_total: 3,
+  to_fill_total: 1,
+  truncated: { inactive: false, to_fill: false },
   value_maps: [
     { kind: 'payment_mode', title: 'Payment modes', total: 3, without_target: 0, reviewed: 0 },
     { kind: 'bill_series', title: 'Bill number series', total: 2, without_target: 2, reviewed: 0 },
@@ -63,7 +66,7 @@ const REVIEW = {
 const COMPLETE = { ...SIGNOFF_OPEN, complete: true, open: { value_maps_without_target: 0, required_fields: 0 } }
 
 const PAYMENT_MAPS = {
-  kind: 'payment_mode', title: 'Payment modes',
+  kind: 'payment_mode', title: 'Payment modes', not_a_value_allowed: true,
   targets: [{ id: 1, name: 'Cash' }, { id: 2, name: 'CARD' }],
   items: [
     { id: 11, kind: 'payment_mode', old_value: 'Cash', source: 'Tbl_PaymentDetails.mode', row_count: 3, target_id: 1, target_name: 'Cash',
@@ -75,7 +78,7 @@ const PAYMENT_MAPS = {
   ],
 }
 const SERIES_MAPS = {
-  kind: 'bill_series', title: 'Bill number series', targets: [{ id: 5, name: 'Procedure' }],
+  kind: 'bill_series', title: 'Bill number series', not_a_value_allowed: false, targets: [{ id: 5, name: 'Procedure' }],
   items: [
     { id: 21, kind: 'bill_series', old_value: 'BillNo', source: 'Tbl_Codes.Ruby_CodeName', row_count: 1, target_id: null, target_name: null,
       not_a_value: false, proposed_by: 'none', reviewed: false, version: 4 },
@@ -215,6 +218,21 @@ describe('cards', () => {
     expect(inactive.getByText('A required value was empty (name)')).toBeInTheDocument()
   })
 
+  it('says when the inactive list or the records to fill are cut short', async () => {
+    reviewApi([VIEW], { ...REVIEW, truncated: { inactive: true, to_fill: true }, inactive_total: 812, to_fill_total: 640 })
+    renderApp(PATH)
+    await screen.findByRole('heading', { name: 'Loaded inactive' })
+    expect(within(card('Loaded inactive')).getByText('Showing the first 3 of 812 values loaded inactive.')).toBeInTheDocument()
+    expect(within(card('Fields to fill')).getByText('Showing the first 1 of 640 records with a field to fill.')).toBeInTheDocument()
+  })
+
+  it('says nothing about a cut when the lists are whole', async () => {
+    reviewApi([VIEW], { ...REVIEW, truncated: { inactive: false, to_fill: false }, inactive_total: 3, to_fill_total: 1 })
+    renderApp(PATH)
+    await screen.findByRole('heading', { name: 'Loaded inactive' })
+    expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument()
+  })
+
   it('shows empty inactive and field lists', async () => {
     reviewApi([VIEW], { ...REVIEW, inactive: [], to_fill: [], masters: REVIEW.masters.map((m) => ({ ...m, added_fields: [] })), seeded: [] })
     renderApp(PATH)
@@ -303,6 +321,23 @@ describe('value maps', () => {
     expect(await screen.findByText('This record was changed by someone else. Reload it and try again.')).toBeInTheDocument()
     await waitFor(() => expect(loads).toBeGreaterThan(1))
     expect(callsTo(fetch, 'PATCH', '/admin/migration/value-maps/11')).toHaveLength(1)
+  })
+
+  it('offers no "not a value" for a list that must be mapped (bill number series, role templates)', async () => {
+    const series = {
+      ...SERIES_MAPS,
+      items: [{ ...SERIES_MAPS.items[0]!, old_value: 'BillNoOld', not_a_value: true, proposed_by: 'rule' }],
+    }
+    reviewApi(undefined, REVIEW, on('GET', '/admin/migration/value-maps?kind=bill_series', () => json(200, series)))
+    renderApp(`${PATH}?kind=bill_series`)
+    const select = await screen.findByRole('combobox', { name: 'Value for BillNoOld' })
+    const labels = within(select).getAllByRole('option').map((o) => o.textContent)
+    expect(labels).not.toContain('Not a value (leave out)')
+    expect(labels).toContain('Procedure')
+    // An entry left as "not a value" before the rule still needs a value.
+    expect(select).toHaveValue('')
+    const row = select.closest('tr') as HTMLElement
+    expect(within(row).getByText('Needs a value')).toBeInTheDocument()
   })
 
   it('shows the map read-only without migration.manage', async () => {

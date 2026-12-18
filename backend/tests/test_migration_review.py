@@ -24,6 +24,7 @@ from tests.migration import fake_source
 
 API = "/api/v1/admin/migration"
 MONEY_CATEGORY = "Not a treatment (money entries)"
+MUST_MAP = ("bill_series", "role_template")
 
 
 @pytest.fixture
@@ -92,13 +93,20 @@ def _sign(client, headers, run_id, key=None, version="current") -> Any:
     return client.post(f"{API}/review/sign-off", json=body, headers={**headers, **(key or _key())})
 
 
-def _complete(client, headers, db, world) -> None:
+def _complete(client, headers, db, world, *, categories: bool = True) -> None:
     """Resolve what keeps the review open: every value map without a target is marked as not a
     value, a treatment without a category gets one and a money entry stops counting as a treatment."""
     for kind in _review(client, headers)["value_maps"]:
-        for item in _maps(client, headers, kind["kind"])["items"]:
-            if item["target_id"] is None and not item["not_a_value"]:
-                r = _patch(client, headers, item["id"], {"not_a_value": True, "version": item["version"]})
+        data = _maps(client, headers, kind["kind"])
+        for item in data["items"]:
+            if item["target_id"] is None and (kind["kind"] in MUST_MAP or not item["not_a_value"]):
+                # Bill number series and role templates must be mapped (Product Owner decision).
+                body = (
+                    {"target_id": data["targets"][0]["id"], "version": item["version"]}
+                    if kind["kind"] in MUST_MAP
+                    else {"not_a_value": True, "version": item["version"]}
+                )
+                r = _patch(client, headers, item["id"], body)
                 assert r.status_code == 200, r.text
     org = world.organisation.id
     peels = db.scalar(
@@ -112,7 +120,7 @@ def _complete(client, headers, db, world) -> None:
         )
     )
     for p in db.scalars(select(ProcedureMaster).where(ProcedureMaster.organisation_id == org)):
-        if p.treatment_category_id is None:
+        if categories and p.treatment_category_id is None:
             p.treatment_category_id = peels.id
         if p.treatment_category_id == money.id:
             p.is_clinical = False
@@ -128,6 +136,16 @@ def _active_signoffs(db, world) -> list[MasterReviewSignoff]:
             )
         )
     )
+
+
+@pytest.fixture
+def request_ended(monkeypatch):
+    """For a test that signs off (or tries to) and then starts a run. The sign-off takes the run
+    lock for its transaction; in the API that transaction ends with the request, but this harness
+    keeps one database transaction open for the whole test, so the lock would still be held when
+    the run asks for it on its own connection. The run takes its lock under another key here; the
+    conflict itself is tested by ``test_sign_off_is_refused_while_a_run_holds_the_organisations_lock``."""
+    monkeypatch.setattr(engine, "LOCK_NAMESPACE", engine.LOCK_NAMESPACE + 1)
 
 
 def _signed_off(client, headers, db, world, source) -> int:
@@ -362,7 +380,7 @@ def test_a_repeated_sign_off_with_the_same_key_is_recorded_once(client, admin, d
     assert r.status_code == 400 and r.json()["error"]["code"] == "idempotency_key_required"
 
 
-def test_sign_off_covers_a_completed_trial_or_final_run_only(client, admin, db, world, source):
+def test_sign_off_covers_a_completed_trial_or_final_run_only(client, admin, db, world, source, request_ended):
     first = _run(db, world, source)
     _complete(client, admin, db, world)
     dry = _run(db, world, source, kind="dry")
@@ -391,7 +409,9 @@ def test_a_value_map_change_clears_the_sign_off(client, admin, db, world, source
     assert signoff["state"] == "cleared" and signoff["cleared_at"] and signoff["signed_by"]
 
 
-def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db, world, source, tmp_path):
+def test_a_later_run_that_changes_a_master_clears_the_sign_off(
+    client, admin, db, world, source, tmp_path, request_ended
+):
     _signed_off(client, admin, db, world, source)
     changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
         {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
@@ -408,8 +428,12 @@ def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db
 
 
 def test_a_dry_run_and_a_run_that_changes_nothing_keep_the_sign_off(
-    client, admin, db, world, source, tmp_path
+    client, admin, db, world, source, tmp_path, request_ended
 ):
+    # The first run after the review loads what the mapped bill series and roles give; the run
+    # signed off after it is the one nothing differs from.
+    _run(db, world, source)
+    _complete(client, admin, db, world)
     run_id = _signed_off(client, admin, db, world, source)
     changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
         {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
@@ -558,7 +582,7 @@ def test_a_sign_off_without_the_review_version_answers_422(client, admin, db, wo
 
 
 def test_the_review_version_changes_with_a_run_a_sign_off_and_a_clear(
-    client, admin, db, world, source, tmp_path
+    client, admin, db, world, source, tmp_path, request_ended
 ):
     run = _run(db, world, source)
     seen = [_review(client, admin).get("version")]
@@ -573,3 +597,226 @@ def test_the_review_version_changes_with_a_run_a_sign_off_and_a_clear(
     _run(db, world, fake_source.build(tmp_path / "changed.db", rows={"tbl_Enqsource": changed}))
     seen.append(_review(client, admin).get("version"))  # a new run that cleared the sign-off
     assert None not in seen and len(set(seen)) == len(seen)
+
+
+# --- Verify R1: bill number series and role templates must be mapped ----------------------------------
+
+
+def test_not_a_value_is_refused_for_bill_series_and_role_templates(client, admin, db, world, source):
+    _run(db, world, source)
+    assert _maps(client, admin, "payment_mode")["not_a_value_allowed"] is True
+    for kind in MUST_MAP:
+        data = _maps(client, admin, kind)
+        assert data["not_a_value_allowed"] is False, kind
+        item = data["items"][0]
+        r = _patch(client, admin, item["id"], {"not_a_value": True, "version": item["version"]})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "value_required", (kind, r.text)
+        row = db.get(MigrationValueMap, item["id"])
+        db.refresh(row)
+        assert (row.not_a_value, row.version, row.reviewed_at) == (False, item["version"], None), kind
+        # Mapping it to a value is accepted.
+        r = _patch(
+            client, admin, item["id"], {"target_id": data["targets"][0]["id"], "version": item["version"]}
+        )
+        assert r.status_code == 200, r.text
+
+
+def test_a_series_or_role_left_as_not_a_value_keeps_the_review_open(client, admin, db, world, source):
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    assert _review(client, admin)["signoff"]["complete"]
+    # A row marked "not a value" before the rule (or by a rule) still needs a value.
+    for kind in MUST_MAP:
+        row = db.scalar(
+            select(MigrationValueMap).where(
+                MigrationValueMap.organisation_id == world.organisation.id, MigrationValueMap.kind == kind
+            )
+        )
+        row.target_id, row.not_a_value = None, True
+    db.flush()
+    review = _review(client, admin)
+    assert review["signoff"]["open"]["value_maps_without_target"] == 2 and not review["signoff"]["complete"]
+    kinds = {k["kind"]: k for k in review["value_maps"]}
+    assert kinds["bill_series"]["without_target"] == 1 and kinds["role_template"]["without_target"] == 1
+    r = _sign(client, admin, run.id)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "review_incomplete"
+    assert _active_signoffs(db, world) == []
+
+
+# --- Verify R2: a reviewed treatment-category map fills the treatment's category ---------------------
+
+
+def test_a_reviewed_category_map_counts_as_the_treatments_category(client, admin, db, world, source):
+    run = _run(db, world, source)
+    before = _review(client, admin)
+    fields = {f["field"]: f for f in {m["key"]: m for m in before["masters"]}["treatments"]["added_fields"]}
+    missing = fields["treatment_category_id"]["missing"]
+    assert any(
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id"
+        for t in before["to_fill"]
+    )
+    peels = db.scalar(
+        select(TreatmentCategory).where(
+            TreatmentCategory.organisation_id == world.organisation.id, TreatmentCategory.name == "Peels"
+        )
+    )
+    mystery = _item(client, admin, "treatment_category", "invented mystery service")
+    assert mystery["target_id"] is None
+    r = _patch(client, admin, mystery["id"], {"target_id": peels.id, "version": mystery["version"]})
+    assert r.status_code == 200, r.text
+    after = _review(client, admin)
+    fields = {f["field"]: f for f in {m["key"]: m for m in after["masters"]}["treatments"]["added_fields"]}
+    assert fields["treatment_category_id"]["missing"] == missing - 1
+    assert not any(
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id"
+        for t in after["to_fill"]
+    )
+    assert after["signoff"]["open"]["required_fields"] == before["signoff"]["open"]["required_fields"] - 1
+    # The treatment itself is not changed until a run applies the map; the review still signs off.
+    row = db.scalar(select(ProcedureMaster).where(ProcedureMaster.name == "Invented Mystery Service"))
+    assert row.treatment_category_id is None
+    _complete_without_categories(client, admin, db, world)
+    assert _review(client, admin)["signoff"]["complete"]
+    assert _sign(client, admin, run.id).status_code == 201
+
+
+def _complete_without_categories(client, headers, db, world) -> None:
+    """``_complete``, but each treatment without a category is answered on its category map."""
+    org = world.organisation.id
+    peels = db.scalar(
+        select(TreatmentCategory).where(
+            TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels"
+        )
+    )
+    for item in _maps(client, headers, "treatment_category")["items"]:
+        if item["target_id"] is None and not item["not_a_value"]:
+            r = _patch(client, headers, item["id"], {"target_id": peels.id, "version": item["version"]})
+            assert r.status_code == 200, r.text
+    _complete(client, headers, db, world, categories=False)
+
+
+# --- Verify R17: two sign-offs are never both active ---------------------------------------------------
+
+
+def test_the_database_refuses_a_second_active_sign_off(client, admin, db, world, source):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    run_id = _signed_off(client, admin, db, world, source)
+    with pytest.raises(IntegrityError) as refused, db.begin_nested():
+        db.add(
+            MasterReviewSignoff(
+                organisation_id=world.organisation.id,
+                run_id=run_id,
+                signed_by=world.users["admin"].id,
+                signed_at=datetime.now(UTC),
+            )
+        )
+        db.flush()
+    assert "uq_master_review_signoff_active" in str(refused.value)
+    assert len(_active_signoffs(db, world)) == 1
+
+
+@pytest.fixture
+def other_connection(engine):
+    conn = engine.connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def test_sign_off_is_refused_while_a_run_holds_the_organisations_lock(
+    client, admin, db, world, source, other_connection
+):
+    from sqlalchemy import text
+
+    run = _run(db, world, source)
+    _complete(client, admin, db, world)
+    params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
+    other_connection.execute(text("SELECT pg_advisory_lock(:ns, :org)"), params)
+    try:
+        r = _sign(client, admin, run.id)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "migration_running", r.text
+        assert _active_signoffs(db, world) == []
+    finally:
+        other_connection.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+    assert _sign(client, admin, run.id).status_code == 201
+
+
+# --- Verify R18: a capped list says so ----------------------------------------------------------------
+
+
+def test_a_capped_list_carries_the_total_and_a_truncated_flag(client, admin, db, world, source, monkeypatch):
+    from app.modules.migration import review as review_module
+
+    _run(db, world, source)
+    full = _review(client, admin)
+    assert full["truncated"] == {"inactive": False, "to_fill": False}
+    assert full["inactive_total"] == len(full["inactive"]) and full["to_fill_total"] == len(full["to_fill"])
+    # A second treatment without a category, so one field has two records to fill.
+    laser = db.scalar(select(ProcedureMaster).where(ProcedureMaster.name == "Invented Upper Lip Laser"))
+    laser.treatment_category_id = None
+    db.flush()
+    monkeypatch.setattr(review_module, "MAX_LISTED", 1)
+    capped = _review(client, admin)
+    assert len(capped["inactive"]) == 1 and capped["inactive_total"] == full["inactive_total"] > 1
+    assert capped["truncated"]["inactive"] is True
+    category = [t for t in capped["to_fill"] if t["field"] == "treatment_category_id"]
+    assert len(category) == 1 and capped["truncated"]["to_fill"] is True
+    assert capped["to_fill_total"] == full["to_fill_total"] + 1 > len(capped["to_fill"])
+
+
+# --- Verify R17b: the sign-off never leaves a session-level advisory lock on its connection ------------
+
+
+def _session_lock_held(db, world) -> bool:
+    """True when the connection holds the organisation's run lock at session level: only such a lock
+    survives the request's commit or rollback and is released by ``pg_advisory_unlock`` (a
+    transaction-level lock is not, and the call answers false)."""
+    from sqlalchemy import text
+
+    params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
+    held = db.execute(
+        text(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+            " AND classid = :ns AND objid = :org AND objsubid = 2"
+        ),
+        params,
+    ).scalar()
+    released = held and db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params).scalar()
+    return bool(released)
+
+
+def test_no_session_lock_is_left_after_a_sign_off_or_a_failed_one(
+    client, admin, db, world, source, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.core.request_context import Actor
+    from app.modules.migration import review as review_module
+
+    _signed_off(client, admin, db, world, source)
+    assert not _session_lock_held(db, world)
+
+    # A failed sign-off whose flush aborts the session (here a sign-off row pointing to no run).
+    def failing_flush(db_, actor):
+        db_.add(
+            MasterReviewSignoff(
+                organisation_id=world.organisation.id,
+                run_id=2**40,
+                signed_by=world.users["admin"].id,
+                signed_at=datetime.now(UTC),
+                is_active=False,
+            )
+        )
+        db_.flush()
+
+    monkeypatch.setattr(review_module, "review_run", failing_flush)
+    latest = db.scalars(select(MasterReviewSignoff)).first().run_id  # the run signed off above
+    actor = Actor(user_id=world.users["admin"].id, organisation_id=world.organisation.id, all_branches=True)
+    with pytest.raises(Exception):  # noqa: B017 the flush's own error, whatever its class
+        review_module.sign_off(db, actor, latest, "any-version")
+    db.rollback()
+    assert not _session_lock_held(db, world)

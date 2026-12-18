@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Select, case, func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, Conflict, NotFound
@@ -33,7 +34,9 @@ from app.core.versioning import check_version
 from app.modules.access.models import AppUser, Role
 from app.modules.masters.catalogue import MASTERS
 from app.modules.masters.models.treatments import ProcedureMaster, TreatmentCategory
+from app.modules.migration.engine import LOCK_NAMESPACE
 from app.modules.migration.models import (
+    MUST_MAP_KINDS,
     VALUE_MAP_KINDS,
     MasterReviewSignoff,
     MigrationMap,
@@ -217,9 +220,25 @@ def _active_procedures(db: Session, actor: Actor) -> Select[Any]:
 
 
 def _category_missing(db: Session, actor: Actor) -> list[Any]:
-    return list(
-        db.scalars(_active_procedures(db, actor).where(ProcedureMaster.treatment_category_id.is_(None)))
+    """Treatments with no category of their own and none from a reviewed ``treatment_category``
+    map: a category the clinic chose on the map fills the field (Product Owner decision at F-05
+    Verify), and the next run sets it on the treatment."""
+    mapped = set(
+        db.scalars(
+            scoped(select(MigrationValueMap.old_value_key), MigrationValueMap, actor).where(
+                MigrationValueMap.kind == "treatment_category",
+                MigrationValueMap.target_id.is_not(None),
+                MigrationValueMap.reviewed_at.is_not(None),
+            )
+        )
     )
+    return [
+        record
+        for record in db.scalars(
+            _active_procedures(db, actor).where(ProcedureMaster.treatment_category_id.is_(None))
+        )
+        if normalise(record.name) not in mapped
+    ]
 
 
 def _category_proposal(db: Session, actor: Actor, record: ProcedureMaster) -> str | None:
@@ -278,7 +297,7 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
     inactive: list[dict[str, Any]] = []
     to_fill: list[dict[str, Any]] = []
     issues = _issue_index(run)
-    open_fields = 0
+    open_fields = inactive_total = to_fill_total = 0
     for entry in ENTRIES:
         model = entry.model
         counts = db.execute(
@@ -307,6 +326,7 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
             )
             if added.required:
                 required_missing += len(records)
+                to_fill_total += len(records)
                 for record in records[:MAX_LISTED]:
                     to_fill.append(
                         {
@@ -320,7 +340,13 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
                     )
         open_fields += required_missing
         table = model.__tablename__
-        for record in db.scalars(_loaded(model, actor).where(model.is_active.is_(False)).order_by(model.id)):
+        inactive_total += loaded - active
+        for record in db.scalars(
+            _loaded(model, actor)
+            .where(model.is_active.is_(False))
+            .order_by(model.id)
+            .limit(max(MAX_LISTED - len(inactive), 0))
+        ):
             if len(inactive) < MAX_LISTED:
                 inactive.append(
                     {
@@ -345,7 +371,14 @@ def _master_rows(db: Session, actor: Actor, run: MigrationRun | None) -> dict[st
                 "added_fields": fields,
             }
         )
-    return {"masters": masters, "inactive": inactive, "to_fill": to_fill, "open_fields": open_fields}
+    return {
+        "masters": masters,
+        "inactive": inactive,
+        "to_fill": to_fill,
+        "open_fields": open_fields,
+        "inactive_total": inactive_total,
+        "to_fill_total": to_fill_total,
+    }
 
 
 # --- Value maps and seeded lists --------------------------------------------------------------------
@@ -355,11 +388,19 @@ def _value_maps(actor: Actor) -> Select[Any]:
     return scoped(select(MigrationValueMap), MigrationValueMap, actor)
 
 
+def _without_target() -> Any:
+    """An entry that still needs a value: no target, and not "not a value" unless its kind must be
+    mapped (``MUST_MAP_KINDS``)."""
+    return MigrationValueMap.target_id.is_(None) & (
+        MigrationValueMap.not_a_value.is_(False) | MigrationValueMap.kind.in_(MUST_MAP_KINDS)
+    )
+
+
 def _open_value_maps(db: Session, actor: Actor) -> int:
     return int(
         db.scalar(
             scoped(select(func.count()).select_from(MigrationValueMap), MigrationValueMap, actor).where(
-                MigrationValueMap.target_id.is_(None), MigrationValueMap.not_a_value.is_(False)
+                _without_target()
             )
         )
         or 0
@@ -372,19 +413,7 @@ def _value_map_summary(db: Session, actor: Actor) -> list[dict[str, Any]]:
             select(
                 MigrationValueMap.kind,
                 func.count(),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                MigrationValueMap.target_id.is_(None)
-                                & MigrationValueMap.not_a_value.is_(False),
-                                1,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
+                func.coalesce(func.sum(case((_without_target(), 1), else_=0)), 0),
                 func.coalesce(func.sum(case((MigrationValueMap.reviewed_at.is_not(None), 1), else_=0)), 0),
             ).group_by(MigrationValueMap.kind),
             MigrationValueMap,
@@ -456,6 +485,7 @@ def list_value_maps(db: Session, actor: Actor, kind: str) -> dict[str, Any]:
         "title": KIND_TITLES[kind],
         "items": [_item(row, names.get(row.target_id) if row.target_id else None) for row in rows],
         "targets": targets,
+        "not_a_value_allowed": kind not in MUST_MAP_KINDS,
     }
 
 
@@ -490,6 +520,13 @@ def change_value_map(
     if (target_id is None) == (not_a_value is not True):
         raise AppError(
             "Choose one value, or mark the old value as not a value.", code="invalid_change", status_code=422
+        )
+    if not_a_value is True and row.kind in MUST_MAP_KINDS:
+        raise AppError(
+            "Every old value of this list must be mapped to a value.",
+            code="value_required",
+            field="not_a_value",
+            status_code=422,
         )
     check_version(row, version)
     target_name = None
@@ -572,6 +609,13 @@ def _payload(db: Session, actor: Actor) -> dict[str, Any]:
         "masters": rows["masters"],
         "inactive": rows["inactive"],
         "to_fill": rows["to_fill"],
+        # The lists stop at MAX_LISTED rows (review #41 F3): the totals and flags say so.
+        "inactive_total": rows["inactive_total"],
+        "to_fill_total": rows["to_fill_total"],
+        "truncated": {
+            "inactive": len(rows["inactive"]) < rows["inactive_total"],
+            "to_fill": len(rows["to_fill"]) < rows["to_fill_total"],
+        },
         "value_maps": _value_map_summary(db, actor),
         "seeded": _seeded(db, actor),
         "signoff": _signoff_state(db, actor, open_counts, covered),
@@ -602,7 +646,24 @@ def build_review(db: Session, actor: Actor) -> dict[str, Any]:
 
 
 def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
-    """Record who signed the review off and when, for the latest completed trial or final run."""
+    """Record who signed the review off and when, for the latest completed trial or final run.
+
+    It takes the organisation's run lock (``engine.LOCK_NAMESPACE``) for its transaction: a sign-off
+    is refused while a run is in progress, so a run never finishes over a sign-off made during its
+    last step, and two sign-offs are taken one at a time (review #41 F2). The lock is
+    transaction-level (``pg_try_advisory_xact_lock``): PostgreSQL releases it at the request's
+    commit or rollback on the same connection, so it can never be left on a pooled connection
+    (Verify D1). The unique index ``uq_master_review_signoff_active`` backs it up."""
+    params = {"ns": LOCK_NAMESPACE, "org": actor.organisation_id}
+    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:ns, :org)"), params).scalar():
+        raise Conflict(
+            "A migration run or another sign-off is in progress. Try again when it has finished.",
+            code="migration_running",
+        )
+    return _sign_off_locked(db, actor, run_id, version)
+
+
+def _sign_off_locked(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
     run = ensure_visible(db.get(MigrationRun, run_id), actor)
     if not version:
         raise AppError(
@@ -645,6 +706,10 @@ def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dic
         signed_by=actor.user_id,
         signed_at=datetime.now(UTC),
     )
-    db.add(record)
-    db.flush()
+    try:
+        with db.begin_nested():  # a sign-off committed by another request since the check above
+            db.add(record)
+            db.flush()
+    except IntegrityError:
+        raise Conflict("The master review is already signed off.", code="already_signed_off") from None
     return _signoff_state(db, actor, open_counts, covered)

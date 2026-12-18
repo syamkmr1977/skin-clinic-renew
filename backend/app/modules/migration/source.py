@@ -67,6 +67,17 @@ class SourceReader:
     def _columns_sql(self) -> str:
         raise NotImplementedError
 
+    def _tables_params(self) -> tuple[Any, ...]:
+        return ()
+
+    def _columns_params(self, table: str) -> tuple[Any, ...]:
+        return (table,)
+
+    def _from(self, table: str) -> str:
+        """The table as it is named after FROM: bracket-quoted (and schema-qualified by a reader
+        that reads one schema)."""
+        return quote(table)
+
     def _cursor_execute(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         raise NotImplementedError
 
@@ -105,9 +116,9 @@ class SourceReader:
     def tables(self) -> dict[str, int]:
         """Every base table with its exact row count."""
         if self._tables is None:
-            names = [r[0] for r in self._execute(self._build(self._tables_sql()))]
+            names = [r[0] for r in self._execute(self._build(self._tables_sql(), self._tables_params()))]
             self._tables = {
-                name: int(self._execute(self._build(f"SELECT COUNT(*) FROM {quote(name)}"))[0][0])  # noqa: S608
+                name: int(self._execute(self._build(f"SELECT COUNT(*) FROM {self._from(name)}"))[0][0])  # noqa: S608
                 for name in names
             }
         return dict(self._tables)
@@ -122,7 +133,7 @@ class SourceReader:
     def columns(self, table: str) -> list[str]:
         name = self._table(table)
         if name not in self._columns:
-            rows = self._execute(self._build(self._columns_sql(), (name,)))
+            rows = self._execute(self._build(self._columns_sql(), self._columns_params(name)))
             self._columns[name] = [r[0] for r in rows]
         return list(self._columns[name])
 
@@ -144,7 +155,7 @@ class SourceReader:
         names = self._column_names(name, columns)
         self.selects.append((name, tuple(names)))
         # Identifiers from the source's catalogue, bracket-quoted; no value in the text.
-        sql = f"SELECT {', '.join(quote(c) for c in names)} FROM {quote(name)}"  # noqa: S608
+        sql = f"SELECT {', '.join(quote(c) for c in names)} FROM {self._from(name)}"  # noqa: S608
         for row in self._iterate(self._build(sql)):
             yield dict(zip(names, row, strict=True))
 
@@ -153,7 +164,7 @@ class SourceReader:
         name = self._table(table)
         (col,) = self._column_names(name, [column])
         self.selects.append((name, (f"DISTINCT {col}",)))
-        sql = f"SELECT {quote(col)}, COUNT(*) FROM {quote(name)} GROUP BY {quote(col)}"  # noqa: S608
+        sql = f"SELECT {quote(col)}, COUNT(*) FROM {self._from(name)} GROUP BY {quote(col)}"  # noqa: S608
         return [(r[0], int(r[1])) for r in self._execute(self._build(sql))]
 
     def distinct_rows(self, table: str, columns: Sequence[str]) -> list[tuple[dict[str, Any], int]]:
@@ -163,7 +174,7 @@ class SourceReader:
         names = self._column_names(name, columns)
         self.selects.append((name, tuple(f"DISTINCT {c}" for c in names)))
         listed = ", ".join(quote(c) for c in names)
-        sql = f"SELECT {listed}, COUNT(*) FROM {quote(name)} GROUP BY {listed}"  # noqa: S608
+        sql = f"SELECT {listed}, COUNT(*) FROM {self._from(name)} GROUP BY {listed}"  # noqa: S608
         return [(dict(zip(names, r[:-1], strict=True)), int(r[-1])) for r in self._execute(self._build(sql))]
 
 
@@ -178,31 +189,48 @@ class SourceReader:
 #   ownership, server-level implication and column grants) at SERVER and DATABASE level, on every
 #   schema and on every user object of any type;
 # - explicit GRANT / GRANT WITH GRANT on every other securable class (users, roles, logins, ...),
-#   database-level through sys.user_token and server-level through sys.login_token;
+#   database-level through sys.user_token and server-level through sys.login_token; a grant WITH
+#   GRANT OPTION is returned as "<permission> WITH GRANT OPTION", which the allow-list refuses
+#   (review #38 F1 of 7805640143);
 # - ownership of a database role or application role (an owner can add members);
 # - role membership, of which only public, db_datareader and db_denydatawriter are allowed.
 # The check fails closed: no visible DATABASE CONNECT row, a row without a name, or an error.
+# Every text column takes the database's collation (COLLATE DATABASE_DEFAULT): the statement mixes
+# server-collated catalogue columns with database-collated ones, and a restored copy whose
+# collation differs from the instance's would otherwise fail the UNION (review #38 F2 of
+# 7805640143).
 #
 # Boundary: grants the login holds in OTHER databases of the instance (master, msdb), linked
 # servers, CLR and cross-database ownership chaining are outside this check; the operating
 # instruction (a separate READ_ONLY copy read through a login with db_datareader only, README)
 # covers them. A READ_ONLY database is accepted without this statement (tech spec #36, req. 1).
 PERMISSIONS_SQL = (
-    "SELECT 'SERVER' AS scope, p.permission_name FROM fn_my_permissions(NULL, 'SERVER') p"
-    " UNION SELECT 'DATABASE', p.permission_name FROM fn_my_permissions(NULL, 'DATABASE') p"
-    " UNION SELECT 'SCHEMA', p.permission_name FROM sys.schemas s"
-    " CROSS APPLY fn_my_permissions(QUOTENAME(s.name), 'SCHEMA') p"
-    " UNION SELECT 'OBJECT', p.permission_name FROM sys.objects o"
+    "SELECT 'SERVER' COLLATE DATABASE_DEFAULT AS scope,"
+    " p.permission_name COLLATE DATABASE_DEFAULT AS permission_name"
+    " FROM fn_my_permissions(NULL, 'SERVER') p"
+    " UNION SELECT 'DATABASE' COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT"
+    " FROM fn_my_permissions(NULL, 'DATABASE') p"
+    " UNION SELECT 'SCHEMA' COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT"
+    " FROM sys.schemas s CROSS APPLY fn_my_permissions(QUOTENAME(s.name), 'SCHEMA') p"
+    " UNION SELECT 'OBJECT' COLLATE DATABASE_DEFAULT, p.permission_name COLLATE DATABASE_DEFAULT"
+    " FROM sys.objects o"
     " CROSS APPLY fn_my_permissions(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name),"
     " 'OBJECT') p WHERE o.is_ms_shipped = 0 AND o.parent_object_id = 0"
-    " UNION SELECT 'GRANT ' + dp.class_desc, dp.permission_name FROM sys.database_permissions dp"
+    " UNION SELECT ('GRANT ' + dp.class_desc) COLLATE DATABASE_DEFAULT,"
+    " (CASE WHEN dp.state = 'W' THEN dp.permission_name + ' WITH GRANT OPTION' ELSE dp.permission_name END)"
+    " COLLATE DATABASE_DEFAULT FROM sys.database_permissions dp"
     " JOIN sys.user_token ut ON ut.principal_id = dp.grantee_principal_id WHERE dp.state IN ('G', 'W')"
-    " UNION SELECT 'GRANT ' + sp.class_desc, sp.permission_name FROM sys.server_permissions sp"
+    " UNION SELECT ('GRANT ' + sp.class_desc) COLLATE DATABASE_DEFAULT,"
+    " (CASE WHEN sp.state = 'W' THEN sp.permission_name + ' WITH GRANT OPTION' ELSE sp.permission_name END)"
+    " COLLATE DATABASE_DEFAULT FROM sys.server_permissions sp"
     " JOIN sys.login_token lt ON lt.principal_id = sp.grantee_principal_id WHERE sp.state IN ('G', 'W')"
-    " UNION SELECT 'OWNER', 'OWNERSHIP' FROM sys.database_principals r WHERE r.type IN ('R', 'A')"
+    " UNION SELECT 'OWNER' COLLATE DATABASE_DEFAULT, 'OWNERSHIP' COLLATE DATABASE_DEFAULT"
+    " FROM sys.database_principals r WHERE r.type IN ('R', 'A')"
     " AND r.owning_principal_id IN (SELECT principal_id FROM sys.user_token)"
-    " UNION SELECT 'ROLE', ut.name FROM sys.user_token ut WHERE ut.type = 'ROLE'"
-    " UNION SELECT 'SERVER ROLE', lt.name FROM sys.login_token lt WHERE lt.type = 'SERVER ROLE'"
+    " UNION SELECT 'ROLE' COLLATE DATABASE_DEFAULT, ut.name COLLATE DATABASE_DEFAULT"
+    " FROM sys.user_token ut WHERE ut.type = 'ROLE'"
+    " UNION SELECT 'SERVER ROLE' COLLATE DATABASE_DEFAULT, lt.name COLLATE DATABASE_DEFAULT"
+    " FROM sys.login_token lt WHERE lt.type = 'SERVER ROLE'"
 )
 
 # Read-only permissions; a security boundary, so a constant and not a setting.
@@ -270,10 +298,22 @@ def write_refusal(rows: Sequence[tuple[Any, ...]]) -> str | None:
 
 
 class OdbcReader(SourceReader):
-    """SQL Server through ODBC, read-only (``ApplicationIntent=ReadOnly``; never commits)."""
+    """SQL Server through ODBC, read-only (``ApplicationIntent=ReadOnly``; never commits).
 
-    def __init__(self, connection_string: str, *, connect: Callable[..., Any] | None = None) -> None:
+    One schema is read: ``schema`` when given, else the login's default schema (``SCHEMA_NAME()``).
+    The catalogue statements are limited to it and every table is named schema-qualified, so a
+    table of another schema, or the same name in two schemas, is neither counted nor merged
+    (review #38 F6)."""
+
+    def __init__(
+        self,
+        connection_string: str,
+        *,
+        connect: Callable[..., Any] | None = None,
+        schema: str | None = None,
+    ) -> None:
         super().__init__()
+        self._schema = schema
         if "applicationintent" not in connection_string.lower():
             connection_string = connection_string.rstrip(";") + ";ApplicationIntent=ReadOnly"
         if connect is None:
@@ -285,17 +325,34 @@ class OdbcReader(SourceReader):
         except Exception as exc:  # the driver's text can quote the connection string
             raise SourceUnavailable(f"Could not connect to the source ({type(exc).__name__}).") from None
 
+    def schema(self) -> str:
+        """The schema read; checked once to be quotable."""
+        if self._schema is None:
+            (name,) = self._execute(self._build("SELECT SCHEMA_NAME()"))[0]
+            self._schema = str(name)
+        quote(self._schema)
+        return self._schema
+
     def _tables_sql(self) -> str:
         return (
             "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
-            "WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
+            "WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
         )
+
+    def _tables_params(self) -> tuple[Any, ...]:
+        return (self.schema(),)
 
     def _columns_sql(self) -> str:
         return (
             "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
         )
+
+    def _columns_params(self, table: str) -> tuple[Any, ...]:
+        return (self.schema(), table)
+
+    def _from(self, table: str) -> str:
+        return f"{quote(self.schema())}.{quote(table)}"
 
     def _cursor_execute(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         cursor = self._conn.cursor()

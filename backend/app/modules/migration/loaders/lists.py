@@ -30,7 +30,6 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from app.modules.masters.billing import ensure_bill_series
 from app.modules.masters.models.lists import (
     AppointmentType,
     BillCategory,
@@ -43,7 +42,7 @@ from app.modules.masters.models.treatments import TreatmentCategory
 from app.modules.migration.engine import RunContext, Section
 from app.modules.migration.loaders.common import source_name
 from app.modules.migration.starting_values import NOT_STATED, OTHER, propose_category
-from app.modules.migration.value_maps import ValueMapKind, build_value_map, normalise
+from app.modules.migration.value_maps import ValueMapKind, build_value_map, normalise, read_distinct
 
 CODES = "Tbl_Codes"
 BILL_COUNTER_PREFIX = "billno"
@@ -76,14 +75,10 @@ def _bill_code(ctx: RunContext, name: str) -> str:
     return code
 
 
-def _new_bill_category(ctx: RunContext, name: str) -> Any:
-    category = BillCategory(
-        organisation_id=ctx.organisation_id, name=name, code=_bill_code(ctx, name), is_active=True
-    )
-    ctx.db.add(category)
-    ctx.db.flush()
-    ensure_bill_series(ctx.db, category)
-    return category
+def _new_bill_category(ctx: RunContext, name: str) -> dict[str, Any]:
+    """The code of a bill category built from an old bill type; F-04's ``on_activate`` then adds its
+    bill series on every active branch."""
+    return {"code": _bill_code(ctx, name)}
 
 
 def _bill_series_candidates(ctx: RunContext) -> dict[str, int]:
@@ -101,7 +96,7 @@ def _bill_series_candidates(ctx: RunContext) -> dict[str, int]:
         )
     ]
     found: dict[str, int] = {}
-    for value, _ in ctx.reader.distinct(name, "Ruby_CodeName"):
+    for value, _ in read_distinct(ctx, name, "Ruby_CodeName"):
         key = normalise(value)
         suffix = key.removeprefix(BILL_COUNTER_PREFIX).replace(" ", "")
         if not key.startswith(BILL_COUNTER_PREFIX) or not suffix:
@@ -126,7 +121,7 @@ def _category_candidates(ctx: RunContext) -> dict[str, int]:
         )
     }
     found: dict[str, int] = {}
-    for value, _ in ctx.reader.distinct(name, "tname"):
+    for value, _ in read_distinct(ctx, name, "tname"):
         proposal = propose_category(None if value is None else str(value))
         if proposal is not None and normalise(proposal) in categories:
             found[normalise(value)] = categories[normalise(proposal)]
@@ -150,7 +145,7 @@ BILL_CATEGORY = ValueMapKind(
     sources=(("Tbl_PatientBills", "billtype"),),
     target_model=BillCategory,
     extra=_consumable_bills,
-    create=_new_bill_category,
+    values=_new_bill_category,
 )
 APPOINTMENT_TYPE = ValueMapKind(
     code="appointment_type",

@@ -10,8 +10,9 @@ REQ-MIG-106; DM-Q-04; tech spec #36 §Architecture, masters table).
   new treatment takes its category's defaults (F-04 ``prepare``); a later change of category by
   the map changes the category only, not the consent and photo fields already on the treatment.
 - ``tcost`` is the current rate, effective from the run date. Rates are added, never edited: a
-  repeat run whose source rate differs from the rate in force adds a rate from the run date (a rate
-  added the same day is corrected instead).
+  repeat run whose source rate differs from the rate in force adds a rate from the run date. A rate
+  a run created the same day is corrected instead; a rate the clinic added that day is left as it
+  is and listed (``rate_conflict``). The rates a run creates are recorded in ``migration_map``.
 - Deleted treatments: treatments no longer in ``tbl_Treatment`` but named on old procedure lines
   (``Tbl_OPTreatment``) are created inactive from the distinct ``tid``, ``tname``, ``type``,
   ``hsncode`` and ``rate`` of those lines (the most frequent combination per treatment), so the
@@ -46,13 +47,16 @@ from app.modules.migration.loaders.common import (
     validated,
 )
 from app.modules.migration.models import MigrationMap
-from app.modules.migration.value_maps import normalise, resolve_value
+from app.modules.migration.value_maps import check_readable, normalise, resolve_value
 
 TREATMENT = "tbl_Treatment"
 LINES = "Tbl_OPTreatment"
 LINE_COLUMNS = ("tid", "tname", "type", "hsncode", "rate")
 # migration_map rows recording the category a run set on each treatment (legacy key: tid).
 CATEGORY_SET = "tbl_Treatment#category"
+# migration_map rows recording each rate a later run added (legacy key: the rate's id), so only a
+# rate the migration created is ever corrected in place.
+RATE_ADDED = "tbl_Treatment#rate"
 _AMOUNT = FieldDef("amount", "Amount", "money", required=True, minimum=Decimal(0))
 
 
@@ -163,29 +167,57 @@ def _load_rate(ctx: RunContext, key: str, procedure_id: int, amount: Decimal, to
             {"procedure_master_id": procedure_id, "amount": amount, "effective_from": today},
         )
         return
-    same_day = db.scalar(
-        select(ProcedureRate).where(
-            ProcedureRate.procedure_master_id == procedure_id,
-            ProcedureRate.effective_from == today,
-            ProcedureRate.is_active.is_(True),
-        )
-    )
+    same_day = in_force if in_force is not None and in_force.effective_from == today else None
+    if same_day is not None and not _made_by_migration(ctx, same_day.id):
+        # A rate the clinic added today: rates are added, never edited, and this one is not the
+        # migration's, so it is left as it is and listed (review #40 F2).
+        ctx.issue(TREATMENT, key, "rate_conflict", target_table="procedure_rate", target_id=same_day.id)
+        return
     if same_day is not None:
         same_day.amount = amount
         ctx.count(TREATMENT, "rate_corrected")
     else:
+        rate = ProcedureRate(
+            organisation_id=ctx.organisation_id,
+            procedure_master_id=procedure_id,
+            amount=amount,
+            effective_from=today,
+            is_active=True,
+        )
+        db.add(rate)
+        db.flush()
         db.add(
-            ProcedureRate(
+            MigrationMap(
                 organisation_id=ctx.organisation_id,
-                procedure_master_id=procedure_id,
-                amount=amount,
-                effective_from=today,
-                is_active=True,
+                legacy_source=LEGACY_SOURCE,
+                legacy_table=RATE_ADDED,
+                legacy_key=str(rate.id),
+                target_table="procedure_rate",
+                target_id=rate.id,
+                first_run_id=ctx.run.id,
+                last_run_id=ctx.run.id,
             )
         )
         ctx.count(TREATMENT, "rate_added")
     db.flush()
     ctx.masters_changed = True
+
+
+def _made_by_migration(ctx: RunContext, rate_id: int) -> bool:
+    """The rate is one a run created: the first rate of a source row, or one added by a later run
+    (``RATE_ADDED``); both are recorded in ``migration_map``."""
+    return (
+        ctx.db.scalar(
+            select(MigrationMap.id)
+            .where(
+                MigrationMap.organisation_id == ctx.organisation_id,
+                MigrationMap.target_table == "procedure_rate",
+                MigrationMap.target_id == rate_id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def load_treatments(ctx: RunContext) -> None:
@@ -224,6 +256,7 @@ def _load_deleted(ctx: RunContext, today: date, taxes: dict[str, int], fallbacks
         for column in missing:
             ctx.issue(LINES, None, "source_column_missing", field=column)
         return
+    check_readable(LINES, *LINE_COLUMNS)
     best: dict[str, tuple[int, dict[str, Any]]] = {}
     for line, count in ctx.reader.distinct_rows(table, [columns[c] for c in LINE_COLUMNS]):
         row = {k.lower(): v for k, v in line.items()}

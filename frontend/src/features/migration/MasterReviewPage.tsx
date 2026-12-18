@@ -223,7 +223,9 @@ function LastRunCard({ run }: { run: RunSummary }) {
         </CardBody>
       ) : null}
       {tables.length === 0 ? (
-        <EmptyState title="No table counts">This run read no table.</EmptyState>
+        <EmptyState title="No table counts">
+          {run.status === 'stopped' || run.status === 'failed' ? 'The run did not finish, so nothing it read was kept.' : 'This run read no table.'}
+        </EmptyState>
       ) : (
         <DataTable
           label="Counts per source table"
@@ -297,7 +299,8 @@ function FieldsCard({ review }: { review: Review }) {
       <CardHead id="fields-title" title="Fields to fill" />
       <CardBody className="flex flex-col gap-3">
         <Hint>
-          These fields do not exist in the current application. Fill them in Masters and pricing before go-live; the proposal comes from the value map.
+          These fields do not exist in the current application. Fill them in Masters and pricing before go-live; the proposal comes from the value map. A
+          category chosen on the treatment categories value map counts as filled, and the next run sets it on the treatment.
         </Hint>
         {fields.length === 0 ? (
           <EmptyState title="No added fields to fill">The loaded masters need no added field.</EmptyState>
@@ -320,6 +323,13 @@ function FieldsCard({ review }: { review: Review }) {
           />
         )}
       </CardBody>
+      {review.truncated.to_fill ? (
+        <CardBody>
+          <Note tone="info">
+            Showing the first {review.to_fill.length} of {review.to_fill_total} records with a field to fill.
+          </Note>
+        </CardBody>
+      ) : null}
       {review.to_fill.length > 0 ? (
         <DataTable
           label="Records with a field to fill"
@@ -369,6 +379,13 @@ function InactiveCard({ review }: { review: Review }) {
           ) : undefined
         }
       />
+      {review.truncated.inactive ? (
+        <CardBody>
+          <Note tone="info">
+            Showing the first {review.inactive.length} of {review.inactive_total} values loaded inactive.
+          </Note>
+        </CardBody>
+      ) : null}
       {review.inactive.length === 0 ? (
         <EmptyState title="Nothing was loaded inactive">Every value of the last run is active.</EmptyState>
       ) : (

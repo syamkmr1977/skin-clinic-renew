@@ -22,6 +22,7 @@ from app.modules.migration import columns as colreg
 from app.modules.migration import engine, inventory
 from app.modules.migration import source as source_module
 from app.modules.migration.command import ENV_VAR, run_command
+from app.modules.migration.command import report as run_report
 from app.modules.migration.models import LegacyRecord, MigrationMap, MigrationRun, MigrationValueMap
 from app.modules.migration.source import OdbcReader, ReaderRefused, SourceUnavailable
 from app.modules.migration.value_maps import ValueMapKind, build_value_map, resolve_value
@@ -403,8 +404,9 @@ class _StubConnection:
     statement the stub does not know answers 0, meaning "nothing granted". ``fail_permissions``
     makes the permission statement raise with a driver-like text carrying a sentinel."""
 
-    def __init__(self, updateability="READ_WRITE", permissions=None, fail_permissions=False):
+    def __init__(self, updateability="READ_WRITE", permissions=None, fail_permissions=False, schema="dbo"):
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
+        self.schema = schema
         self.updateability = updateability
         self.permissions = list(READ_ONLY_LOGIN if permissions is None else permissions)
         self.fail_permissions = fail_permissions
@@ -415,6 +417,8 @@ class _StubConnection:
             if self.fail_permissions:
                 raise RuntimeError("driver error near SENTINEL-DRIVER-6610 for SENTINEL-CONN-5521")
             return list(self.permissions)
+        if sql.startswith("SELECT SCHEMA_NAME()"):
+            return [(self.schema,)]
         if sql.startswith("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES"):
             return [("tbl_Hospital",)]
         if sql.startswith("SELECT COUNT(*)"):
@@ -423,8 +427,10 @@ class _StubConnection:
             return [("projectid",), ("projectname",)]
         if "Updateability" in sql:
             return [(self.updateability,)]
+        if sql.startswith("SELECT [") and "GROUP BY" in sql:
+            return [(1, 1)]
         if sql.startswith("SELECT ["):
-            return [(1, "Invented")]
+            return [(1, "Invented")[: sql.split(" FROM ")[0].count("[")]]
         return [(0,)]
 
     def cursor(self):
@@ -484,9 +490,9 @@ def test_odbc_reader_sql_text_and_read_only_check():
         {"projectid": 1, "projectname": "Invented"}
     ]
     sqls = [s for s, _ in stub.statements]
-    assert "SELECT [projectid], [projectname] FROM [tbl_Hospital]" in sqls
+    assert "SELECT [projectid], [projectname] FROM [dbo].[tbl_Hospital]" in sqls
     assert all(s.startswith("SELECT ") for s in sqls)
-    assert ("tbl_Hospital",) in [p for s, p in stub.statements if "COLUMNS" in s]
+    assert ("dbo", "tbl_Hospital") in [p for s, p in stub.statements if "COLUMNS" in s]
     reader.close()
     assert stub.committed is False
 
@@ -499,7 +505,8 @@ def test_permission_allow_list_accepts_a_read_only_login_on_a_read_write_copy():
     assert len(statements) == 1
     statement = statements[0]
     assert statement == source_module.PERMISSIONS_SQL
-    assert statement.startswith("SELECT ") and " WITH " not in f" {statement} "
+    # No CTE: WITH appears only inside a text literal (" WITH GRANT OPTION").
+    assert statement.startswith("SELECT ") and " WITH " not in re.sub(r"'[^']*'", "''", f" {statement} ")
     params = [p for s, p in stub.statements if "fn_my_permissions" in s]
     assert params == [()]
     for part in (
@@ -860,3 +867,146 @@ def test_cli_migrate_refuses_without_the_variable_before_touching_the_database(m
     code = cli.main(["migrate", "--kind", "trial", "--organisation", "ORGA", "--operator", "invented"])
     assert code != 0
     assert ENV_VAR in capsys.readouterr().out
+
+
+# --- Verify R3: keyless and duplicate-key rows keep their keys whatever order the source returns ----
+
+
+def test_keyless_and_duplicate_key_rows_keep_their_keys_in_any_order(db, world, tmp_path):
+    rows = [
+        {"id": 1, "department": "Invented First", "paymentheadstatus": 1},
+        {"id": 1, "department": "Invented Repeat", "paymentheadstatus": 0},
+        {"id": None, "department": "Invented Keyless One", "paymentheadstatus": 0},
+        {"id": "", "department": "Invented Keyless Two", "paymentheadstatus": 0},
+        {"id": 2, "department": "Invented Second", "paymentheadstatus": 0},
+    ]
+    first_path = fake_source.build(tmp_path / "a.db", rows={"Tbl_Department": rows})
+    first, _ = _run(db, world, first_path, sections=engine.SECTIONS)
+    assert first.status == "succeeded", first.stop_reason
+
+    def archived() -> dict[str, Any]:
+        return {
+            r.legacy_id: r.data
+            for r in db.scalars(select(LegacyRecord).where(LegacyRecord.legacy_table == "Tbl_Department"))
+        }
+
+    before = archived()
+    assert len(before) == 5
+    # The same rows in another order (SQL Server does not guarantee the order of an unordered read).
+    second_path = fake_source.build(tmp_path / "b.db", rows={"Tbl_Department": list(reversed(rows))})
+    second, _ = _run(db, world, second_path, sections=engine.SECTIONS)
+    assert second.status == "succeeded", second.stop_reason
+    counts = second.counts["tables"]["Tbl_Department"]
+    assert counts.get("archived", 0) == 0 and counts.get("archived_updated", 0) == 0, counts
+    assert counts["archived_unchanged"] == 5
+    assert archived() == before
+    # The issue keys are the same on both runs too.
+    keys = {(i["rule"], i["legacy_id"]) for i in first.issues if i["table"] == "Tbl_Department"}
+    assert keys == {(i["rule"], i["legacy_id"]) for i in second.issues if i["table"] == "Tbl_Department"}
+    assert {rule for rule, _ in keys} == {"missing_legacy_key", "duplicate_legacy_key"}
+
+
+# --- Verify R4: a stopped or failed run reports no counts of work it rolled back -----------------------
+
+
+@pytest.mark.parametrize("failure", ["stopped", "failed"])
+def test_a_stopped_or_failed_run_reports_no_rolled_back_counts(db, world, source, failure):
+    def fail(ctx):
+        if failure == "stopped":
+            raise engine.RunStopped("invented stop after the genders")
+        raise RuntimeError("invented failure after the genders")
+
+    run, _ = _run(
+        db, world, source, sections=[*engine.SECTIONS, _gender_section(), engine.Section("s", fail)]
+    )
+    assert run.status == failure
+    assert run.counts == {"tables": {}, "value_maps": {}}, run.counts
+    assert "archived" not in "\n".join(run_report(run))
+    assert db.scalar(select(func.count()).select_from(Gender).where(Gender.legacy_table.isnot(None))) == 0
+
+
+# --- Verify R5: a run left running by a crash is marked when the next run starts ----------------------
+
+
+def test_a_run_left_running_is_marked_interrupted_by_the_next_run(db, world, other_world, source):
+    from datetime import UTC, datetime
+
+    def stale(org, operator):
+        run = MigrationRun(
+            organisation_id=org.id,
+            operator_id=operator.id,
+            kind="trial",
+            status="running",
+            started_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+        )
+        db.add(run)
+        db.flush()
+        return run
+
+    left = stale(world.organisation, world.users["admin"])
+    foreign = stale(other_world.organisation, other_world.users["admin"])
+    run, _ = _run(db, world, source, sections=engine.SECTIONS)
+    assert run.status == "succeeded", run.stop_reason
+    db.refresh(left)
+    db.refresh(foreign)
+    assert left.status == "failed" and left.finished_at is not None
+    assert left.stop_reason and "did not finish" in left.stop_reason and str(run.id) in left.stop_reason
+    assert foreign.status == "running"  # another organisation's run is not touched
+
+
+# --- Verify R6: the ODBC reader reads one schema only ---------------------------------------------------
+
+
+def test_odbc_reader_reads_the_default_schema_only():
+    stub = _StubConnection(updateability="READ_ONLY", schema="dbo")
+    reader = _odbc(stub)
+    assert list(reader.rows("tbl_hospital", ["projectid"])) == [{"projectid": 1}]
+    assert reader.distinct("tbl_hospital", "projectid") is not None
+    sqls = [s for s, _ in stub.statements]
+    tables_sql = next(s for s in sqls if "INFORMATION_SCHEMA.TABLES" in s)
+    columns = [(s, p) for s, p in stub.statements if "INFORMATION_SCHEMA.COLUMNS" in s]
+    assert "TABLE_SCHEMA = ?" in tables_sql
+    assert ("dbo",) == next(p for s, p in stub.statements if s == tables_sql)
+    assert columns and all("TABLE_SCHEMA = ?" in s and p == ("dbo", "tbl_Hospital") for s, p in columns)
+    assert "SELECT COUNT(*) FROM [dbo].[tbl_Hospital]" in sqls
+    assert "SELECT [projectid] FROM [dbo].[tbl_Hospital]" in sqls
+    assert "SELECT [projectid], COUNT(*) FROM [dbo].[tbl_Hospital] GROUP BY [projectid]" in sqls
+    assert all(s.startswith("SELECT ") for s in sqls)
+
+
+def test_odbc_reader_takes_a_configured_schema_and_refuses_one_it_cannot_quote():
+    stub = _StubConnection(updateability="READ_ONLY", schema="dbo")
+    reader = OdbcReader("Driver={Invented}", connect=lambda *a, **k: stub, schema="clinic")
+    list(reader.rows("tbl_hospital", ["projectid"]))
+    sqls = [s for s, _ in stub.statements]
+    assert "SELECT [projectid] FROM [clinic].[tbl_Hospital]" in sqls
+    assert not any(s.startswith("SELECT SCHEMA_NAME()") for s in sqls)
+    with pytest.raises(ReaderRefused):
+        _odbc(_StubConnection(updateability="READ_ONLY", schema="odd]name")).tables()
+
+
+# --- Verify R9 and R10: the permission statement ------------------------------------------------------
+
+
+def _permission_branches() -> list[str]:
+    return re.split(r"\s+UNION\s+", source_module.PERMISSIONS_SQL)
+
+
+def test_a_grant_with_grant_option_is_reported_as_such_and_refused():
+    explicit = [b for b in _permission_branches() if "state IN ('G', 'W')" in b]
+    assert len(explicit) == 2  # database-level and server-level explicit grants
+    for branch in explicit:
+        pattern = r"WHEN \w+\.state = 'W' THEN \w+\.permission_name \+ ' WITH GRANT OPTION'"
+        assert re.search(pattern, branch), branch
+    held = ("GRANT OBJECT_OR_COLUMN", "SELECT WITH GRANT OPTION")
+    refused = source_module.write_refusal([*READ_ONLY_LOGIN, held])
+    assert refused == "the login holds SELECT WITH GRANT OPTION at GRANT OBJECT_OR_COLUMN scope"
+
+
+def test_every_text_column_of_the_permission_statement_takes_the_database_collation():
+    branches = _permission_branches()
+    assert len(branches) == 9
+    for branch in branches:
+        selected = branch.split(" FROM ", 1)[0]
+        assert selected.count("COLLATE DATABASE_DEFAULT") == 2, branch
+    assert source_module.PERMISSIONS_SQL.lstrip().startswith("SELECT ")
