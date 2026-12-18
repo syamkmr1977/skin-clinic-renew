@@ -490,9 +490,9 @@ def test_odbc_reader_sql_text_and_read_only_check():
         {"projectid": 1, "projectname": "Invented"}
     ]
     sqls = [s for s, _ in stub.statements]
-    assert "SELECT [projectid], [projectname] FROM [tbl_Hospital]" in sqls
+    assert "SELECT [projectid], [projectname] FROM [dbo].[tbl_Hospital]" in sqls
     assert all(s.startswith("SELECT ") for s in sqls)
-    assert ("tbl_Hospital",) in [p for s, p in stub.statements if "COLUMNS" in s]
+    assert ("dbo", "tbl_Hospital") in [p for s, p in stub.statements if "COLUMNS" in s]
     reader.close()
     assert stub.committed is False
 

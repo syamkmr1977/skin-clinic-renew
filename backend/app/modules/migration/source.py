@@ -67,6 +67,17 @@ class SourceReader:
     def _columns_sql(self) -> str:
         raise NotImplementedError
 
+    def _tables_params(self) -> tuple[Any, ...]:
+        return ()
+
+    def _columns_params(self, table: str) -> tuple[Any, ...]:
+        return (table,)
+
+    def _from(self, table: str) -> str:
+        """The table as it is named after FROM: bracket-quoted (and schema-qualified by a reader
+        that reads one schema)."""
+        return quote(table)
+
     def _cursor_execute(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         raise NotImplementedError
 
@@ -105,9 +116,9 @@ class SourceReader:
     def tables(self) -> dict[str, int]:
         """Every base table with its exact row count."""
         if self._tables is None:
-            names = [r[0] for r in self._execute(self._build(self._tables_sql()))]
+            names = [r[0] for r in self._execute(self._build(self._tables_sql(), self._tables_params()))]
             self._tables = {
-                name: int(self._execute(self._build(f"SELECT COUNT(*) FROM {quote(name)}"))[0][0])  # noqa: S608
+                name: int(self._execute(self._build(f"SELECT COUNT(*) FROM {self._from(name)}"))[0][0])  # noqa: S608
                 for name in names
             }
         return dict(self._tables)
@@ -122,7 +133,7 @@ class SourceReader:
     def columns(self, table: str) -> list[str]:
         name = self._table(table)
         if name not in self._columns:
-            rows = self._execute(self._build(self._columns_sql(), (name,)))
+            rows = self._execute(self._build(self._columns_sql(), self._columns_params(name)))
             self._columns[name] = [r[0] for r in rows]
         return list(self._columns[name])
 
@@ -144,7 +155,7 @@ class SourceReader:
         names = self._column_names(name, columns)
         self.selects.append((name, tuple(names)))
         # Identifiers from the source's catalogue, bracket-quoted; no value in the text.
-        sql = f"SELECT {', '.join(quote(c) for c in names)} FROM {quote(name)}"  # noqa: S608
+        sql = f"SELECT {', '.join(quote(c) for c in names)} FROM {self._from(name)}"  # noqa: S608
         for row in self._iterate(self._build(sql)):
             yield dict(zip(names, row, strict=True))
 
@@ -153,7 +164,7 @@ class SourceReader:
         name = self._table(table)
         (col,) = self._column_names(name, [column])
         self.selects.append((name, (f"DISTINCT {col}",)))
-        sql = f"SELECT {quote(col)}, COUNT(*) FROM {quote(name)} GROUP BY {quote(col)}"  # noqa: S608
+        sql = f"SELECT {quote(col)}, COUNT(*) FROM {self._from(name)} GROUP BY {quote(col)}"  # noqa: S608
         return [(r[0], int(r[1])) for r in self._execute(self._build(sql))]
 
     def distinct_rows(self, table: str, columns: Sequence[str]) -> list[tuple[dict[str, Any], int]]:
@@ -163,7 +174,7 @@ class SourceReader:
         names = self._column_names(name, columns)
         self.selects.append((name, tuple(f"DISTINCT {c}" for c in names)))
         listed = ", ".join(quote(c) for c in names)
-        sql = f"SELECT {listed}, COUNT(*) FROM {quote(name)} GROUP BY {listed}"  # noqa: S608
+        sql = f"SELECT {listed}, COUNT(*) FROM {self._from(name)} GROUP BY {listed}"  # noqa: S608
         return [(dict(zip(names, r[:-1], strict=True)), int(r[-1])) for r in self._execute(self._build(sql))]
 
 
@@ -270,10 +281,22 @@ def write_refusal(rows: Sequence[tuple[Any, ...]]) -> str | None:
 
 
 class OdbcReader(SourceReader):
-    """SQL Server through ODBC, read-only (``ApplicationIntent=ReadOnly``; never commits)."""
+    """SQL Server through ODBC, read-only (``ApplicationIntent=ReadOnly``; never commits).
 
-    def __init__(self, connection_string: str, *, connect: Callable[..., Any] | None = None) -> None:
+    One schema is read: ``schema`` when given, else the login's default schema (``SCHEMA_NAME()``).
+    The catalogue statements are limited to it and every table is named schema-qualified, so a
+    table of another schema, or the same name in two schemas, is neither counted nor merged
+    (review #38 F6)."""
+
+    def __init__(
+        self,
+        connection_string: str,
+        *,
+        connect: Callable[..., Any] | None = None,
+        schema: str | None = None,
+    ) -> None:
         super().__init__()
+        self._schema = schema
         if "applicationintent" not in connection_string.lower():
             connection_string = connection_string.rstrip(";") + ";ApplicationIntent=ReadOnly"
         if connect is None:
@@ -285,17 +308,34 @@ class OdbcReader(SourceReader):
         except Exception as exc:  # the driver's text can quote the connection string
             raise SourceUnavailable(f"Could not connect to the source ({type(exc).__name__}).") from None
 
+    def schema(self) -> str:
+        """The schema read; checked once to be quotable."""
+        if self._schema is None:
+            (name,) = self._execute(self._build("SELECT SCHEMA_NAME()"))[0]
+            self._schema = str(name)
+        quote(self._schema)
+        return self._schema
+
     def _tables_sql(self) -> str:
         return (
             "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
-            "WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
+            "WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
         )
+
+    def _tables_params(self) -> tuple[Any, ...]:
+        return (self.schema(),)
 
     def _columns_sql(self) -> str:
         return (
             "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
         )
+
+    def _columns_params(self, table: str) -> tuple[Any, ...]:
+        return (self.schema(), table)
+
+    def _from(self, table: str) -> str:
+        return f"{quote(self.schema())}.{quote(table)}"
 
     def _cursor_execute(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         cursor = self._conn.cursor()
