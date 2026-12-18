@@ -1,7 +1,7 @@
 # Codebase state
 
 What is built and wired today, as opposed to what is planned. `verify` updates it when a Feature
-changes it. Last updated at Feature #55 (F-08) Verify, on the F-08 verify branch.
+changes it. Last updated at Feature #55 (F-08) Verify, on the F-08 branch.
 
 ## Built and live
 
@@ -391,7 +391,7 @@ data only; no real source has been read yet (see Known gaps).
 - **Checks at F-05:** full backend suite 1001 passed at Feature head `46a9464`, before the Verify
   repairs R1 to R19 (each with its own tests).
 
-## Built in F-08 (on the F-08 verify branch, `verify/F-08-repairs`; Feature #55)
+## Built in F-08 (on the F-08 branch `feature/F-08-appointments`, not yet merged into `develop`; Feature #55)
 
 Reception books, moves, cancels and arrives appointments, and unarrived ones become Missed. Built and
 tested with invented data only; real appointments arrive through F-22.
