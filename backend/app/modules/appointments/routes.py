@@ -50,6 +50,11 @@ def day(
     return service.day_view(db, actor, day)
 
 
+@router.get("/appointments/options")
+def options(actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return service.options(db, actor)
+
+
 @router.get("/appointments/slots")
 def slots(
     doctor_id: int,

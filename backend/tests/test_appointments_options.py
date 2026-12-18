@@ -31,7 +31,9 @@ def test_options_list_the_clinic_branches_with_their_doctors_types_and_sources(d
 def test_can_overbook_needs_the_setting_and_the_permission(db, scene, set_setting):
     set_setting("appointments.overbooking", True, organisation_id=scene.org)
     assert ok(scene.get("/options"))["can_overbook"] is True
-    reception = sign_in(scene.client, role_user(db, scene.world, "orga.reception3", "reception", scene.a1).username)
+    reception = sign_in(
+        scene.client, role_user(db, scene.world, "orga.reception3", "reception", scene.a1).username
+    )
     body = ok(scene.get("/options", headers=reception))
     assert body["overbooking"] is True and body["can_overbook"] is False
 
