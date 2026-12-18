@@ -22,6 +22,7 @@ from app.modules.migration import columns as colreg
 from app.modules.migration import engine, inventory
 from app.modules.migration import source as source_module
 from app.modules.migration.command import ENV_VAR, run_command
+from app.modules.migration.command import report as run_report
 from app.modules.migration.models import LegacyRecord, MigrationMap, MigrationRun, MigrationValueMap
 from app.modules.migration.source import OdbcReader, ReaderRefused, SourceUnavailable
 from app.modules.migration.value_maps import ValueMapKind, build_value_map, resolve_value
@@ -897,3 +898,20 @@ def test_keyless_and_duplicate_key_rows_keep_their_keys_in_any_order(db, world, 
     keys = {(i["rule"], i["legacy_id"]) for i in first.issues if i["table"] == "Tbl_Department"}
     assert keys == {(i["rule"], i["legacy_id"]) for i in second.issues if i["table"] == "Tbl_Department"}
     assert {rule for rule, _ in keys} == {"missing_legacy_key", "duplicate_legacy_key"}
+
+
+# --- Verify R4: a stopped or failed run reports no counts of work it rolled back -----------------------
+
+
+@pytest.mark.parametrize("failure", ["stopped", "failed"])
+def test_a_stopped_or_failed_run_reports_no_rolled_back_counts(db, world, source, failure):
+    def fail(ctx):
+        if failure == "stopped":
+            raise engine.RunStopped("invented stop after the genders")
+        raise RuntimeError("invented failure after the genders")
+
+    run, _ = _run(db, world, source, sections=[*engine.SECTIONS, _gender_section(), engine.Section("s", fail)])
+    assert run.status == failure
+    assert run.counts == {"tables": {}, "value_maps": {}}, run.counts
+    assert "archived" not in "\n".join(run_report(run))
+    assert db.scalar(select(func.count()).select_from(Gender).where(Gender.legacy_table.isnot(None))) == 0
