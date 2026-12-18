@@ -71,7 +71,7 @@ const SLIP = {
   },
   paper_size: 'A5', visit_id: 502, patient_id: 101, patient_number: 'RA-000101', title: null, full_name: 'Test Patient One',
   age: 36, gender: 'Female', mobile: '+919000000001', visit_number: 'OP000013', visited_at: '2026-12-17T05:00:00Z',
-  visit_date: '2026-12-17', doctor: 'Dr. Test Doctor', department: 'Test Department', visit_type: 'Consultation',
+  visit_date: '2026-12-17', visit_time: '10:30', doctor: 'Dr. Test Doctor', department: 'Test Department', visit_type: 'Consultation',
   registration_fee_due: '200.00', registration_fee_note: null, consultation_fee_due: '500.00', consultation_fee_note: null,
 }
 const CHARGES = {
@@ -213,14 +213,44 @@ describe('Register / search: search first', () => {
     expect(within(panel).getByText('Sample report')).toBeInTheDocument()
   })
 
-  it('opens a document through its signed link', async () => {
-    const open = vi.fn()
+  // A window opened after an awaited request is blocked as a pop-up, so the window opens at the
+  // click and is sent to the signed link when it arrives (Verify R9; review #48 F5).
+  function blankWindow() {
+    const win = { location: { href: '' }, opener: {} as unknown, close: vi.fn() }
+    const open = vi.fn(() => win)
     vi.stubGlobal('open', open)
-    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => json(200, { url: '/api/v1/files/signed-sample', expires_in: 60 })))
+    return { win, open }
+  }
+
+  it('opens a document through its signed link, in a window opened at the click', async () => {
+    const { win, open } = blankWindow()
+    let release!: (r: Response) => void
+    const link = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => link as unknown as Response))
     renderApp('/reception/register')
     await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open Sample report' }))
-    await waitFor(() => expect(open).toHaveBeenCalledWith('/api/v1/files/signed-sample', '_blank', 'noopener'))
+    // Opened before the link arrives, and cut off from this page.
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(win.opener).toBeNull()
+    release(json(200, { url: '/api/v1/files/signed-sample', expires_in: 60 }))
+    await waitFor(() => expect(win.location.href).toBe('/api/v1/files/signed-sample'))
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(win.close).not.toHaveBeenCalled()
+  })
+
+  it('closes the window it opened when the link cannot be had', async () => {
+    const { win } = blankWindow()
+    receptionApi(FULL, on('GET', '/patients/101/documents/9/link', () => failure(404, 'not_found', 'Record not found.')))
+    renderApp('/reception/register')
+    await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Sample report' }))
+    expect(await screen.findByText('Record not found.')).toBeInTheDocument()
+    expect(win.close).toHaveBeenCalledTimes(1)
+    expect(win.location.href).toBe('')
   })
 
   it('shows an error state for the past visits', async () => {
@@ -512,8 +542,8 @@ describe('after a visit is opened', () => {
 })
 
 describe('OP slip', () => {
-  async function slipOpen() {
-    receptionApi(FULL, on('POST', '/patients/101/visits', () => json(201, { visit: { id: 502 }, slip: SLIP })))
+  async function slipOpen(slip = SLIP) {
+    receptionApi(FULL, on('POST', '/patients/101/visits', () => json(201, { visit: { id: 502 }, slip })))
     renderApp('/reception/register')
     await userEvent.click(await screen.findByRole('button', { name: 'New visit for Test Patient One' }))
     const dialog = await screen.findByRole('dialog', { name: 'New visit · Test Patient One' })
@@ -531,6 +561,12 @@ describe('OP slip', () => {
       expect(slip).toHaveTextContent(text)
     }
     expect(slip.querySelector('[data-paper="A5"]')).not.toBeNull()
+  })
+
+  it("prints the server's branch-local date and time, not the browser's zone (Verify R7)", async () => {
+    // A branch at UTC+4 (invented): 18:15 UTC is 22:15 there, whatever zone this browser is in.
+    const slip = await slipOpen({ ...SLIP, visited_at: '2026-12-17T18:15:00Z', visit_date: '2026-12-17', visit_time: '22:15' })
+    expect(slip).toHaveTextContent('17 Dec 2026 · 10:15 pm')
   })
 
   it('prints through the browser', async () => {
@@ -583,7 +619,9 @@ describe('Reception › Patients', () => {
     expect(dup.closest('tr')).toHaveTextContent('kept as RA-000101')
     // A close across branches: the kept patient is not visible to this user (review #47 F3).
     const far = screen.getByText('Test Patient Far').closest('tr') as HTMLElement
-    expect(far).toHaveTextContent(/closed into a patient at another branch/i)
+    // Neutral wording: the screen cannot know why the kept record is not shown (Verify R8).
+    expect(far).toHaveTextContent(/closed as a duplicate of a record you cannot open here/i)
+    expect(far).not.toHaveTextContent(/another branch/i)
     expect(far).not.toHaveTextContent('RA-000101')
     expect(within(far).queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     expect(within(far).getByRole('button', { name: 'Reopen Test Patient Far' })).toBeInTheDocument()
@@ -651,12 +689,13 @@ describe('Reception › Patients', () => {
     expect(await within(dialog).findByText('1 Test Lane')).toBeInTheDocument()
   })
 
-  it('says that a record was closed at another branch when its details have no link', async () => {
+  it('says neutrally that the kept record cannot be opened here when the details have no link (Verify R8)', async () => {
     receptionApi(ADMIN, on('GET', '/patients/101', () => json(200, { ...CLOSED, closed_into: null })))
     renderApp('/reception/patients')
     await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
     const dialog = await screen.findByRole('dialog', { name: 'Details · Test Patient One' })
-    expect(await within(dialog).findByText(/closed as a duplicate of a patient at another branch/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/closed as a duplicate of a record you cannot open here/i)).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/another branch/i)
     expect(within(dialog).queryByRole('button', { name: 'New visit' })).not.toBeInTheDocument()
   })
 })

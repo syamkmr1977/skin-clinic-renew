@@ -736,10 +736,10 @@ A patient of a clinic branch (the registering branch). Closed duplicates keep th
 | referred_by | VARCHAR(150) | yes |  | Referring person as text | Tbl_Patient.reference (not mapped to a source or an agent) |
 | first_visit_date | DATE | yes |  |  | Tbl_Patient.initialvisit |
 | registered_at | TIMESTAMP WITH TIME ZONE | no |  |  | Tbl_Patient.addedon |
-| closed_into_id | BIGINT | yes | patient.id | Closed as a duplicate of this patient (REQ-REG-009) |  |
-| closed_at | TIMESTAMP WITH TIME ZONE | yes |  |  |  |
-| closed_by | BIGINT | yes | app_user.id |  |  |
-| closed_reason | VARCHAR(200) | yes |  |  |  |
+| closed_into_id | BIGINT | yes | patient.id | Closed as a duplicate of this patient (REQ-REG-009) | (added) |
+| closed_at | TIMESTAMP WITH TIME ZONE | yes |  |  | (added) |
+| closed_by | BIGINT | yes | app_user.id |  | (added) |
+| closed_reason | VARCHAR(200) | yes |  |  | (added) |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
@@ -785,10 +785,10 @@ The patient's ledger: in F-06 only the opening balance the migration loads (D-36
 | Column | Type | Null | Links to | Meaning | Source |
 |---|---|---|---|---|---|
 | patient_id | BIGINT | no | patient.id |  | Tbl_Patient.id |
-| entry_date | DATE | no |  |  |  |
-| entry_kind | VARCHAR(20) | no |  |  |  |
+| entry_date | DATE | no |  |  | (added) |
+| entry_kind | VARCHAR(20) | no |  |  | (added) |
 | amount | NUMERIC(12, 2) | no |  | Positive: the patient owes | Tbl_Patient.outstandingamt |
-| note | TEXT | yes |  |  |  |
+| note | TEXT | yes |  |  | (added) |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
@@ -1290,13 +1290,13 @@ A visit (OP) of a patient with a doctor, with the charges due at opening (billed
 | visited_at | TIMESTAMP WITH TIME ZONE | no |  |  | Tbl_Consultation.consaddedon |
 | doctor_id | BIGINT | no | doctor.id |  | Tbl_Consultation.docid |
 | department_id | BIGINT | yes | department.id |  | Tbl_Consultation.department |
-| appointment_type_id | BIGINT | yes | appointment_type.id | Visit type; empty on migrated visits |  |
+| appointment_type_id | BIGINT | yes | appointment_type.id | Visit type; empty on migrated visits | (added) |
 | kind | VARCHAR(20) | yes |  | Medical or Cosmetic (migrated visits) | Tbl_Consultation.constype |
 | reason | TEXT | yes |  |  | Tbl_Consultation.reason |
 | consultation_fee_due | NUMERIC(12, 2) | no |  |  | Tbl_Consultation.consultationcharge (the amount on the consultation bill) |
 | registration_fee_due | NUMERIC(12, 2) | no |  |  | Tbl_Consultation.regfees (the amount on the consultation bill) |
-| consultation_fee_note | VARCHAR(30) | yes |  | free_revisit |  |
-| registration_fee_note | VARCHAR(30) | yes |  | registration_valid |  |
+| consultation_fee_note | VARCHAR(30) | yes |  | free_revisit | (added) |
+| registration_fee_note | VARCHAR(30) | yes |  | registration_valid | (added) |
 | id | BIGINT | no |  |  |  |
 | created_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |
 | updated_at | TIMESTAMP WITH TIME ZONE | no |  |  |  |

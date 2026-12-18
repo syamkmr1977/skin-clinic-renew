@@ -8,6 +8,7 @@ outside locations are F-19's and are never searched, matched or read here (REQ-L
 duplicate-check text arrives in a request body and is never logged (tech spec §Security).
 """
 
+import hashlib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
@@ -593,6 +594,17 @@ def _possible_duplicates(items: list[dict[str, Any]]) -> Conflict:
     )
 
 
+def lock_mobile(db: Session, organisation_id: int, mobile: str | None) -> None:
+    """Hold a transaction lock on (organisation, normalised mobile) until commit, so two saves with
+    the same mobile run their duplicate check and insert one after the other: the second one sees
+    the first one's patient (Verify R1). The key is a hash worked out here, so the mobile itself
+    is never sent to the database for the lock."""
+    if mobile is None:
+        return
+    digest = hashlib.blake2b(f"patient.mobile:{organisation_id}:{mobile}".encode(), digest_size=8).digest()
+    db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest, "big", signed=True))))
+
+
 def _flush(db: Session, conflict: AppError) -> None:
     """Flush; a uniqueness race past the checks answers ``conflict``, never the database's text."""
     try:
@@ -601,7 +613,9 @@ def _flush(db: Session, conflict: AppError) -> None:
     except IntegrityError as exc:
         if getattr(exc.orig, "sqlstate", None) == "23505":
             raise conflict from None
-        raise _invalid("A value is not valid for this record.", "") from None
+        raise AppError(
+            "A value is not valid for this record.", code="invalid_value", status_code=422
+        ) from None
 
 
 def _number_in_use(label: str, code: str) -> Conflict:
@@ -683,9 +697,13 @@ def plan_visit(db: Session, actor: Actor, branch: Branch, body: VisitIn, *, pref
     return VisitPlan(doctor, department_id, type_id)
 
 
-def _local_day(at: datetime, zone: str) -> date:
+def _local(at: datetime, zone: str) -> datetime:
     moment = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
-    return moment.astimezone(ZoneInfo(zone)).date()
+    return moment.astimezone(ZoneInfo(zone))
+
+
+def _local_day(at: datetime, zone: str) -> date:
+    return _local(at, zone).date()
 
 
 def charges_for(
@@ -694,7 +712,8 @@ def charges_for(
     """The charges due for a visit of the patient with ``doctor`` now (``rules.charges_due``, the one
     authority for the preview and the visit). The patient's earlier visits with that doctor are read
     across the organisation's branches: the patient is already visible to the actor, and only the
-    derived amounts leave the server."""
+    derived amounts leave the server. For a visit the caller holds the patient's row lock
+    (``open_visit``), so two visits racing each other are charged one after the other (Verify R1)."""
     earlier: list[rules.EarlierVisit] = []
     if patient_id is not None:
         rows = db.execute(
@@ -772,7 +791,11 @@ def _check_open(patient: Patient) -> None:
 def open_visit(db: Session, actor: Actor, patient_id: int, body: VisitIn) -> dict[str, Any]:
     """Open a visit for an existing patient at the active branch; 201 ``{visit, slip}``."""
     branch = active_clinic_branch(db, actor)
-    patient = get_visible(db, actor, patient_id)
+    # Locked and read afresh before it is checked and charged: a close, or another visit with the
+    # same doctor, racing this one waits for it, and this one waits for them (Verify R1).
+    patient = _locked(db, actor, {patient_id}).get(patient_id)
+    if patient is None:
+        raise NotFound("Record not found.")
     _check_open(patient)
     plan = plan_visit(db, actor, branch, body)
     with db.begin_nested():
@@ -809,6 +832,7 @@ def register(db: Session, actor: Actor, body: RegisterIn) -> dict[str, Any]:
     values = _clean(db, actor, body.model_dump(exclude={"visit", "confirm_new"}), today)
     _check_required(values)
     plan = plan_visit(db, actor, branch, body.visit, prefix="visit.")
+    lock_mobile(db, actor.organisation_id, values["mobile"])
     candidates = find_possible_duplicates(
         db, actor, mobile=values["mobile"], full_name=values["full_name"],
         date_of_birth=values["date_of_birth"], dob_is_estimated=values["dob_is_estimated"],
@@ -872,6 +896,7 @@ def edit(db: Session, actor: Actor, patient_id: int, body: PatientEditIn) -> dic
     _check_required({**{f: getattr(patient, f) for f, _ in REQUIRED}, **values})
     mobile = values.get("mobile")
     if "mobile" in values and mobile != patient.mobile:
+        lock_mobile(db, actor.organisation_id, mobile)
         candidates = find_possible_duplicates(
             db, actor, mobile=mobile, full_name=None, date_of_birth=None, dob_is_estimated=False,
             exclude_id=patient.id,
@@ -909,7 +934,10 @@ def _slip(db: Session, actor: Actor, visit: Visit, patient: Patient) -> dict[str
         "mobile": patient.mobile,
         "visit_number": visit.visit_number,
         "visited_at": visit.visited_at,
+        # The branch's wall clock, so the printed date and time belong together whatever the
+        # browser's zone (Verify R7).
         "visit_date": _local_day(visit.visited_at, zone),
+        "visit_time": _local(visit.visited_at, zone).strftime("%H:%M"),
         "doctor": name_of(Doctor, visit.doctor_id),
         "department": name_of(Department, visit.department_id),
         "visit_type": name_of(AppointmentType, visit.appointment_type_id),
@@ -982,16 +1010,17 @@ def _event(db: Session, actor: Actor, action: str, patient: Patient, after: dict
 def close(db: Session, actor: Actor, patient_id: int, body: CloseIn) -> dict[str, Any]:
     """Close the patient as a duplicate of ``kept_patient_id`` (409 when the switch is off, the
     record is already closed or has records closed into it, or the kept patient is the same record,
-    closed, inactive or not found among the actor's clinic patients)."""
-    if not close_duplicates_on(db, actor.organisation_id):
-        raise Conflict(
-            "Closing duplicate patients is switched off in Settings.", code="close_duplicates_disabled"
-        )
+    closed, inactive or not found among the actor's clinic patients). A patient the actor cannot see
+    answers 404 whatever the switch: visibility is checked first (Verify R4)."""
     kept_id = body.kept_patient_id
     rows = _locked(db, actor, {patient_id} if kept_id is None else {patient_id, kept_id})
     patient = rows.get(patient_id)
     if patient is None:
         raise NotFound("Record not found.")
+    if not close_duplicates_on(db, actor.organisation_id):
+        raise Conflict(
+            "Closing duplicate patients is switched off in Settings.", code="close_duplicates_disabled"
+        )
     if patient.closed_into_id is not None:
         raise Conflict("This patient was closed as a duplicate.", code="patient_closed")
     check_version(patient, body.version)

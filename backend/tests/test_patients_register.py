@@ -6,7 +6,10 @@ BR-REG-006, BR-REG-008, REQ-LOC-007; tech spec #44 §Architecture registration, 
 End to end through the API. Every name, number and mobile is invented (inv#8).
 """
 
+import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -14,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.permissions import PERMISSIONS
@@ -444,6 +447,10 @@ def test_a_similar_name_with_the_same_estimated_birth_year_is_listed(
 def test_the_same_mobile_check_cannot_be_switched_off(client, db, world, admin, gender, doctor, set_setting):
     """Product Owner decision S2: always on; the setting is not read and stays Later stage."""
     assert CATALOGUE["registration.mobile_duplicate_check"].stage == "later"
+    # Its help says so, not "never blocks" (Verify R10; review #46 F6).
+    help_text = CATALOGUE["registration.mobile_duplicate_check"].help
+    assert "never blocks" not in help_text
+    assert "always runs the same-mobile check" in help_text and "not read" in help_text
     set_setting("registration.mobile_duplicate_check", "off", organisation_id=world.organisation.id)
     _patient(db, world.branches[0], "ZQX0004", "Invented Third Person", "+919000020001")
     r = _register(client, admin, _body(gender, doctor))
@@ -756,6 +763,18 @@ def test_the_op_slip_has_the_print_header_and_paper_size(
     assert slip["visit_date"] == datetime.now(ZoneInfo(world.branches[0].time_zone)).date().isoformat()
 
 
+def test_the_op_slip_gives_the_date_and_time_in_the_branch_zone(client, db, world, admin, doctor):
+    """The slip's date and time are the branch's wall clock, worked out by the server, so the printed
+    pair belongs together whatever the browser's zone (Verify R7; review #48 F2)."""
+    a1 = world.branches[0]
+    a1.time_zone = "Pacific/Kiritimati"  # UTC+14: 11:30 UTC on 16 Dec is 01:30 on 17 Dec there
+    p = _patient(db, a1, "ZQX0035", "Invented Slip Person", "+919000023501")
+    v = _visit(db, p, doctor, "ZQ-35", datetime(2026, 12, 16, 11, 30, tzinfo=UTC))
+    r = client.get(f"{API}/visits/{v.id}/slip", headers=admin)
+    assert r.status_code == 200, r.text
+    assert (r.json()["visit_date"], r.json().get("visit_time")) == ("2026-12-17", "01:30")
+
+
 # --- Permissions and isolation (AC6) --------------------------------------------------------------
 
 
@@ -822,3 +841,127 @@ def test_a_visit_of_an_outside_location_patient_has_no_slip_here(client, db, wor
     p = _patient(db, camp, "ZQX0023", "Invented Camp Person", "+919000022301")
     v = _visit(db, p, doctor, "ZQ-23", datetime.now(UTC))
     assert client.get(f"{API}/visits/{v.id}/slip", headers=admin).status_code == 404
+
+
+# --- Serialisation of concurrent saves (Verify R1; review #46 F3, #47 F1) ---------------------------
+#
+# Two requests racing each other need committed data on two connections, and every row these tests
+# use lives in the rolled-back test transaction, invisible to a second connection. So the tests
+# prove the locks are taken, and in the right order: the SQL the request sends is read with a
+# SQLAlchemy event, and the transaction-scoped advisory locks held by this backend are read from
+# pg_locks. PostgreSQL's FOR UPDATE and advisory locks then make the second request wait for the
+# first one's commit; under READ COMMITTED its next statement sees that commit.
+
+
+@contextmanager
+def _statements(engine) -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def hook(conn, cursor, statement, parameters, context, executemany) -> None:
+        seen.append(" ".join(statement.split()))
+
+    event.listen(engine, "before_cursor_execute", hook)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", hook)
+
+
+def _first(seen: list[str], pattern: str) -> int:
+    found = [i for i, statement in enumerate(seen) if re.search(pattern, statement)]
+    assert found, f"no statement matches {pattern!r}"
+    return found[0]
+
+
+def _advisory_locks(db: Session) -> int:
+    return int(
+        db.scalar(
+            text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+        )
+        or 0
+    )
+
+
+_PATIENT_LOCK = r"FROM patient .*FOR UPDATE"
+_CHARGES_READ = r"^SELECT visit\.visited_at, visit\.consultation_fee_due"
+_DUPLICATE_BY_MOBILE = r"FROM patient .*patient\.mobile = "
+
+
+def test_opening_a_visit_locks_the_patient_before_it_is_checked_and_charged(
+    client, engine, db, world, admin, doctor
+):
+    p = _patient(db, world.branches[0], "ZQX0031", "Invented Lock Person", "+919000023101")
+    with _statements(engine) as seen:
+        _ok(
+            client.post(
+                f"{PATIENTS}/{p.id}/visits", json={"doctor_id": doctor.id}, headers={**admin, **_key()}
+            )
+        )
+    lock = _first(seen, _PATIENT_LOCK)
+    assert lock < _first(seen, _CHARGES_READ) < _first(seen, r"^INSERT INTO visit ")
+    assert "WHERE patient.id = " in seen[lock] or "patient.id IN" in seen[lock]
+
+
+def test_registration_holds_a_lock_on_the_organisation_and_mobile_before_the_duplicate_check(
+    client, engine, db, world, admin, gender, doctor
+):
+    assert _advisory_locks(db) == 0
+    with _statements(engine) as seen:
+        _ok(_register(client, admin, _body(gender, doctor, mobile="9000023201")))
+    assert _first(seen, r"pg_advisory_xact_lock") < _first(seen, _DUPLICATE_BY_MOBILE)
+    assert _first(seen, _DUPLICATE_BY_MOBILE) < _first(seen, r"^INSERT INTO patient ")
+    assert _advisory_locks(db) == 1
+    # Another mobile is another lock; the same mobile again (confirmed as new) is the same lock.
+    _ok(
+        _register(
+            client,
+            admin,
+            _body(
+                gender,
+                doctor,
+                full_name="Invented Other Name",
+                mobile="9000023202",
+                date_of_birth="1970-02-02",
+            ),
+        )
+    )
+    assert _advisory_locks(db) == 2
+    again = _body(gender, doctor, full_name="Invented Third Name", mobile="+91 90000 23201", confirm_new=True)
+    _ok(_register(client, admin, again))
+    assert _advisory_locks(db) == 2
+
+
+def test_an_edit_takes_the_mobile_lock_only_when_the_mobile_changes(client, engine, db, world, admin, gender):
+    p = _patient(
+        db, world.branches[0], "ZQX0033", "Invented Edit Lock", "+919000023301",
+        gender_id=gender.id, date_of_birth=date(1990, 1, 1),
+    )  # fmt: skip
+    r = client.patch(f"{PATIENTS}/{p.id}", json={"version": 1, "mobile": "9000023301"}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert _advisory_locks(db) == 0
+    with _statements(engine) as seen:
+        r = client.patch(
+            f"{PATIENTS}/{p.id}", json={"version": r.json()["version"], "mobile": "9000023302"}, headers=admin
+        )
+    assert r.status_code == 200, r.text
+    assert _first(seen, r"pg_advisory_xact_lock") < _first(seen, _DUPLICATE_BY_MOBILE)
+    assert _advisory_locks(db) == 1
+
+
+def test_a_database_refusal_other_than_a_clash_answers_422_with_no_field(db, world, doctor):
+    """A check the database refuses (here a negative charge) answers 422 ``invalid_value`` whose field
+    is null, the error shape's "no field", never an empty string (Verify R3; review #46 F5)."""
+    from app.core.errors import AppError, Conflict
+
+    p = _patient(db, world.branches[0], "ZQX0034", "Invented Check Person", "+919000023401")
+    db.add(
+        Visit(
+            organisation_id=p.organisation_id, branch_id=p.branch_id, patient_id=p.id,
+            visit_number="ZQ-34", visited_at=datetime.now(UTC), doctor_id=doctor.id,
+            consultation_fee_due=Decimal("-1.00"),
+        )
+    )  # fmt: skip
+    with pytest.raises(AppError) as caught:
+        service._flush(db, Conflict("clash", code="visit_number_in_use"))
+    assert (caught.value.status_code, caught.value.code) == (422, "invalid_value")
+    assert caught.value.field is None

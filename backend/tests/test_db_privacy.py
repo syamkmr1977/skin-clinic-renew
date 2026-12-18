@@ -86,3 +86,57 @@ def test_a_database_error_in_a_request_logs_no_parameter_value(app, db, world, c
     for secret in ("Zephyrine", "Quillfeather", "9000077123"):
         assert secret not in logged, secret
         assert secret not in r.text, secret
+
+
+# A message the database server writes itself can quote a value: the DETAIL of a unique violation
+# and a failed cast both repeat it, and hide_parameters does not reach them. For any database error
+# the handler logs only the error's class and its SQLSTATE (Verify R2; review #45 F1 residual).
+SERVER_QUOTED = "Xanthorpe Vellacourt 9000077456"
+_UNIQUE = (
+    "CREATE TEMP TABLE privacy_probe (value text UNIQUE) ON COMMIT DROP",
+    "INSERT INTO privacy_probe (value) VALUES (:value)",
+    "INSERT INTO privacy_probe (value) VALUES (:value)",
+)
+_CAST = ("SELECT CAST(:value AS integer)",)
+
+
+@pytest.mark.parametrize(
+    ("statements", "names", "sqlstate"),
+    [
+        (_UNIQUE, ("IntegrityError", "UniqueViolation"), "23505"),
+        (_CAST, ("DataError", "InvalidTextRepresentation"), "22P02"),
+    ],
+    ids=["unique-violation-detail", "failed-cast"],
+)
+def test_a_server_message_that_quotes_a_value_is_never_logged(
+    app, db, world, caplog, monkeypatch, statements, names, sqlstate
+):
+    from app.modules.patients import service
+
+    def failing_search(db_, actor=None, **_):
+        for statement in statements:
+            db_.execute(text(statement), {"value": SERVER_QUOTED})
+
+    # The server really quotes the value: without the handler's care it would reach the log.
+    with pytest.raises(DBAPIError) as caught, db.begin_nested():
+        failing_search(db)
+    assert "Xanthorpe" in str(caught.value)
+
+    monkeypatch.setattr(service, "search", failing_search)
+    for name in ("app.request", "app.errors"):
+        monkeypatch.setattr(logging.getLogger(name), "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    with TestClient(app, base_url="http://testserver", raise_server_exceptions=False) as client:
+        headers = sign_in(client, world.users["admin"].username)
+        r = client.post("/api/v1/patients/search", json={"q": "invented"}, headers=headers)
+    assert r.status_code == 500 and r.json()["error"]["code"] == "server_error"
+    errors = [rec for rec in caplog.records if rec.name == "app.errors"]
+    assert errors, "the error handler logged nothing"
+    logged = caplog.text + " ".join(str(rec.args) + str(rec.exc_info) for rec in caplog.records)
+    for secret in ("Xanthorpe", "Vellacourt", "9000077456"):
+        assert secret not in logged, secret
+        assert secret not in r.text, secret
+    handler_lines = " ".join(rec.getMessage() for rec in errors)
+    for name in names:
+        assert name in handler_lines, name
+    assert sqlstate in handler_lines

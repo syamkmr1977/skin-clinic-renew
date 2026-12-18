@@ -127,7 +127,9 @@ export type Slip = Charges & {
   mobile: string | null
   visit_number: string
   visited_at: string
+  /** The visit's date and time (24-hour "HH:MM") on the branch's clock, worked out by the server. */
   visit_date: string
+  visit_time: string
   doctor: string | null
   department: string | null
   visit_type: string | null

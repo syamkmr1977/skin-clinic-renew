@@ -94,14 +94,15 @@ export function PatientSummary({ patientId, onOpen }: { patientId: number; onOpe
   )
 }
 
-/** Where a closed record points. A user who cannot see the kept patient's branch gets no link from
- *  the server, so the note says only that it was closed elsewhere (review #47 F3). */
+/** Where a closed record points. When the server sends no link the kept record is not open to this
+ *  user, for whatever reason (another branch, inactive, an outside location), so the note does not
+ *  guess one (review #47 F3, Verify R8). */
 function ClosedNote({ p }: { p: PatientDetails }) {
   return (
     <Note tone="info">
       {p.closed_into
         ? `Closed as a duplicate of ${p.closed_into.full_name} (${p.closed_into.patient_number}).`
-        : 'Closed as a duplicate of a patient at another branch.'}
+        : 'Closed as a duplicate of a record you cannot open here.'}
       {p.closed_reason ? ` Reason: ${p.closed_reason}.` : ''} It stays readable but takes no new visits or edits.
     </Note>
   )
@@ -109,14 +110,26 @@ function ClosedNote({ p }: { p: PatientDetails }) {
 
 function Documents({ patientId, documents }: { patientId: number; documents: PatientDetails['documents'] }) {
   const [error, setError] = useState<string | null>(null)
+  // A window opened after an awaited request is blocked as a pop-up, so it opens at the click, cut
+  // off from this page, and is sent to the signed link when that arrives (Verify R9).
   const open = useMutation({
-    mutationFn: (id: number) => api<{ url: string }>(`/patients/${patientId}/documents/${id}/link`),
-    onSuccess: (link) => {
+    mutationFn: ({ id }: { id: number; win: Window | null }) =>
+      api<{ url: string }>(`/patients/${patientId}/documents/${id}/link`),
+    onSuccess: (link, { win }) => {
       setError(null)
-      window.open(link.url, '_blank', 'noopener')
+      if (win) win.location.href = link.url
+      else window.open(link.url, '_blank', 'noopener')
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : String(err)),
+    onError: (err, { win }) => {
+      win?.close()
+      setError(err instanceof ApiError ? err.message : String(err))
+    },
   })
+  const openDocument = (id: number) => {
+    const win = window.open('', '_blank')
+    if (win) win.opener = null
+    open.mutate({ id, win })
+  }
   return (
     <section aria-label="Documents" className="flex flex-col gap-1.5">
       <h3>Documents</h3>
@@ -134,7 +147,7 @@ function Documents({ patientId, documents }: { patientId: number; documents: Pat
                     .filter(Boolean)
                     .join(' · ')}
                 </Hint>
-                <Button size="sm" aria-label={`Open ${title}`} busy={open.isPending && open.variables === d.id} onClick={() => open.mutate(d.id)}>
+                <Button size="sm" aria-label={`Open ${title}`} busy={open.isPending && open.variables?.id === d.id} onClick={() => openDocument(d.id)}>
                   Open
                 </Button>
               </li>
