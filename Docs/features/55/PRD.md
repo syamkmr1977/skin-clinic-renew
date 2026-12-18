@@ -88,9 +88,12 @@ reception. Every booking, move, cancellation, arrival and overbooking is in the 
 11. **Taken slot and overbooking (T04; REQ-APT-010, D-08, AC-APT-01).** A slot that already holds a
     Scheduled or Arrived appointment of that doctor shows **Slot taken** and is refused. When the
     setting `appointments.overbooking` is on (default off) and the user holds the permission
-    `appointments.overbook`, the user may add one more patient to the taken slot. The screen warns
-    first, the event notes it as overbooked, and the audit history holds a dedicated overbooking
-    entry. A user without the permission is refused whatever the setting says; the setting off
+    `appointments.overbook`, the user may add patients to the taken slot, up to the setting
+    `appointments.overbook_max_per_slot` extra patients per slot (organisation scope, whole number,
+    default 1, range 1 to 5; Product Owner decision, 2026-12-18). Each extra patient gets a warning
+    first, the `overbooked` flag, a note on the event, and a dedicated overbooking entry in the audit
+    history. Beyond the cap the answer is `overbook_limit`. The cap is checked under the same
+    doctor-day lock as the booking itself (requirement 23). A user without the permission is refused whatever the setting says; the setting off
     refuses everyone. Two bookings made at once for the last free slot give one booking and one
     "Slot taken" (inv#11).
 12. **Arrival opens the visit (T02; REQ-APT-005, BR-APT-015, AC-APT-02).** Marking a Scheduled
@@ -118,7 +121,10 @@ reception. Every booking, move, cancellation, arrival and overbooking is in the 
     that day at that branch. The job runs once per cut-off: running it twice, or two copies of it
     at once, marks each appointment once and writes one event (inv#11). It uses the branch's time
     zone, is audited as a system action, and its result is the missed list on Reception ›
-    Appointments (patient, doctor, date and time, with Rebook and Cancel). The job needs no
+    Appointments (patient, doctor, date and time, with **Close** and **Rebook**). Close needs a reason; the status stays Missed, a `missed_closed`
+    status event is recorded and the item leaves the list. Rebook makes a new booking linked to
+    the missed one. The list never offers Cancel: a missed appointment cannot be cancelled
+    (requirement 6). The job needs no
     external service and is started the way F-01's backup is: a command on the command line that a
     scheduler calls; the exact scheduler is decided in the tech spec.
 16. **Clinic branches only (T02; REQ-APT-001; decided in definition).** Appointments are made only
@@ -136,7 +142,8 @@ reception. Every booking, move, cancellation, arrival and overbooking is in the 
 19. **Settings (T01, T03, T04; REQ-APT-009, REQ-APT-010, REQ-APT-011).** `appointments.slot_minutes`,
     `appointments.overbooking` and `appointments.missed_cutoff` move from Later stage to built, in
     the Appointments area, with the missed-cut-off choice described in requirement 15 (the exact
-    setting shape is a tech spec item). All are read only through `get_setting` (inv#16). No new
+    setting shape is a tech spec item). One new setting is added, `appointments.overbook_max_per_slot`
+    (requirement 11). All are read only through `get_setting` (inv#16). No new
     switch to turn appointments off is added unless the tech spec finds a feature the current
     application lacks; where one is needed (for example holidays and leave) it follows the
     CLAUDE.md rule.
@@ -156,7 +163,9 @@ reception. Every booking, move, cancellation, arrival and overbooking is in the 
     column, Procedure staff), `appointments.manage` (book, move, cancel, mark arrived: Organisation
     admin, Reception), `appointments.overbook` (Organisation admin, Manager, and Reception only if the
     administrator grants it), `appointments.schedule.manage` (holidays and leave: Organisation admin,
-    Manager). Defaults follow §3 (Appointments: Admin F, Manager V, Reception F, Doctor V own, Procedure
+    Manager), `appointments.view_all` (see every doctor's column: Organisation admin, Manager,
+    Reception and Procedure staff by default, and grantable to any doctor; a user without it sees
+    only the doctor linked to their own account). Defaults follow §3 (Appointments: Admin F, Manager V, Reception F, Doctor V own, Procedure
     staff V) and the administrator can change any role. Every route declares one rule. Every query
     is scoped to the organisation and the user's branches; a record of another organisation or branch
     answers not found. Reading a patient through an appointment follows `patients.view`.
@@ -218,6 +227,7 @@ Decided with the Product Owner in definition (2026-12-18) and folded into the re
 | The task says "day and week calendar"; the prototype has only the day view. Build the week view? | Day view only | Day view only; week view not built. Requirement 20 (Product Owner, 2026-12-18) |
 | REQ-APT-001 allows booking "by branch or location". F-06 refuses visits at outside locations. | Clinic branches only | Clinic branches only. Requirement 16 (Product Owner, 2026-12-18) |
 | Who sees which doctors' appointments? (decided at the tech spec) | A fifth permission `appointments.view_all` for everyone except doctors; a doctor without it sees only their own appointments | Doctors see their own column; `appointments.view_all` held by admin, manager, reception and procedure staff, grantable to any doctor (Product Owner, 2026-12-18) |
+| How many extra patients may be added to a taken slot when overbooking is allowed? (decided at the planning review) | One more, as the first PRD draft said; or no cap | A cap from Settings: `appointments.overbook_max_per_slot`, default 1, range 1 to 5; beyond it `overbook_limit` (Product Owner, 2026-12-18) |
 | The missed list offered "Cancel" while a missed appointment cannot be cancelled. What does the list offer? (decided at the tech spec) | "Close" with a reason (stays Missed, records an event, leaves the list) and "Rebook" (a new booking linked to it) | Close with reason, and Rebook. A missed appointment is never cancelled (Product Owner, 2026-12-18) |
 
 Inferred from the Master PRD and the repository, not asked, and open to correction at plan review:
