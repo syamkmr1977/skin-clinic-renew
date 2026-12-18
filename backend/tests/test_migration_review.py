@@ -93,7 +93,7 @@ def _sign(client, headers, run_id, key=None, version="current") -> Any:
     return client.post(f"{API}/review/sign-off", json=body, headers={**headers, **(key or _key())})
 
 
-def _complete(client, headers, db, world) -> None:
+def _complete(client, headers, db, world, *, categories: bool = True) -> None:
     """Resolve what keeps the review open: every value map without a target is marked as not a
     value, a treatment without a category gets one and a money entry stops counting as a treatment."""
     for kind in _review(client, headers)["value_maps"]:
@@ -120,7 +120,7 @@ def _complete(client, headers, db, world) -> None:
         )
     )
     for p in db.scalars(select(ProcedureMaster).where(ProcedureMaster.organisation_id == org)):
-        if p.treatment_category_id is None:
+        if categories and p.treatment_category_id is None:
             p.treatment_category_id = peels.id
         if p.treatment_category_id == money.id:
             p.is_clinical = False
@@ -627,3 +627,51 @@ def test_a_series_or_role_left_as_not_a_value_keeps_the_review_open(client, admi
     r = _sign(client, admin, run.id)
     assert r.status_code == 409 and r.json()["error"]["code"] == "review_incomplete"
     assert _active_signoffs(db, world) == []
+
+
+# --- Verify R2: a reviewed treatment-category map fills the treatment's category ---------------------
+
+
+def test_a_reviewed_category_map_counts_as_the_treatments_category(client, admin, db, world, source):
+    run = _run(db, world, source)
+    before = _review(client, admin)
+    fields = {f["field"]: f for f in {m["key"]: m for m in before["masters"]}["treatments"]["added_fields"]}
+    missing = fields["treatment_category_id"]["missing"]
+    assert any(
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in before["to_fill"]
+    )
+    peels = db.scalar(
+        select(TreatmentCategory).where(
+            TreatmentCategory.organisation_id == world.organisation.id, TreatmentCategory.name == "Peels"
+        )
+    )
+    mystery = _item(client, admin, "treatment_category", "invented mystery service")
+    assert mystery["target_id"] is None
+    r = _patch(client, admin, mystery["id"], {"target_id": peels.id, "version": mystery["version"]})
+    assert r.status_code == 200, r.text
+    after = _review(client, admin)
+    fields = {f["field"]: f for f in {m["key"]: m for m in after["masters"]}["treatments"]["added_fields"]}
+    assert fields["treatment_category_id"]["missing"] == missing - 1
+    assert not any(
+        t["name"] == "Invented Mystery Service" and t["field"] == "treatment_category_id" for t in after["to_fill"]
+    )
+    assert after["signoff"]["open"]["required_fields"] == before["signoff"]["open"]["required_fields"] - 1
+    # The treatment itself is not changed until a run applies the map; the review still signs off.
+    row = db.scalar(select(ProcedureMaster).where(ProcedureMaster.name == "Invented Mystery Service"))
+    assert row.treatment_category_id is None
+    _complete_without_categories(client, admin, db, world)
+    assert _review(client, admin)["signoff"]["complete"]
+    assert _sign(client, admin, run.id).status_code == 201
+
+
+def _complete_without_categories(client, headers, db, world) -> None:
+    """``_complete``, but each treatment without a category is answered on its category map."""
+    org = world.organisation.id
+    peels = db.scalar(
+        select(TreatmentCategory).where(TreatmentCategory.organisation_id == org, TreatmentCategory.name == "Peels")
+    )
+    for item in _maps(client, headers, "treatment_category")["items"]:
+        if item["target_id"] is None and not item["not_a_value"]:
+            r = _patch(client, headers, item["id"], {"target_id": peels.id, "version": item["version"]})
+            assert r.status_code == 200, r.text
+    _complete(client, headers, db, world, categories=False)
