@@ -952,6 +952,17 @@ ROUTES = (
     ("PATCH", "/appointments/leave/{l}", {"reason": "Invented", "version": 1}),
     ("POST", "/appointments/leave/{l}/deactivate", {"version": 1}),
     ("POST", "/appointments/leave/{l}/reactivate", {"version": 1}),
+    # F-08-T2: booking, reschedule, cancel, arrival and the Arrived today list.
+    (
+        "POST",
+        "/appointments",
+        {"patient_id": "{p}", "doctor_id": "{d}", "date": "{mon}", "start_time": "09:00", "source": "phone"},
+    ),
+    ("GET", "/appointments/{a}", None),
+    ("POST", "/appointments/{a}/reschedule", {"date": "{mon}", "start_time": "09:30", "version": 1}),
+    ("POST", "/appointments/{a}/cancel", {"reason": "Invented", "version": 1}),
+    ("POST", "/appointments/{a}/arrive", {}),
+    ("GET", "/appointments/arrived", None),
 )
 READS = {"GET"}
 
@@ -959,7 +970,7 @@ READS = {"GET"}
 def _fill(value: Any, ids: dict[str, Any]) -> Any:
     if isinstance(value, str):
         filled = value.format(**ids)
-        return int(filled) if value in ("{d}",) else filled
+        return int(filled) if value in ("{d}", "{p}") else filled
     if isinstance(value, dict):
         return {k: _fill(v, ids) for k, v in value.items()}
     return value
@@ -968,7 +979,11 @@ def _fill(value: Any, ids: dict[str, Any]) -> Any:
 def test_every_route_without_its_permission_answers_forbidden(db, scene):
     holiday = _ok(_holiday(scene, MON), 201)["holiday"]
     leave = _ok(_leave(scene, {"doctor_id": scene.d1.id, "date_from": TUE.isoformat()}), 201)["leave"]
-    ids = {"d": scene.d1.id, "mon": MON.isoformat(), "h": holiday["id"], "l": leave["id"]}
+    booked = _appointment(db, scene.patient, scene.d1, MON, time(10))
+    ids = {
+        "d": scene.d1.id, "mon": MON.isoformat(), "h": holiday["id"], "l": leave["id"], "a": booked.id,
+        "p": scene.other.id,
+    }  # fmt: skip
     # The front desk role holds nothing; a viewer holds only appointments.view.
     nobody = sign_in(scene.client, scene.world.users[f"desk_{scene.a1.code}"].username)
     viewer_role = Synthetic(db, seed=562).role(
@@ -995,7 +1010,14 @@ def test_every_route_without_its_permission_answers_forbidden(db, scene):
         for m in ctx.original_route.methods
     }
     covered = {
-        (m, API + p.split("?")[0].replace("{h}", "{holiday_id}").replace("{l}", "{leave_id}"))
+        (
+            m,
+            API
+            + p.split("?")[0]
+            .replace("{h}", "{holiday_id}")
+            .replace("{l}", "{leave_id}")
+            .replace("{a}", "{appointment_id}"),
+        )
         for m, p, _ in ROUTES
     }
     assert routes == covered, routes ^ covered

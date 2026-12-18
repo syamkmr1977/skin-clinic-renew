@@ -16,6 +16,7 @@ leave with their clashes, and the Needs attention list (PRD #55 req. 1 to 4, 16,
 
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -24,19 +25,43 @@ from sqlalchemy import ColumnElement, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, Conflict, NotFound
+from app.core.errors import AppError, Conflict, Forbidden, NotFound
 from app.core.request_context import Actor
 from app.core.scoping import scoped
 from app.core.versioning import check_version
 from app.modules.access.models import AppUser
 from app.modules.appointments import rules
-from app.modules.appointments.models import CANCELLED, HOLDING, SCHEDULED, Appointment, DoctorLeave, Holiday
-from app.modules.appointments.schemas import HolidayEditIn, HolidayIn, LeaveEditIn, LeaveIn
+from app.modules.appointments.models import (
+    ARRIVED,
+    CANCELLED,
+    COMPLETED,
+    HOLDING,
+    SCHEDULED,
+    SOURCES,
+    Appointment,
+    AppointmentStatusEvent,
+    DoctorLeave,
+    Holiday,
+)
+from app.modules.appointments.schemas import (
+    AppointmentIn,
+    ArriveIn,
+    CancelIn,
+    HolidayEditIn,
+    HolidayIn,
+    LeaveEditIn,
+    LeaveIn,
+    RescheduleIn,
+)
+from app.modules.audit.service import record_event
 from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import AppointmentType
+from app.modules.notifications.service import notify
 from app.modules.org.models import Branch
-from app.modules.patients.models import Patient
-from app.modules.patients.service import branch_zone
+from app.modules.patients import service as patients
+from app.modules.patients.models import Patient, Visit
+from app.modules.patients.schemas import PatientFields, VisitIn
+from app.modules.patients.service import branch_today, branch_zone
 from app.modules.settings.service import get_setting
 
 CLINIC = "clinic"
@@ -62,11 +87,35 @@ def _hhmm(at: time | None) -> str | None:
     return None if at is None else at.strftime("%H:%M")
 
 
-def _lock(db: Session, *parts: object) -> None:
+def _lock(db: Session, *parts: object, shared: bool = False) -> None:
     """A transaction lock on a key worked out here, so no value is sent to the database as text
-    (as ``patients.service.lock_mobile``). Released at commit or rollback."""
+    (as ``patients.service.lock_mobile``). Released at commit or rollback. A shared lock waits only
+    for the exclusive one on the same key."""
     digest = hashlib.blake2b(":".join(map(str, parts)).encode(), digest_size=8).digest()
-    db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest, "big", signed=True))))
+    key = int.from_bytes(digest, "big", signed=True)
+    take = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
+    db.execute(select(take(key)))
+
+
+def _lock_doctor_day(db: Session, organisation_id: int, doctor_id: int, day: date) -> None:
+    """The lock every booking and reschedule takes for a doctor's day, so two of them on one day run
+    one after the other (PRD req. 11, 23)."""
+    _lock(db, "appointment.doctor_day", organisation_id, doctor_id, day)
+
+
+def _lock_doctor_leave(
+    db: Session, organisation_id: int, doctor_id: int, branch_id: int, *, shared: bool
+) -> None:
+    """A leave save holds this key alone; bookings and reschedules share it, so a leave saved while a
+    booking is in progress waits for it and lists it among its clashes. One lock per save, whatever
+    the leave's length (review #57 F1)."""
+    _lock(db, "doctor_leave", organisation_id, doctor_id, branch_id, shared=shared)
+
+
+def _lock_holiday_date(db: Session, organisation_id: int, branch_id: int, day: date, *, shared: bool) -> None:
+    """A holiday save holds this key alone; bookings share it, so a holiday saved while a booking is
+    in progress waits for it and lists it among its clashes."""
+    _lock(db, "holiday", organisation_id, branch_id, day, shared=shared)
 
 
 def _flush(db: Session, conflict: AppError) -> None:
@@ -316,14 +365,16 @@ def _slot_rows(
     holidays: Sequence[rules.HolidayPeriod],
     leave: Sequence[rules.LeavePeriod],
 ) -> list[dict[str, Any]]:
-    """A doctor's slots on ``day`` with their state: blocked (holiday, leave) first, then taken (it
-    holds a Scheduled or Arrived appointment), then past, else free. Every slot lists the holding
-    appointments that start in it."""
+    """A doctor's slots on ``day`` with their state: blocked (holiday, leave) first, then taken (a
+    Scheduled or Arrived appointment overlaps it, also one that started in an earlier slot: T1 review
+    F1), then past, else free. Every slot lists the holding appointments that overlap it."""
     out = []
     for slot in rules.slots_for(timings, day, default_minutes, doctor_minutes=doctor.slot_minutes):
         begin = rules.moment(day, slot.start, zone)
         end = rules.slot_end(day, slot, zone)
-        inside = [a.id for a in holding if a.doctor_id == doctor.id and begin <= a.starts_at < end]
+        inside = [
+            a.id for a in holding if a.doctor_id == doctor.id and a.starts_at < end and a.ends_at > begin
+        ]
         block = rules.blocked_by(doctor.id, day, slot.start, slot.end, holidays, leave)
         if block is not None:
             state: str = block.kind
@@ -619,7 +670,7 @@ def _holiday_saved(
         for field, value in (values or {}).items():
             setattr(row, field, value)
         db.add(row)
-        _lock(db, "holiday", actor.organisation_id, row.branch_id, row.holiday_date)
+        _lock_holiday_date(db, actor.organisation_id, row.branch_id, row.holiday_date, shared=False)
         if row.is_active:
             _check_free_date(db, row)
         _flush(db, _holiday_exists())
@@ -743,9 +794,11 @@ def _leave_saved(
         _check_leave_values(row)
         db.add(row)
         if row.is_active:
-            # Saves for one doctor and branch run one after the other, so two overlapping leaves
-            # saved at once cannot both pass the check.
-            _lock(db, "doctor_leave", row.organisation_id, row.doctor_id, row.branch_id)
+            # One key per doctor and branch, held alone: two overlapping leaves saved at once cannot
+            # both pass the check, and a booking in progress for this doctor at this branch (which
+            # shares the key) is finished first and listed in the clashes (T1 review F2). One lock
+            # whatever the leave's length (review #57 F1).
+            _lock_doctor_leave(db, row.organisation_id, row.doctor_id, row.branch_id, shared=False)
             _check_no_overlap(db, row)
         _flush(db, _invalid("A value is not valid for this record.", "invalid_value", None))
 
@@ -807,3 +860,508 @@ def set_leave_active(
     row = _leave_for(db, actor, leave_id)
     check_version(row, version)
     return _leave_saved(db, actor, row, {"is_active": active})
+
+
+# --- Booking, reschedule, cancel and arrival (F-08-T2; PRD #55 req. 5 to 14, 16 to 18, 22, 23) ------
+#
+# Writes run in the caller's transaction (``run_once`` or the route commits) inside a savepoint, so a
+# refusal changes nothing and gives back any number it took (inv#17). Every booking and reschedule
+# takes the doctor-day lock before its slot check, so two of them on one doctor's day run one after
+# the other; the partial unique index is the backstop (inv#11).
+
+PATIENTS_MANAGE = "patients.manage"
+OVERBOOK = "appointments.overbook"
+OVERBOOK_SETTING = "appointments.overbooking"
+OVERBOOK_CAP_SETTING = "appointments.overbook_max_per_slot"
+OVERBOOKED_EVENT = "appointment_overbooked"
+CONSULTATION = "consultation"  # the locked appointment type (F-04, inv#19)
+PATIENT_ARRIVED = "patient_arrived"
+ARRIVED_LINK = "/reception/appointments?tab=arrived"
+SLOT_TAKEN = "Slot taken"
+SWITCH_BRANCH = "Switch to the appointment's branch to mark arrival"
+SEEN = (ARRIVED, COMPLETED)  # arrived appointments, also once F-09 completes them
+
+
+@dataclass(frozen=True)
+class _Booked:
+    """The slot a booking or reschedule takes, worked out under the doctor-day lock."""
+
+    day: date
+    starts_at: datetime
+    ends_at: datetime
+    overbooked: bool
+    holder_ids: list[int]
+
+
+def _slot_taken(can_overbook: bool) -> Conflict:
+    return Conflict(SLOT_TAKEN, code="slot_taken", details={"can_overbook": can_overbook})
+
+
+def _appointment_type(db: Session, actor: Actor, type_id: int | None) -> int:
+    """An active appointment type of the organisation; by default the locked Consultation."""
+    query = select(AppointmentType.id).where(
+        AppointmentType.organisation_id == actor.organisation_id, AppointmentType.is_active.is_(True)
+    )
+    if type_id is None:
+        found = db.scalar(query.where(AppointmentType.system_code == CONSULTATION))
+        if found is None:
+            raise _required("appointment_type_id", "Appointment type")
+        return int(found)
+    if db.scalar(query.where(AppointmentType.id == type_id)) is None:
+        raise _invalid("Choose an appointment type from the list.", "invalid_value", "appointment_type_id")
+    return type_id
+
+
+def _source(value: str | None) -> str:
+    source = (value or "").strip()
+    if not source:
+        raise _required("source", "Source")
+    if source not in SOURCES:
+        raise _invalid("Choose a source from the list.", "invalid_value", "source")
+    return source
+
+
+def _take_slot(
+    db: Session,
+    actor: Actor,
+    branch: Branch,
+    doctor: Doctor,
+    day: date | None,
+    start: time | None,
+    *,
+    overbook: bool,
+    exclude_id: int | None = None,
+) -> _Booked:
+    """Booking checks 6 (tech spec #55): under the doctor-day lock, the time must start a slot of the
+    doctor's timing, not be past, not be blocked, and not be taken unless the actor may overbook it
+    and the slot is below the cap."""
+    if day is None:
+        raise _required("date", "Date")
+    if start is None:
+        raise _required("start_time", "Time")
+    org = actor.organisation_id
+    zone = branch_zone(db, org, branch.id)
+    _lock_doctor_day(db, org, doctor.id, day)
+    _lock_holiday_date(db, org, branch.id, day, shared=True)
+    _lock_doctor_leave(db, org, doctor.id, branch.id, shared=True)
+    timings = _timings(db, actor, branch.id, [doctor.id])[doctor.id]
+    offered = rules.slots_for(timings, day, _slot_minutes(db, org), doctor_minutes=doctor.slot_minutes)
+    slot = next((s for s in offered if s.start == start), None)
+    if slot is None:
+        raise _invalid("This time is not a slot of the doctor's timing.", "not_a_slot", "start_time")
+    if rules.is_past(day, slot, zone, _now()):
+        raise _invalid("This time has already passed.", "time_past", "start_time")
+    leave = [_period(r) for r in _leave_rows(db, actor, branch.id, day, day, {doctor.id})]
+    block = rules.blocked_by(
+        doctor.id, day, slot.start, slot.end, _holidays(db, actor, branch.id, day, day), leave
+    )
+    if block is not None:
+        raise AppError(
+            "This time is blocked by a clinic holiday or the doctor's leave.",
+            code="slot_blocked",
+            status_code=422,
+            field="start_time",
+            details={"kind": block.kind, "id": block.id},
+        )
+    begins = rules.moment(day, slot.start, zone)
+    ends = rules.slot_end(day, slot, zone)
+    # Any Scheduled or Arrived appointment of the doctor overlapping the slot holds it, whatever the
+    # branch (one doctor cannot be in two places), also one that started in an earlier slot.
+    query = select(Appointment).where(
+        Appointment.organisation_id == org,
+        Appointment.doctor_id == doctor.id,
+        Appointment.status.in_(HOLDING),
+        Appointment.is_active.is_(True),
+        Appointment.starts_at < ends,
+        Appointment.ends_at > begins,
+    )
+    if exclude_id is not None:
+        query = query.where(Appointment.id != exclude_id)
+    holders = db.scalars(query.order_by(Appointment.id)).all()
+    if not holders:
+        return _Booked(day, begins, ends, False, [])
+    allowed = bool(get_setting(OVERBOOK_SETTING, organisation_id=org, db=db)) and actor.can(OVERBOOK)
+    cap = int(get_setting(OVERBOOK_CAP_SETTING, organisation_id=org, db=db))
+    extra = sum(1 for h in holders if h.overbooked)
+    if not (overbook and allowed):
+        raise _slot_taken(allowed and extra < cap)
+    if extra >= cap:
+        raise Conflict(
+            "No more patients can be added to this slot", code="overbook_limit", details={"limit": cap}
+        )
+    return _Booked(day, begins, ends, True, [h.id for h in holders])
+
+
+def _event(db: Session, actor: Actor, row: Appointment, kind: str, **values: Any) -> None:
+    db.add(
+        AppointmentStatusEvent(
+            organisation_id=row.organisation_id,
+            branch_id=row.branch_id,
+            appointment_id=row.id,
+            kind=kind,
+            at=_now(),
+            user_id=actor.user_id,
+            **values,
+        )
+    )
+    db.flush()
+
+
+def _overbooked_event(db: Session, actor: Actor, row: Appointment, taken: _Booked) -> None:
+    """The dedicated audit event of an overbooking: ids and times only, never a name (inv#6, inv#21)."""
+    record_event(
+        db,
+        OVERBOOKED_EVENT,
+        organisation_id=row.organisation_id,
+        user_id=actor.user_id,
+        branch_id=row.branch_id,
+        table_name="appointment",
+        record_id=row.id,
+        ip_address=actor.ip_address,
+        after={
+            "appointment_id": row.id,
+            "doctor_id": row.doctor_id,
+            "starts_at": row.starts_at.isoformat(),
+            "holder_ids": taken.holder_ids,
+        },
+    )
+
+
+def _out(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
+    zone = branch_zone(db, actor.organisation_id, row.branch_id)
+    out = _appointment_rows(db, actor, [row], zone)[0]
+    out.update({"visit_id": row.visit_id, "arrived_at": row.arrived_at, "journey_id": row.journey_id})
+    return out
+
+
+def _new_patient_values(
+    db: Session, actor: Actor, branch: Branch, fields: PatientFields
+) -> tuple[dict[str, Any], date]:
+    """F-06's own checks of a new patient's fields; a refused field is named under ``new_patient``."""
+    if not actor.can(PATIENTS_MANAGE):
+        raise Forbidden("You do not have permission to register a patient.")
+    try:
+        return patients.prepare_patient(db, actor, branch, fields.model_dump(exclude={"confirm_new"}))
+    except AppError as exc:
+        if exc.field:
+            exc.field = f"new_patient.{exc.field}"
+        raise
+
+
+def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
+    """Book an existing or a new patient into a slot (with ``arrive``: and mark arrival); 201
+    ``{appointment, visit, slip, patient}``. The patient and the appointment are saved together or
+    not at all, so a refused booking takes no patient number (PRD req. 5, 17; inv#17)."""
+    branch = diary_branch(db, actor, body.branch_id)
+    if body.patient_id is not None and body.new_patient is not None:
+        raise _invalid(
+            "Choose an existing patient or enter a new one, not both.", "invalid_value", "new_patient"
+        )
+    patient: Patient | None = None
+    prepared: tuple[dict[str, Any], date] | None = None
+    if body.new_patient is not None:
+        prepared = _new_patient_values(db, actor, branch, body.new_patient)
+    elif body.patient_id is not None:
+        patient = patients.get_visible(db, actor, body.patient_id)
+        patients.check_open(patient)
+    else:
+        raise _required("patient_id", "Patient")
+    if body.doctor_id is None:
+        raise _required("doctor_id", "Doctor")
+    doctor = doctor_at(db, actor, branch, body.doctor_id)
+    type_id = _appointment_type(db, actor, body.appointment_type_id)
+    source = _source(body.source)
+    if body.arrive:
+        if body.date is not None and body.date != branch_today(db, actor.organisation_id, branch.id):
+            raise _invalid("Book and arrive is for today only.", "arrive_today_only", "date")
+        if branch.id != actor.active_branch_id:
+            raise Conflict(SWITCH_BRANCH, code="switch_branch")
+    with db.begin_nested():
+        taken = _take_slot(db, actor, branch, doctor, body.date, body.start_time, overbook=body.overbook)
+        if prepared is not None and body.new_patient is not None:
+            values, today = prepared
+            patient = patients.insert_patient(
+                db, actor, branch, values, today, confirm_new=body.new_patient.confirm_new
+            )
+        assert patient is not None
+        row = Appointment(
+            organisation_id=actor.organisation_id,
+            branch_id=branch.id,
+            patient_id=patient.id,
+            doctor_id=doctor.id,
+            appointment_type_id=type_id,
+            local_date=taken.day,
+            starts_at=taken.starts_at,
+            ends_at=taken.ends_at,
+            status=SCHEDULED,
+            source=source,
+            note=(body.note or "").strip() or None,
+            overbooked=taken.overbooked,
+            journey_id=None,  # PRD req. 18: the journey link stays empty until F-10
+        )
+        db.add(row)
+        _flush(db, _slot_taken(False))
+        _event(
+            db,
+            actor,
+            row,
+            "booked",
+            to_starts_at=row.starts_at,
+            to_doctor_id=doctor.id,
+            overbooked=taken.overbooked,
+        )
+        if taken.overbooked:
+            _overbooked_event(db, actor, row, taken)
+        result: dict[str, Any] = {"visit": None, "slip": None, "patient": None}
+        if prepared is not None:
+            result["patient"] = {
+                "id": patient.id,
+                "patient_number": patient.patient_number,
+                "full_name": patient.full_name,
+            }
+        if body.arrive:
+            arrival = _arrive_row(db, actor, row)
+            result.update(visit=arrival["visit"], slip=arrival["slip"])
+    result["appointment"] = _out(db, actor, row)
+    return result
+
+
+def _locked(db: Session, actor: Actor, appointment_id: int) -> Appointment:
+    """An appointment the actor may see (organisation, branch, doctor), read afresh and locked."""
+    row = db.scalar(
+        scoped(select(Appointment), Appointment, actor)
+        .where(
+            Appointment.id == appointment_id,
+            Appointment.is_active.is_(True),
+            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
+        )
+        .with_for_update(of=Appointment)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise NotFound("Record not found.")
+    return row
+
+
+def _scheduled_only(row: Appointment) -> None:
+    if not rules.can_move(row.status, CANCELLED):  # only Scheduled moves (rules.MOVES)
+        raise Conflict(
+            f"This appointment is {row.status} and cannot be changed.",
+            code="appointment_not_scheduled",
+            details={"status": row.status},
+        )
+
+
+def reschedule(db: Session, actor: Actor, appointment_id: int, body: RescheduleIn) -> dict[str, Any]:
+    """Move a Scheduled appointment to another free slot of the same or another doctor at its branch;
+    the earlier time and doctor stay in a ``rescheduled`` event (PRD req. 8)."""
+    row = _locked(db, actor, appointment_id)
+    check_version(row, body.version)
+    _scheduled_only(row)
+    branch = diary_branch(db, actor, row.branch_id)
+    doctor = doctor_at(db, actor, branch, body.doctor_id or row.doctor_id)
+    with db.begin_nested():
+        taken = _take_slot(
+            db, actor, branch, doctor, body.date, body.start_time, overbook=body.overbook, exclude_id=row.id
+        )
+        old_start, old_doctor = row.starts_at, row.doctor_id
+        row.local_date, row.starts_at, row.ends_at = taken.day, taken.starts_at, taken.ends_at
+        row.doctor_id, row.overbooked = doctor.id, taken.overbooked
+        _flush(db, _slot_taken(False))
+        _event(
+            db, actor, row, "rescheduled",
+            from_starts_at=old_start, to_starts_at=row.starts_at, from_doctor_id=old_doctor,
+            to_doctor_id=doctor.id, overbooked=taken.overbooked, reason=(body.reason or "").strip() or None,
+        )  # fmt: skip
+        if taken.overbooked:
+            _overbooked_event(db, actor, row, taken)
+    return {"appointment": _out(db, actor, row)}
+
+
+def cancel(db: Session, actor: Actor, appointment_id: int, body: CancelIn) -> dict[str, Any]:
+    """Cancel a Scheduled appointment with a reason; it stays readable and frees its slot (req. 9)."""
+    row = _locked(db, actor, appointment_id)
+    reason = (body.reason or "").strip()
+    if not reason:
+        raise _required("reason", "Reason")
+    check_version(row, body.version)
+    _scheduled_only(row)
+    with db.begin_nested():
+        row.status = CANCELLED
+        db.flush()
+        _event(db, actor, row, "cancelled", reason=reason)
+    return {"appointment": _out(db, actor, row)}
+
+
+def _visit_and_slip(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
+    visit = db.get(Visit, row.visit_id)
+    assert visit is not None
+    return {"visit": patients.visit_out(visit), "slip": patients.slip(db, actor, visit.id)}
+
+
+def _notify_doctor(db: Session, row: Appointment, visit: dict[str, Any]) -> None:
+    """``patient_arrived`` to the active users linked to the doctor, titled with the OP number, never
+    the name (inv#21). With no linked user nobody is told."""
+    users = list(
+        db.scalars(
+            select(AppUser.id).where(
+                AppUser.organisation_id == row.organisation_id,
+                AppUser.doctor_id == row.doctor_id,
+                AppUser.is_active.is_(True),
+                AppUser.is_blocked.is_(False),
+            )
+        )
+    )
+    if not users:
+        return
+    notify(
+        db,
+        organisation_id=row.organisation_id,
+        branch_id=row.branch_id,
+        kind=PATIENT_ARRIVED,
+        title=f"Patient arrived: OP {visit['visit_number']}",
+        user_ids=users,
+        record_table="visit",
+        record_id=visit["id"],
+        link=ARRIVED_LINK,
+    )
+
+
+def _arrive_row(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
+    """Mark a Scheduled appointment arrived: F-06's ``open_visit`` opens the visit (OP number,
+    charges from ``charges_due``, slip) in this transaction; any refusal of it changes nothing."""
+    if row.local_date != branch_today(db, actor.organisation_id, row.branch_id):
+        raise _invalid("An appointment is marked arrived on its own date only.", "arrive_today_only", None)
+    if row.branch_id != actor.active_branch_id:
+        raise Conflict(SWITCH_BRANCH, code="switch_branch")
+    opened = patients.open_visit(
+        db,
+        actor,
+        row.patient_id,
+        VisitIn(doctor_id=row.doctor_id, appointment_type_id=row.appointment_type_id),
+    )
+    visit = opened["visit"]
+    row.status, row.arrived_at, row.visit_id = ARRIVED, _now(), visit["id"]
+    db.flush()
+    _event(db, actor, row, "arrived", visit_id=visit["id"])
+    _notify_doctor(db, row, visit)
+    return {"visit": visit, "slip": opened["slip"]}
+
+
+def already_arrived(db: Session, actor: Actor, appointment_id: int) -> bool:
+    row = db.scalar(
+        scoped(select(Appointment), Appointment, actor).where(
+            Appointment.id == appointment_id,
+            Appointment.is_active.is_(True),
+            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
+        )
+    )
+    return row is not None and row.status in SEEN and row.visit_id is not None
+
+
+def arrive(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> dict[str, Any]:
+    """Mark arrival (PRD req. 12); ``{appointment, visit, slip}``. An appointment already arrived
+    answers its stored visit, so a repeated click opens one visit (inv#11)."""
+    row = _locked(db, actor, appointment_id)
+    if row.status in SEEN and row.visit_id is not None:
+        return {"appointment": _out(db, actor, row), **_visit_and_slip(db, actor, row)}
+    if body.version is not None:
+        check_version(row, body.version)
+    _scheduled_only(row)
+    with db.begin_nested():
+        arrival = _arrive_row(db, actor, row)
+    return {"appointment": _out(db, actor, row), **arrival}
+
+
+def arrived_today(db: Session, actor: Actor, doctor_id: int | None = None) -> dict[str, Any]:
+    """The appointments marked arrived today at the active branch, per doctor, oldest first (req. 14)."""
+    branch = diary_branch(db, actor)
+    zone = branch_zone(db, actor.organisation_id, branch.id)
+    day = _now().astimezone(ZoneInfo(zone)).date()
+    query = scoped(select(Appointment), Appointment, actor, branch_id=branch.id).where(
+        Appointment.local_date == day,
+        Appointment.status.in_(SEEN),
+        Appointment.visit_id.isnot(None),
+        Appointment.is_active.is_(True),
+        _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
+    )
+    if doctor_id is not None:
+        doctor_at(db, actor, branch, doctor_id)
+        query = query.where(Appointment.doctor_id == doctor_id)
+    rows = list(db.scalars(query.order_by(Appointment.arrived_at, Appointment.id)))
+    numbers = dict(
+        db.execute(select(Visit.id, Visit.visit_number).where(Visit.id.in_({r.visit_id for r in rows}))).all()
+    )
+    items = []
+    for row, out in zip(rows, _appointment_rows(db, actor, rows, zone), strict=True):
+        arrived = row.arrived_at.astimezone(ZoneInfo(zone)) if row.arrived_at else None
+        out.update(
+            {
+                "appointment_id": row.id,
+                "visit_id": row.visit_id,
+                "visit_number": numbers.get(row.visit_id or 0),
+                "arrived_at": row.arrived_at,
+                "arrival_time": arrived.strftime("%H:%M") if arrived else None,
+            }
+        )
+        items.append(out)
+    items.sort(key=lambda i: ((i["doctor"] or "").lower(), i["doctor_id"]))
+    return {"date": day, "branch_id": branch.id, "items": items}
+
+
+def appointment_details(db: Session, actor: Actor, appointment_id: int) -> dict[str, Any]:
+    """An appointment with its events, newest first (PRD req. 7)."""
+    row = db.scalar(
+        scoped(select(Appointment), Appointment, actor).where(
+            Appointment.id == appointment_id,
+            Appointment.is_active.is_(True),
+            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
+        )
+    )
+    if row is None:
+        raise NotFound("Record not found.")
+    zone = branch_zone(db, actor.organisation_id, row.branch_id)
+    events = db.scalars(
+        select(AppointmentStatusEvent)
+        .where(AppointmentStatusEvent.appointment_id == row.id)
+        .order_by(AppointmentStatusEvent.at.desc(), AppointmentStatusEvent.id.desc())
+    ).all()
+    users = dict(
+        db.execute(
+            select(AppUser.id, AppUser.full_name).where(
+                AppUser.id.in_({e.user_id for e in events if e.user_id})
+            )
+        ).all()
+    )
+    doctors = _names(db, Doctor, [i for e in events for i in (e.from_doctor_id, e.to_doctor_id)])
+
+    def local(at: datetime | None) -> tuple[date | None, str | None]:
+        if at is None:
+            return None, None
+        moment = at.astimezone(ZoneInfo(zone))
+        return moment.date(), moment.strftime("%H:%M")
+
+    out = []
+    for e in events:
+        from_date, from_start = local(e.from_starts_at)
+        to_date, to_start = local(e.to_starts_at)
+        out.append(
+            {
+                "id": e.id,
+                "kind": e.kind,
+                "at": e.at,
+                "user_id": e.user_id,
+                "user": users.get(e.user_id) if e.user_id else None,
+                "from_date": from_date,
+                "from_start": from_start,
+                "to_date": to_date,
+                "to_start": to_start,
+                "from_doctor": doctors.get(e.from_doctor_id) if e.from_doctor_id else None,
+                "to_doctor": doctors.get(e.to_doctor_id) if e.to_doctor_id else None,
+                "overbooked": e.overbooked,
+                "visit_id": e.visit_id,
+                "reason": e.reason,
+                "cutoff_at": e.cutoff_at,
+            }
+        )
+    return {"appointment": _out(db, actor, row), "events": out}
