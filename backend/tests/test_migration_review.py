@@ -418,6 +418,10 @@ def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db
 def test_a_dry_run_and_a_run_that_changes_nothing_keep_the_sign_off(
     client, admin, db, world, source, tmp_path
 ):
+    # The first run after the review loads what the mapped bill series and roles give; the run
+    # signed off after it is the one nothing differs from.
+    _run(db, world, source)
+    _complete(client, admin, db, world)
     run_id = _signed_off(client, admin, db, world, source)
     changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
         {"enqsourceid": 3, "enqsourcename": "Invented Radio"}

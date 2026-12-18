@@ -15,11 +15,15 @@ import { migrationKeys, useValueMaps, type ValueMapItem, type ValueMapList } fro
 const NOT_A_VALUE = 'not-a-value'
 const NONE = ''
 
-const choiceOf = (item: ValueMapItem) => (item.not_a_value ? NOT_A_VALUE : item.target_id === null ? NONE : String(item.target_id))
+// A list that must be mapped (bill number series, role templates) offers no "not a value"; an entry
+// left so before the rule still needs a value.
+const leftOut = (item: ValueMapItem, allowed: boolean) => item.not_a_value && allowed
+const choiceOf = (item: ValueMapItem, allowed: boolean) =>
+  leftOut(item, allowed) ? NOT_A_VALUE : item.target_id === null ? NONE : String(item.target_id)
 
-function status(item: ValueMapItem) {
+function status(item: ValueMapItem, allowed: boolean) {
+  if (item.target_id === null && !leftOut(item, allowed)) return <Badge tone="amber">Needs a value</Badge>
   if (item.reviewed) return <Badge tone="green">Reviewed</Badge>
-  if (item.target_id === null && !item.not_a_value) return <Badge tone="amber">Needs a value</Badge>
   if (item.proposed_by === 'created') return <Badge tone="teal">Built from the old value</Badge>
   return <Badge tone="blue">Proposed</Badge>
 }
@@ -37,6 +41,8 @@ export function ValueMapTable({ kind, canChange }: { kind: string; canChange: bo
 }
 
 function Rows({ list, canChange }: { list: ValueMapList; canChange: boolean }) {
+  const allowed = list.not_a_value_allowed
+  const chosen = (item: ValueMapItem) => choiceOf(item, allowed)
   const client = useQueryClient()
   const [draft, setDraft] = useState<Record<number, string>>({})
   const [errors, setErrors] = useState<Record<number, string>>({})
@@ -70,7 +76,7 @@ function Rows({ list, canChange }: { list: ValueMapList; canChange: boolean }) {
   const options = (item: ValueMapItem) => [
     { value: NONE, label: 'Choose a value…' },
     ...list.targets.map((t) => ({ value: String(t.id), label: t.name })),
-    { value: NOT_A_VALUE, label: 'Not a value (leave out)' },
+    ...(allowed ? [{ value: NOT_A_VALUE, label: 'Not a value (leave out)' }] : []),
     // A value that is no longer offered (made inactive) stays visible as it is until changed.
     ...(item.target_id !== null && !list.targets.some((t) => t.id === item.target_id)
       ? [{ value: String(item.target_id), label: `${item.target_name ?? 'Inactive value'} (inactive)` }]
@@ -93,16 +99,16 @@ function Rows({ list, canChange }: { list: ValueMapList; canChange: boolean }) {
               <Select
                 label={`Value for ${i.old_value === '' ? 'the empty value' : i.old_value}`}
                 hideLabel
-                value={draft[i.id] ?? choiceOf(i)}
+                value={draft[i.id] ?? chosen(i)}
                 error={errors[i.id]}
                 onChange={(e) => setDraft((d) => ({ ...d, [i.id]: e.target.value }))}
                 options={options(i)}
               />
             ) : (
-              (i.not_a_value ? 'Not a value (left out)' : (i.target_name ?? 'Needs a value'))
+              (leftOut(i, allowed) ? 'Not a value (left out)' : (i.target_name ?? 'Needs a value'))
             ),
         },
-        { key: 'status', header: 'Status', cell: status },
+        { key: 'status', header: 'Status', cell: (i) => status(i, allowed) },
         ...(canChange
           ? [
               {
@@ -111,13 +117,13 @@ function Rows({ list, canChange }: { list: ValueMapList; canChange: boolean }) {
                 hideHeader: true,
                 align: 'right' as const,
                 cell: (i: ValueMapItem) => {
-                  const choice = draft[i.id] ?? choiceOf(i)
+                  const choice = draft[i.id] ?? chosen(i)
                   return (
                     <RowActions>
                       <Button
                         size="sm"
                         aria-label={`Save ${i.old_value === '' ? 'the empty value' : i.old_value}`}
-                        disabled={choice === NONE || choice === choiceOf(i)}
+                        disabled={choice === NONE || choice === chosen(i)}
                         busy={save.isPending && save.variables?.item.id === i.id}
                         onClick={() => save.mutate({ item: i, choice })}
                       >

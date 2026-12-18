@@ -34,6 +34,10 @@ VALUE_MAP_KINDS = (
     "role_template",
     "treatment_category",
 )
+# Kinds whose old values must each be mapped to a value: "not a value" is refused for them, and an
+# entry left so still keeps the review open (Product Owner decision at F-05 Verify: a bill counter
+# left out would break the numbering, a user type left out would leave its role without a template).
+MUST_MAP_KINDS = ("bill_series", "role_template")
 PROPOSED_BY = ("rule", "created", "none")
 
 

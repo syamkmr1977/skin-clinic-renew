@@ -34,6 +34,7 @@ from app.modules.access.models import AppUser, Role
 from app.modules.masters.catalogue import MASTERS
 from app.modules.masters.models.treatments import ProcedureMaster, TreatmentCategory
 from app.modules.migration.models import (
+    MUST_MAP_KINDS,
     VALUE_MAP_KINDS,
     MasterReviewSignoff,
     MigrationMap,
@@ -355,11 +356,19 @@ def _value_maps(actor: Actor) -> Select[Any]:
     return scoped(select(MigrationValueMap), MigrationValueMap, actor)
 
 
+def _without_target() -> Any:
+    """An entry that still needs a value: no target, and not "not a value" unless its kind must be
+    mapped (``MUST_MAP_KINDS``)."""
+    return MigrationValueMap.target_id.is_(None) & (
+        MigrationValueMap.not_a_value.is_(False) | MigrationValueMap.kind.in_(MUST_MAP_KINDS)
+    )
+
+
 def _open_value_maps(db: Session, actor: Actor) -> int:
     return int(
         db.scalar(
             scoped(select(func.count()).select_from(MigrationValueMap), MigrationValueMap, actor).where(
-                MigrationValueMap.target_id.is_(None), MigrationValueMap.not_a_value.is_(False)
+                _without_target()
             )
         )
         or 0
@@ -372,19 +381,7 @@ def _value_map_summary(db: Session, actor: Actor) -> list[dict[str, Any]]:
             select(
                 MigrationValueMap.kind,
                 func.count(),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                MigrationValueMap.target_id.is_(None)
-                                & MigrationValueMap.not_a_value.is_(False),
-                                1,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ),
+                func.coalesce(func.sum(case((_without_target(), 1), else_=0)), 0),
                 func.coalesce(func.sum(case((MigrationValueMap.reviewed_at.is_not(None), 1), else_=0)), 0),
             ).group_by(MigrationValueMap.kind),
             MigrationValueMap,
@@ -456,6 +453,7 @@ def list_value_maps(db: Session, actor: Actor, kind: str) -> dict[str, Any]:
         "title": KIND_TITLES[kind],
         "items": [_item(row, names.get(row.target_id) if row.target_id else None) for row in rows],
         "targets": targets,
+        "not_a_value_allowed": kind not in MUST_MAP_KINDS,
     }
 
 
@@ -490,6 +488,13 @@ def change_value_map(
     if (target_id is None) == (not_a_value is not True):
         raise AppError(
             "Choose one value, or mark the old value as not a value.", code="invalid_change", status_code=422
+        )
+    if not_a_value is True and row.kind in MUST_MAP_KINDS:
+        raise AppError(
+            "Every old value of this list must be mapped to a value.",
+            code="value_required",
+            field="not_a_value",
+            status_code=422,
         )
     check_version(row, version)
     target_name = None
