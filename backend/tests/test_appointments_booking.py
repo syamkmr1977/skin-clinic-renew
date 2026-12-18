@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.permissions import PERMISSIONS
 from app.core.request_context import Actor
+from app.modules.access.models import AppUser
 from app.modules.appointments import service
 from app.modules.appointments.models import Appointment, AppointmentStatusEvent, DoctorLeave, Holiday
 from app.modules.appointments.schemas import AppointmentIn, HolidayIn, LeaveIn
@@ -668,7 +669,7 @@ def _committed_diary(engine, *, overbooking: bool = False, cap: int | None = Non
             if org_id is not None:
                 for model in (
                     AppointmentStatusEvent, Appointment, Holiday, DoctorLeave, SettingValue, Patient,
-                    DoctorSchedule, DoctorBranch, Doctor, AppointmentType, Branch,
+                    AppUser, DoctorSchedule, DoctorBranch, Doctor, AppointmentType, Branch,
                 ):  # fmt: skip
                     setup.execute(delete(model).where(model.organisation_id == org_id))
                 setup.execute(delete(Organisation).where(Organisation.id == org_id))
@@ -842,3 +843,38 @@ def test_a_holiday_saved_while_a_booking_is_in_progress_waits_and_lists_it(engin
         assert waited, "the holiday save did not wait for the booking in progress"
         assert second == "ok"
         assert [c["patient_id"] for c in saved["clashes"]] == [diary.patient_ids[0]]
+
+
+def _close_as_duplicate(session: Session, diary: Diary) -> None:
+    """F-06's close as written: the patient row locked and changed, the transaction left open."""
+    closer = AppUser(
+        organisation_id=diary.actor.organisation_id, username=f"invented.closer.{uuid.uuid4().hex[:8]}",
+        full_name="Invented Closer",
+    )  # fmt: skip
+    session.add(closer)
+    session.flush()
+    who = session.scalar(
+        select(Patient).where(Patient.id == diary.patient_ids[0]).with_for_update(of=Patient)
+    )
+    assert who is not None
+    who.closed_into_id = diary.patient_ids[1]
+    who.closed_at = datetime.now(UTC)
+    who.closed_by = closer.id
+    who.closed_reason = "Invented duplicate"
+    session.flush()
+
+
+def test_a_booking_racing_a_close_as_duplicate_waits_and_is_refused(engine):
+    """Verify R1 (review #57 F4, inv#22): booking an existing patient locks the patient row and reads it
+    afresh, so a close committed while the booking waits is seen and no Scheduled appointment is left
+    on a closed patient."""
+    with _committed_diary(engine) as diary:
+        first, second, waited, _ = _race(
+            engine, diary,
+            lambda s: _close_as_duplicate(s, diary),
+            lambda s: service.book(s, diary.actor, diary.body(0)),
+        )  # fmt: skip
+        assert first == "ok"
+        assert second == "patient_closed"
+        assert waited, "the booking did not wait for the close's lock on the patient"
+        assert _holders(engine, diary) == []
