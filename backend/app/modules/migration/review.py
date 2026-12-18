@@ -218,9 +218,25 @@ def _active_procedures(db: Session, actor: Actor) -> Select[Any]:
 
 
 def _category_missing(db: Session, actor: Actor) -> list[Any]:
-    return list(
-        db.scalars(_active_procedures(db, actor).where(ProcedureMaster.treatment_category_id.is_(None)))
+    """Treatments with no category of their own and none from a reviewed ``treatment_category``
+    map: a category the clinic chose on the map fills the field (Product Owner decision at F-05
+    Verify), and the next run sets it on the treatment."""
+    mapped = set(
+        db.scalars(
+            scoped(select(MigrationValueMap.old_value_key), MigrationValueMap, actor).where(
+                MigrationValueMap.kind == "treatment_category",
+                MigrationValueMap.target_id.is_not(None),
+                MigrationValueMap.reviewed_at.is_not(None),
+            )
+        )
     )
+    return [
+        record
+        for record in db.scalars(
+            _active_procedures(db, actor).where(ProcedureMaster.treatment_category_id.is_(None))
+        )
+        if normalise(record.name) not in mapped
+    ]
 
 
 def _category_proposal(db: Session, actor: Actor, record: ProcedureMaster) -> str | None:

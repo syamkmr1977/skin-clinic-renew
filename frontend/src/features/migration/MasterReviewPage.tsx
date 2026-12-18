@@ -297,7 +297,8 @@ function FieldsCard({ review }: { review: Review }) {
       <CardHead id="fields-title" title="Fields to fill" />
       <CardBody className="flex flex-col gap-3">
         <Hint>
-          These fields do not exist in the current application. Fill them in Masters and pricing before go-live; the proposal comes from the value map.
+          These fields do not exist in the current application. Fill them in Masters and pricing before go-live; the proposal comes from the value map. A
+          category chosen on the treatment categories value map counts as filled, and the next run sets it on the treatment.
         </Hint>
         {fields.length === 0 ? (
           <EmptyState title="No added fields to fill">The loaded masters need no added field.</EmptyState>
