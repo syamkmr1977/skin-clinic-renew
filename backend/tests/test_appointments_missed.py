@@ -654,6 +654,13 @@ def test_the_readme_gives_the_windows_task_and_the_ubuntu_cron_steps():
     assert "*/15 * * * * cd <app>/backend && .venv/bin/python -m app.cli mark-missed" in readme
     assert "docker compose exec -T api python -m app.cli mark-missed" in readme
     assert "/etc/cron.d/renew-mark-missed" in readme
+    # Verify R9 (review #58 F5): the placeholders are filled in a copy before it is installed, and
+    # the compose variant names the docker group the application user needs.
+    steps = readme[readme.index("**Ubuntu server: cron.**") :]
+    assert steps.index("Fill in `<app-user>`") < steps.index("sudo install"), (
+        "fill the copy before installing it"
+    )
+    assert "`docker` group" in steps
 
 
 def test_the_effective_status_has_one_entry_point():
