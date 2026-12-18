@@ -9,7 +9,9 @@ inner spaces collapsed, case-folded):
 - a value marked ``not_a_value`` (for example ``NIL`` for payment modes) maps to nothing;
 - otherwise it is proposed to the existing value of the same normalised name, or to the locked value
   whose default name it equals (``system_code``, F-04), and else a new master value is created from
-  the old text ("built from the distinct values found");
+  the old text ("built from the distinct values found") through F-04's ``validate_row`` for its
+  master (with its ``prepare`` and ``on_activate``); an old value that breaks a rule of the master
+  is not created but left without a target and listed (rule code and field, never the value);
 - an empty value maps to ``empty_as`` when the kind names one; with no usable text it is left
   without a target for the clinic (``proposed_by`` ``none``);
 - a row the clinic reviewed (``reviewed_at`` set) is never re-proposed; only its count is refreshed.
@@ -27,8 +29,10 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.core.request_context import Actor
 from app.models.base import NAME_LEN
 from app.modules.masters.catalogue import MASTERS
+from app.modules.masters.framework import MasterDef, validate_row
 from app.modules.migration.engine import RunContext
 from app.modules.migration.models import MigrationValueMap
 
@@ -52,8 +56,9 @@ class ValueMapKind:
     # Values that do not come from a column: (display text, rows, source), for example
     # "Consumables" when the consumables bill table has rows.
     extra: Callable[[RunContext], list[tuple[str, int, str]]] | None = None
-    # How a new master value is made from the old text (default: a row with that name).
-    create: Callable[[RunContext, str], Any] | None = None
+    # Values besides the name that a new master value built from the old text needs (for example
+    # a bill category's code); the row is then checked by F-04's rules for its master.
+    values: Callable[[RunContext, str], dict[str, Any]] | None = None
     # The value an old value that matches nothing maps to, when it is not created (for example
     # "Other" for referral sources).
     fallback: str | None = None
@@ -67,12 +72,14 @@ def _display(value: Any) -> str:
     return "" if value is None else " ".join(str(value).split())
 
 
+def _master(model: Any) -> MasterDef | None:
+    return next((mdef for mdef in MASTERS.values() if mdef.model is model), None)
+
+
 def _locked_names(model: Any) -> dict[str, str]:
     """Normalised default name -> system code of the model's locked values (F-04 catalogue)."""
-    for mdef in MASTERS.values():
-        if mdef.model is model:
-            return {normalise(name): code for code, name in mdef.system_values}
-    return {}
+    mdef = _master(model)
+    return {normalise(name): code for code, name in mdef.system_values} if mdef is not None else {}
 
 
 def _names(ctx: RunContext, model: Any) -> dict[str, int]:
@@ -144,7 +151,7 @@ def build_value_map(ctx: RunContext, kind: ValueMapKind) -> dict[str, int]:
             row.row_count = row_count
             tally("unchanged")
             continue
-        target_id, not_a_value, proposed_by = _propose(ctx, kind, key, display, names)
+        target_id, not_a_value, proposed_by = _propose(ctx, kind, key, display, names, source)
         if row is None:
             db.add(
                 MigrationValueMap(
@@ -176,7 +183,7 @@ def build_value_map(ctx: RunContext, kind: ValueMapKind) -> dict[str, int]:
 
 
 def _propose(
-    ctx: RunContext, kind: ValueMapKind, key: str, display: str, names: dict[str, int]
+    ctx: RunContext, kind: ValueMapKind, key: str, display: str, names: dict[str, int], source: str
 ) -> tuple[int | None, bool, str]:
     if key in kind.not_a_value:
         return None, True, "rule"
@@ -188,14 +195,39 @@ def _propose(
         return names[normalise(kind.fallback)], False, "rule"
     if not kind.create_missing or not display or len(display) > NAME_LEN:
         return None, False, "none"
-    if kind.create is not None:
-        record = kind.create(ctx, display)
-    else:
-        record = kind.target_model(organisation_id=ctx.organisation_id, name=display, is_active=True)
-        ctx.db.add(record)
-    ctx.db.flush()
+    record = _create(ctx, kind, display, source)
+    if record is None:
+        return None, False, "none"
     names[key] = record.id
     return record.id, False, "created"
+
+
+def _create(ctx: RunContext, kind: ValueMapKind, display: str, source: str) -> Any:
+    """A new master value from an old value, checked by F-04's rules for its master (review #38
+    F7); None, listed, when it breaks one."""
+    model, mdef = kind.target_model, _master(kind.target_model)
+    if mdef is None:
+        raise ValueError(f"Value-map kind {kind.code} creates values of a model with no master.")
+    actor = Actor(user_id=ctx.operator_id, organisation_id=ctx.organisation_id, all_branches=True)
+    data: dict[str, Any] = {"name": display, **(kind.values(ctx, display) if kind.values is not None else {})}
+    if mdef.prepare is not None:
+        mdef.prepare(ctx.db, actor, data)
+    cleaned, errors = validate_row(
+        ctx.db, actor, mdef, data, current=None, masters=MASTERS, allow_inactive_refs=True
+    )
+    if errors:
+        for error in errors:
+            ctx.issue(
+                source.split(".")[0], None, error.code, field=error.field, target_table=model.__tablename__
+            )
+        return None
+    record = model(organisation_id=ctx.organisation_id, **cleaned)
+    record.is_active = True
+    ctx.db.add(record)
+    ctx.db.flush()
+    if mdef.on_activate is not None:
+        mdef.on_activate(ctx.db, record)
+    return record
 
 
 def resolve_value(ctx: RunContext, kind: str, old_value: Any) -> int | None:
