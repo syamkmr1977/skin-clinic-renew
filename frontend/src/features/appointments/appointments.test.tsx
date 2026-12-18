@@ -1116,3 +1116,33 @@ describe('Verify R14: Book and arrive through the overbooking warning', () => {
     expect(await screen.findByRole('dialog', { name: 'OP slip' })).toHaveTextContent('OP000013')
   })
 })
+
+describe('Verify R13b: Close retries with the reloaded row after a stale refusal', () => {
+  it('sends the version of the reloaded list with a new request id', async () => {
+    let refused = false
+    const list = () => ({ ...MISSED_ONE, items: [{ ...MISSED_ONE.items[0]!, version: refused ? 4 : 3 }] })
+    const fetch = apptApi(
+      DESK,
+      at('GET', '/appointments/missed', () => json(200, list())),
+      on('POST', '/appointments/501/close-missed', () => {
+        if (refused) return json(200, { appointment: appt({ id: 501, status: 'missed', version: 5 }) })
+        refused = true
+        return failure(409, 'stale_record', 'This record was changed by someone else. Reload it.')
+      }),
+    )
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Close · Test Patient Four' })
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), 'Invented reason')
+    const before = missedCalls(fetch)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close without rebooking' }))
+    await screen.findByText('This record was changed by someone else. Reload it.')
+    await waitFor(() => expect(missedCalls(fetch)).toBeGreaterThan(before))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Close · Test Patient Four' })).getByRole('button', { name: 'Close without rebooking' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments/501/close-missed')).toHaveLength(2))
+    const [first, second] = callsTo(fetch, 'POST', '/appointments/501/close-missed')
+    expect(first?.body).toEqual({ reason: 'Invented reason', version: 3 })
+    expect(second?.body).toEqual({ reason: 'Invented reason', version: 4 })
+    expect(second?.headers['Idempotency-Key']).not.toBe(first?.headers['Idempotency-Key'])
+  })
+})
