@@ -754,3 +754,57 @@ def test_a_capped_list_carries_the_total_and_a_truncated_flag(client, admin, db,
     category = [t for t in capped["to_fill"] if t["field"] == "treatment_category_id"]
     assert len(category) == 1 and capped["truncated"]["to_fill"] is True
     assert capped["to_fill_total"] == full["to_fill_total"] + 1 > len(capped["to_fill"])
+
+
+# --- Verify R17b: the sign-off never leaves a session-level advisory lock on its connection ------------
+
+
+def _session_lock_held(db, world) -> bool:
+    """True when the connection holds the organisation's run lock at session level: only such a lock
+    survives the request's commit or rollback and is released by ``pg_advisory_unlock`` (a
+    transaction-level lock is not, and the call answers false)."""
+    from sqlalchemy import text
+
+    params = {"ns": engine.LOCK_NAMESPACE, "org": world.organisation.id}
+    held = db.execute(
+        text(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+            " AND classid = :ns AND objid = :org AND objsubid = 2"
+        ),
+        params,
+    ).scalar()
+    released = held and db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params).scalar()
+    return bool(released)
+
+
+def test_no_session_lock_is_left_after_a_sign_off_or_a_failed_one(
+    client, admin, db, world, source, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from app.core.request_context import Actor
+    from app.modules.migration import review as review_module
+
+    _signed_off(client, admin, db, world, source)
+    assert not _session_lock_held(db, world)
+
+    # A failed sign-off whose flush aborts the session (here a sign-off row pointing to no run).
+    def failing_flush(db_, actor):
+        db_.add(
+            MasterReviewSignoff(
+                organisation_id=world.organisation.id,
+                run_id=2**40,
+                signed_by=world.users["admin"].id,
+                signed_at=datetime.now(UTC),
+                is_active=False,
+            )
+        )
+        db_.flush()
+
+    monkeypatch.setattr(review_module, "review_run", failing_flush)
+    latest = db.scalars(select(MasterReviewSignoff)).first().run_id  # the run signed off above
+    actor = Actor(user_id=world.users["admin"].id, organisation_id=world.organisation.id, all_branches=True)
+    with pytest.raises(Exception):  # noqa: B017 the flush's own error, whatever its class
+        review_module.sign_off(db, actor, latest, "any-version")
+    db.rollback()
+    assert not _session_lock_held(db, world)
