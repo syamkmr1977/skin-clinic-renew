@@ -1,5 +1,5 @@
 ---
-verifiedRevision: aba9a293d55a5d3be0353169dea0fb48907e187b
+verifiedRevision: 1ff8e9952527420289d9975eaee48285ceb7be45
 ---
 
 # Verification — F-05 Migration framework and master load (#36)
@@ -162,6 +162,7 @@ repair head `118bf9c`; later commits change documents and the ledger only.
   `tbl_Login` record of an unordered select while T2 had added two more; no product defect (the sentinel check over
   every record passed). Fixed test-only in `50a60f7`, merged at `46a9464`.
 - **Full backend suite** at `46a9464` (30.3 min): **1001 passed**, pytest exit 0.
+- **Final-acceptance repair R20** (comment 7833731329 S1): a value-map change now takes the organisation's advisory transaction lock, as the sign-off does, so the two never overlap (`3624061` test, `149dd2d` fix; delta review PASS). Focused at `149dd2d`: test_migration_review 32, test_migration_engine 192, isolation migration cases 6 passed; the exact-head CI covers the rest.
 - **Full backend suite at the verified head:** 1297 passed, pytest exit 0, in 27 min 18 s, at Feature head `118bf9c` on `renew_test` (the code is identical through `aba9a29`; later commits change documents and the ledger only).
   The Verify repairs and the merge of F-06 came after the last full run, so this run is required.
 - **Verify repair agent, focused runs on `renew_test`** (from the ledger and the triage): `test_migration_engine.py`
