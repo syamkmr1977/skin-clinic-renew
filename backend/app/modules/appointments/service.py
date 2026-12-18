@@ -17,13 +17,13 @@ leave with their clashes, and the Needs attention list (PRD #55 req. 1 to 4, 16,
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import AppError, Conflict, Forbidden, NotFound
 from app.core.request_context import Actor
@@ -36,6 +36,7 @@ from app.modules.appointments.models import (
     CANCELLED,
     COMPLETED,
     HOLDING,
+    MISSED,
     SCHEDULED,
     SOURCES,
     Appointment,
@@ -47,6 +48,7 @@ from app.modules.appointments.schemas import (
     AppointmentIn,
     ArriveIn,
     CancelIn,
+    CloseMissedIn,
     HolidayEditIn,
     HolidayIn,
     LeaveEditIn,
@@ -70,6 +72,11 @@ PATIENTS_VIEW = "patients.view"
 SLOT_SETTING = "appointments.slot_minutes"
 OUTSIDE_LOCATION = "Appointments are made only at clinic branches."
 FREE, TAKEN, PAST = "free", "taken", "past"
+CUTOFF_SETTING = "appointments.missed_cutoff"
+AFTER_MINUTES_SETTING = "appointments.missed_after_minutes"
+MORNING_SETTING = "appointments.missed_morning_time"
+MISSED_DAYS_DEFAULT = 7
+MISSED_DAYS_MAX = 31
 
 
 # --- Shared parts ---------------------------------------------------------------------------------
@@ -272,6 +279,93 @@ def _timings(
     return found
 
 
+# --- The missed cut-off: show on read (F-08-T3; PRD req. 15; D-31; AC-APT-04) ----------------------
+
+
+class Cutoffs:
+    """The missed cut-off of an organisation's appointments (``rules.missed_cutoff``) with the
+    organisation's settings, read once, and each doctor's timings at a branch, read once. The screens,
+    the writes and the ``mark-missed`` job all use it: one semantic authority."""
+
+    def __init__(self, db: Session, organisation_id: int) -> None:
+        self.db = db
+        self.organisation_id = organisation_id
+        self._settings: tuple[str, int, time] | None = None
+        self._timings: dict[tuple[int, int], list[DoctorSchedule]] = {}
+        self._zones: dict[int, str] = {}
+
+    def _values(self) -> tuple[str, int, time]:
+        if self._settings is None:
+            org, db = self.organisation_id, self.db
+            self._settings = (
+                str(get_setting(CUTOFF_SETTING, organisation_id=org, db=db)),
+                int(get_setting(AFTER_MINUTES_SETTING, organisation_id=org, db=db)),
+                time.fromisoformat(str(get_setting(MORNING_SETTING, organisation_id=org, db=db))),
+            )
+        return self._settings
+
+    def _zone(self, branch_id: int) -> str:
+        if branch_id not in self._zones:
+            self._zones[branch_id] = branch_zone(self.db, self.organisation_id, branch_id)
+        return self._zones[branch_id]
+
+    def _doctor_timings(self, doctor_id: int, branch_id: int) -> list[DoctorSchedule]:
+        found = self._timings.get((doctor_id, branch_id))
+        if found is None:
+            found = list(
+                self.db.scalars(
+                    select(DoctorSchedule).where(
+                        DoctorSchedule.organisation_id == self.organisation_id,
+                        DoctorSchedule.branch_id == branch_id,
+                        DoctorSchedule.doctor_id == doctor_id,
+                        DoctorSchedule.is_active.is_(True),
+                    )
+                )
+            )
+            self._timings[(doctor_id, branch_id)] = found
+        return found
+
+    def cutoff(self, row: Appointment) -> datetime:
+        mode, minutes, morning = self._values()
+        last = None
+        if mode == rules.END_OF_DAY:
+            last = rules.last_end(self._doctor_timings(row.doctor_id, row.branch_id), row.local_date)
+        return rules.missed_cutoff(mode, minutes, morning, row, last, self._zone(row.branch_id))
+
+    def missed(self, row: Appointment, now: datetime) -> bool:
+        """A stored Scheduled appointment whose cut-off has passed: Missed on read."""
+        return row.status == SCHEDULED and rules.is_missed(self.cutoff(row), now)
+
+    def status(self, row: Appointment, now: datetime) -> str:
+        """The effective status: ``missed`` for a Scheduled appointment past its cut-off, else the
+        stored one."""
+        return MISSED if self.missed(row, now) else row.status
+
+
+def effective_status(db: Session, row: Appointment, now: datetime | None = None) -> str:
+    return Cutoffs(db, row.organisation_id).status(row, now or _now())
+
+
+def store_missed(db: Session, row: Appointment, cutoff: datetime, now: datetime) -> None:
+    """Store a Scheduled appointment past its cut-off as Missed with one ``missed`` event (no user:
+    the cut-off, not a person, made it Missed). The row must be locked by the caller. Used by the
+    job and by Close and Rebook, so the event always follows the status move."""
+    row.status, row.missed_at = MISSED, now
+    db.flush()
+    db.add(
+        AppointmentStatusEvent(
+            organisation_id=row.organisation_id,
+            branch_id=row.branch_id,
+            appointment_id=row.id,
+            kind="missed",
+            at=now,
+            user_id=None,
+            cutoff_at=cutoff,
+        )
+    )
+    db.flush()
+
+
 # --- Appointment rows -----------------------------------------------------------------------------
 
 
@@ -313,6 +407,7 @@ def _appointment_rows(
 ) -> list[dict[str, Any]]:
     """Appointments as the screens show them. Patient fields only with ``patients.view``."""
     see_patients = actor.can(PATIENTS_VIEW)
+    cutoffs, now = Cutoffs(db, actor.organisation_id), _now()
     patients: dict[int, Patient] = {}
     if see_patients and rows:
         patients = {
@@ -324,6 +419,7 @@ def _appointment_rows(
     for r in rows:
         start, end = _times(r, zone)
         patient = patients.get(r.patient_id)
+        status = cutoffs.status(r, now)
         out.append(
             {
                 "id": r.id,
@@ -340,12 +436,14 @@ def _appointment_rows(
                 "end": _hhmm(end),
                 "starts_at": r.starts_at,
                 "ends_at": r.ends_at,
-                "status": r.status,
+                "status": status,
+                "missed_pending": status == MISSED and r.status == SCHEDULED,
                 "source": r.source,
                 "overbooked": r.overbooked,
                 "note": r.note,
                 "version": r.version,
                 "clash": _block_out(_clash(r, zone, holidays, leave)),
+                "rebooked_from_id": r.rebooked_from_id,
             }
         )
     return out
@@ -597,7 +695,9 @@ def attention(db: Session, actor: Actor) -> dict[str, Any]:
     last = max(r.local_date for r in rows)
     holidays = _holidays(db, actor, branch.id, today, last)
     leave = [_period(r) for r in _leave_rows(db, actor, branch.id, today, last, visible)]
-    hit = [r for r in rows if _clash(r, zone, holidays, leave) is not None]
+    cutoffs, now = Cutoffs(db, actor.organisation_id), _now()
+    # A clash already past its cut-off is Missed: it is rebooked from the missed list instead.
+    hit = [r for r in rows if _clash(r, zone, holidays, leave) is not None and not cutoffs.missed(r, now)]
     return {"items": _appointment_rows(db, actor, hit, zone, holidays, leave)}
 
 
@@ -1030,7 +1130,14 @@ def _overbooked_event(db: Session, actor: Actor, row: Appointment, taken: _Booke
 def _out(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
     zone = branch_zone(db, actor.organisation_id, row.branch_id)
     out = _appointment_rows(db, actor, [row], zone)[0]
-    out.update({"visit_id": row.visit_id, "arrived_at": row.arrived_at, "journey_id": row.journey_id})
+    out.update(
+        {
+            "visit_id": row.visit_id,
+            "arrived_at": row.arrived_at,
+            "missed_at": row.missed_at,
+            "journey_id": row.journey_id,
+        }
+    )
     return out
 
 
@@ -1057,12 +1164,16 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
         raise _invalid(
             "Choose an existing patient or enter a new one, not both.", "invalid_value", "new_patient"
         )
+    patient_id = body.patient_id
+    rebooked: Appointment | None = None
+    if body.rebooked_from_id is not None:
+        rebooked, patient_id = _rebook_from(db, actor, body.rebooked_from_id, body)
     patient: Patient | None = None
     prepared: tuple[dict[str, Any], date] | None = None
     if body.new_patient is not None:
         prepared = _new_patient_values(db, actor, branch, body.new_patient)
-    elif body.patient_id is not None:
-        patient = patients.get_visible(db, actor, body.patient_id)
+    elif patient_id is not None:
+        patient = patients.get_visible(db, actor, patient_id)
         patients.check_open(patient)
     else:
         raise _required("patient_id", "Patient")
@@ -1098,7 +1209,10 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
             note=(body.note or "").strip() or None,
             overbooked=taken.overbooked,
             journey_id=None,  # PRD req. 18: the journey link stays empty until F-10
+            rebooked_from_id=rebooked.id if rebooked is not None else None,
         )
+        if rebooked is not None:
+            _store_if_pending(db, rebooked)
         db.add(row)
         _flush(db, _slot_taken(False))
         _event(
@@ -1124,6 +1238,116 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
             result.update(visit=arrival["visit"], slip=arrival["slip"])
     result["appointment"] = _out(db, actor, row)
     return result
+
+
+# --- The missed list, Close and Rebook (F-08-T3; PRD req. 6, 15; decision 11) ---------------------
+
+
+def _not_in_missed_list(row: Appointment, **details: Any) -> Conflict:
+    return Conflict(
+        "This appointment is not in the missed list.",
+        code="appointment_not_missed",
+        details={"status": row.status, **details},
+    )
+
+
+def _closed_or_rebooked(db: Session, row: Appointment) -> dict[str, bool]:
+    closed = db.scalar(
+        select(AppointmentStatusEvent.id).where(
+            AppointmentStatusEvent.appointment_id == row.id, AppointmentStatusEvent.kind == "missed_closed"
+        )
+    )
+    rebooked = db.scalar(select(Appointment.id).where(Appointment.rebooked_from_id == row.id).limit(1))
+    return {"closed": closed is not None, "rebooked": rebooked is not None}
+
+
+def _check_in_missed_list(db: Session, row: Appointment) -> None:
+    """The appointment is Missed (stored, or on read) and neither closed nor rebooked yet."""
+    if row.status != MISSED and not Cutoffs(db, row.organisation_id).missed(row, _now()):
+        raise _not_in_missed_list(row)
+    left = _closed_or_rebooked(db, row)
+    if any(left.values()):
+        raise _not_in_missed_list(row, **left)
+
+
+def _store_if_pending(db: Session, row: Appointment) -> None:
+    """A Scheduled appointment missed only on read is stored as Missed first, by the job's own code,
+    so the ``missed`` event comes before the Close or the Rebook."""
+    if row.status == SCHEDULED:
+        cutoffs, now = Cutoffs(db, row.organisation_id), _now()
+        store_missed(db, row, cutoffs.cutoff(row), now)
+
+
+def _rebook_from(db: Session, actor: Actor, missed_id: int, body: AppointmentIn) -> tuple[Appointment, int]:
+    """The missed appointment a booking rebooks (locked, so it is rebooked once) and its patient."""
+    row = _locked(db, actor, missed_id)
+    _check_in_missed_list(db, row)
+    if body.new_patient is not None:
+        raise _invalid("A rebooking is for the missed appointment's patient.", "invalid_value", "new_patient")
+    if body.patient_id is not None and body.patient_id != row.patient_id:
+        raise _invalid("A rebooking is for the missed appointment's patient.", "invalid_value", "patient_id")
+    return row, row.patient_id
+
+
+def missed_list(
+    db: Session, actor: Actor, day_from: date | None = None, day_to: date | None = None
+) -> dict[str, Any]:
+    """The active branch's appointments that are Missed (stored, or on read with ``missed_pending``)
+    in the date range, unless closed or rebooked; by default the last 7 days, at most 31."""
+    branch = diary_branch(db, actor)
+    zone = branch_zone(db, actor.organisation_id, branch.id)
+    now = _now()
+    day_to = day_to or now.astimezone(ZoneInfo(zone)).date()
+    day_from = day_from or day_to - timedelta(days=MISSED_DAYS_DEFAULT - 1)
+    if day_from > day_to:
+        raise _invalid("The first day cannot be after the last day.", "invalid_dates", "from")
+    if (day_to - day_from).days + 1 > MISSED_DAYS_MAX:
+        raise _invalid(f"Choose at most {MISSED_DAYS_MAX} days.", "range_too_long", "to")
+    later = aliased(Appointment)
+    closed = exists().where(
+        AppointmentStatusEvent.appointment_id == Appointment.id,
+        AppointmentStatusEvent.kind == "missed_closed",
+    )
+    rebooked = exists().where(later.rebooked_from_id == Appointment.id)
+    rows = db.scalars(
+        scoped(select(Appointment), Appointment, actor, branch_id=branch.id)
+        .where(
+            Appointment.local_date >= day_from,
+            Appointment.local_date <= day_to,
+            Appointment.is_active.is_(True),
+            Appointment.status.in_((MISSED, SCHEDULED)),
+            Appointment.starts_at <= now,
+            _doctor_filter(Appointment.doctor_id, visible_doctor_ids(db, actor)),
+            ~closed,
+            ~rebooked,
+        )
+        .order_by(Appointment.starts_at, Appointment.id)
+    ).all()
+    cutoffs = Cutoffs(db, actor.organisation_id)
+    keep = [r for r in rows if r.status == MISSED or cutoffs.missed(r, now)]
+    return {
+        "from": day_from,
+        "to": day_to,
+        "branch_id": branch.id,
+        "items": _appointment_rows(db, actor, keep, zone),
+    }
+
+
+def close_missed(db: Session, actor: Actor, appointment_id: int, body: CloseMissedIn) -> dict[str, Any]:
+    """Close a missed appointment without rebooking ("No rebooking", decision 11): a required reason,
+    a ``missed_closed`` event, and the row leaves the missed list. The status stays Missed: a missed
+    appointment is never cancelled (PRD req. 6)."""
+    row = _locked(db, actor, appointment_id)
+    reason = (body.reason or "").strip()
+    if not reason:
+        raise _required("reason", "Reason")
+    if body.version is not None:
+        check_version(row, body.version)
+    _check_in_missed_list(db, row)
+    with db.begin_nested():
+        _store_if_pending(db, row)
+        _event(db, actor, row, "missed_closed", reason=reason)
+    return {"appointment": _out(db, actor, row)}
 
 
 def _locked(db: Session, actor: Actor, appointment_id: int) -> Appointment:
@@ -1152,12 +1376,22 @@ def _scheduled_only(row: Appointment) -> None:
         )
 
 
+def _not_missed(db: Session, row: Appointment) -> None:
+    """A Scheduled appointment past its cut-off is Missed on read: it is not arrived, moved or
+    cancelled, but rebooked (PRD req. 6, 15)."""
+    if Cutoffs(db, row.organisation_id).missed(row, _now()):
+        raise Conflict(
+            "This appointment was missed. Rebook it from the missed list.", code="appointment_missed"
+        )
+
+
 def reschedule(db: Session, actor: Actor, appointment_id: int, body: RescheduleIn) -> dict[str, Any]:
     """Move a Scheduled appointment to another free slot of the same or another doctor at its branch;
     the earlier time and doctor stay in a ``rescheduled`` event (PRD req. 8)."""
     row = _locked(db, actor, appointment_id)
     check_version(row, body.version)
     _scheduled_only(row)
+    _not_missed(db, row)
     branch = diary_branch(db, actor, row.branch_id)
     doctor = doctor_at(db, actor, branch, body.doctor_id or row.doctor_id)
     with db.begin_nested():
@@ -1186,6 +1420,7 @@ def cancel(db: Session, actor: Actor, appointment_id: int, body: CancelIn) -> di
         raise _required("reason", "Reason")
     check_version(row, body.version)
     _scheduled_only(row)
+    _not_missed(db, row)
     with db.begin_nested():
         row.status = CANCELLED
         db.flush()
@@ -1268,6 +1503,7 @@ def arrive(db: Session, actor: Actor, appointment_id: int, body: ArriveIn) -> di
     if body.version is not None:
         check_version(row, body.version)
     _scheduled_only(row)
+    _not_missed(db, row)
     with db.begin_nested():
         arrival = _arrive_row(db, actor, row)
     return {"appointment": _out(db, actor, row), **arrival}

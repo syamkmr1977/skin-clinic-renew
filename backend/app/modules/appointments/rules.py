@@ -209,8 +209,10 @@ CUTOFF_MODES = (END_OF_DAY, MINUTES_AFTER_SLOT, NEXT_MORNING)
 
 
 def last_end(timings: Iterable[Any], day: date) -> time | None:
-    """The end of the doctor's last timing that applies on ``day`` (STUB, F-08-T3)."""
-    return None
+    """The end of the doctor's last timing that applies on ``day`` at one branch, or None: "the end of
+    the clinic day" is per doctor and branch, never a clinic-wide closing time."""
+    ends = [t.end_time for t in timings if applies_on(t, day)]
+    return max(ends) if ends else None
 
 
 def missed_cutoff(
@@ -221,5 +223,26 @@ def missed_cutoff(
     last_timing_end: time | None,
     zone: str,
 ) -> datetime:
-    """The cut-off moment (UTC) of one appointment (STUB, F-08-T3)."""
-    return datetime.max.replace(tzinfo=UTC)
+    """The cut-off moment (UTC) after which a Scheduled appointment not arrived for is Missed.
+
+    - ``end_of_day``: the end of the doctor's last timing that day at the branch; the appointment's
+      own end when that is later (an overbooking, or timings changed after booking) or no timing
+      applies;
+    - ``minutes_after_slot``: the appointment's end plus ``minutes`` (0: the slot's end);
+    - ``next_morning``: the next calendar day after its date at ``morning_time`` on the branch clock.
+    """
+    ends_at: datetime = appointment.ends_at.astimezone(UTC)
+    if mode == END_OF_DAY:
+        if last_timing_end is None:
+            return ends_at
+        return max(moment(appointment.local_date, last_timing_end, zone), ends_at)
+    if mode == MINUTES_AFTER_SLOT:
+        return ends_at + timedelta(minutes=minutes)
+    if mode == NEXT_MORNING:
+        return moment(appointment.local_date + timedelta(days=1), morning_time, zone)
+    raise ValueError(f"unknown missed cut-off mode: {mode}")
+
+
+def is_missed(cutoff: datetime, now: datetime) -> bool:
+    """The cut-off has passed: at the cut-off moment the appointment is Missed."""
+    return cutoff <= now

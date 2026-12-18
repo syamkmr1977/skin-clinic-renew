@@ -10,6 +10,7 @@ need committed data on two connections, as the booking races do. Every name, num
 invented (inv#8).
 """
 
+import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -352,6 +353,8 @@ def test_one_organisation_failing_leaves_the_others_marked(db, scene, other_worl
         return real(db_, organisation_id, now)
 
     monkeypatch.setattr(missed, "_mark_organisation", failing)
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(missed.log, "disabled", False)  # alembic's fileConfig in the harness disables it
     result = missed.run(db, now=at(today(), "00:01"))
     assert result.failed
     assert _org_result(result, scene.org).failed == "RuntimeError"
