@@ -138,6 +138,16 @@ def _active_signoffs(db, world) -> list[MasterReviewSignoff]:
     )
 
 
+@pytest.fixture
+def request_ended(monkeypatch):
+    """For a test that signs off (or tries to) and then starts a run. The sign-off takes the run
+    lock for its transaction; in the API that transaction ends with the request, but this harness
+    keeps one database transaction open for the whole test, so the lock would still be held when
+    the run asks for it on its own connection. The run takes its lock under another key here; the
+    conflict itself is tested by ``test_sign_off_is_refused_while_a_run_holds_the_organisations_lock``."""
+    monkeypatch.setattr(engine, "LOCK_NAMESPACE", engine.LOCK_NAMESPACE + 1)
+
+
 def _signed_off(client, headers, db, world, source) -> int:
     run = _run(db, world, source)
     _complete(client, headers, db, world)
@@ -370,7 +380,7 @@ def test_a_repeated_sign_off_with_the_same_key_is_recorded_once(client, admin, d
     assert r.status_code == 400 and r.json()["error"]["code"] == "idempotency_key_required"
 
 
-def test_sign_off_covers_a_completed_trial_or_final_run_only(client, admin, db, world, source):
+def test_sign_off_covers_a_completed_trial_or_final_run_only(client, admin, db, world, source, request_ended):
     first = _run(db, world, source)
     _complete(client, admin, db, world)
     dry = _run(db, world, source, kind="dry")
@@ -399,7 +409,9 @@ def test_a_value_map_change_clears_the_sign_off(client, admin, db, world, source
     assert signoff["state"] == "cleared" and signoff["cleared_at"] and signoff["signed_by"]
 
 
-def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db, world, source, tmp_path):
+def test_a_later_run_that_changes_a_master_clears_the_sign_off(
+    client, admin, db, world, source, tmp_path, request_ended
+):
     _signed_off(client, admin, db, world, source)
     changed = dict(fake_source.ROWS)["tbl_Enqsource"] + [
         {"enqsourceid": 3, "enqsourcename": "Invented Radio"}
@@ -416,7 +428,7 @@ def test_a_later_run_that_changes_a_master_clears_the_sign_off(client, admin, db
 
 
 def test_a_dry_run_and_a_run_that_changes_nothing_keep_the_sign_off(
-    client, admin, db, world, source, tmp_path
+    client, admin, db, world, source, tmp_path, request_ended
 ):
     # The first run after the review loads what the mapped bill series and roles give; the run
     # signed off after it is the one nothing differs from.
@@ -570,7 +582,7 @@ def test_a_sign_off_without_the_review_version_answers_422(client, admin, db, wo
 
 
 def test_the_review_version_changes_with_a_run_a_sign_off_and_a_clear(
-    client, admin, db, world, source, tmp_path
+    client, admin, db, world, source, tmp_path, request_ended
 ):
     run = _run(db, world, source)
     seen = [_review(client, admin).get("version")]

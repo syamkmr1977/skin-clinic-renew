@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Select, case, func, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, Conflict, NotFound
@@ -648,25 +648,19 @@ def build_review(db: Session, actor: Actor) -> dict[str, Any]:
 def sign_off(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
     """Record who signed the review off and when, for the latest completed trial or final run.
 
-    It takes the organisation's run lock (``engine.LOCK_NAMESPACE``): a sign-off is refused while a
-    run is in progress, so a run never finishes over a sign-off made during its last step, and two
-    sign-offs are taken one at a time (review #41 F2). The unique index
-    ``uq_master_review_signoff_active`` backs it up. The lock is released when the sign-off is
-    built; the run that could start next ends long after the request commits."""
+    It takes the organisation's run lock (``engine.LOCK_NAMESPACE``) for its transaction: a sign-off
+    is refused while a run is in progress, so a run never finishes over a sign-off made during its
+    last step, and two sign-offs are taken one at a time (review #41 F2). The lock is
+    transaction-level (``pg_try_advisory_xact_lock``): PostgreSQL releases it at the request's
+    commit or rollback on the same connection, so it can never be left on a pooled connection
+    (Verify D1). The unique index ``uq_master_review_signoff_active`` backs it up."""
     params = {"ns": LOCK_NAMESPACE, "org": actor.organisation_id}
-    if not db.execute(text("SELECT pg_try_advisory_lock(:ns, :org)"), params).scalar():
+    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:ns, :org)"), params).scalar():
         raise Conflict(
             "A migration run or another sign-off is in progress. Try again when it has finished.",
             code="migration_running",
         )
-    try:
-        return _sign_off_locked(db, actor, run_id, version)
-    finally:
-        try:
-            db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
-        except DBAPIError:  # an aborted transaction: undo it, then release the lock all the same
-            db.rollback()
-            db.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
+    return _sign_off_locked(db, actor, run_id, version)
 
 
 def _sign_off_locked(db: Session, actor: Actor, run_id: int, version: str | None) -> dict[str, Any]:
