@@ -725,3 +725,26 @@ def test_sign_off_is_refused_while_a_run_holds_the_organisations_lock(
     finally:
         other_connection.execute(text("SELECT pg_advisory_unlock(:ns, :org)"), params)
     assert _sign(client, admin, run.id).status_code == 201
+
+
+# --- Verify R18: a capped list says so ----------------------------------------------------------------
+
+
+def test_a_capped_list_carries_the_total_and_a_truncated_flag(client, admin, db, world, source, monkeypatch):
+    from app.modules.migration import review as review_module
+
+    _run(db, world, source)
+    full = _review(client, admin)
+    assert full["truncated"] == {"inactive": False, "to_fill": False}
+    assert full["inactive_total"] == len(full["inactive"]) and full["to_fill_total"] == len(full["to_fill"])
+    # A second treatment without a category, so one field has two records to fill.
+    laser = db.scalar(select(ProcedureMaster).where(ProcedureMaster.name == "Invented Upper Lip Laser"))
+    laser.treatment_category_id = None
+    db.flush()
+    monkeypatch.setattr(review_module, "MAX_LISTED", 1)
+    capped = _review(client, admin)
+    assert len(capped["inactive"]) == 1 and capped["inactive_total"] == full["inactive_total"] > 1
+    assert capped["truncated"]["inactive"] is True
+    category = [t for t in capped["to_fill"] if t["field"] == "treatment_category_id"]
+    assert len(category) == 1 and capped["truncated"]["to_fill"] is True
+    assert capped["to_fill_total"] == full["to_fill_total"] + 1 > len(capped["to_fill"])

@@ -215,6 +215,21 @@ describe('cards', () => {
     expect(inactive.getByText('A required value was empty (name)')).toBeInTheDocument()
   })
 
+  it('says when the inactive list or the records to fill are cut short', async () => {
+    reviewApi([VIEW], { ...REVIEW, truncated: { inactive: true, to_fill: true }, inactive_total: 812, to_fill_total: 640 })
+    renderApp(PATH)
+    await screen.findByRole('heading', { name: 'Loaded inactive' })
+    expect(within(card('Loaded inactive')).getByText('Showing the first 3 of 812 values loaded inactive.')).toBeInTheDocument()
+    expect(within(card('Fields to fill')).getByText('Showing the first 1 of 640 records with a field to fill.')).toBeInTheDocument()
+  })
+
+  it('says nothing about a cut when the lists are whole', async () => {
+    reviewApi([VIEW], { ...REVIEW, truncated: { inactive: false, to_fill: false }, inactive_total: 3, to_fill_total: 1 })
+    renderApp(PATH)
+    await screen.findByRole('heading', { name: 'Loaded inactive' })
+    expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument()
+  })
+
   it('shows empty inactive and field lists', async () => {
     reviewApi([VIEW], { ...REVIEW, inactive: [], to_fill: [], masters: REVIEW.masters.map((m) => ({ ...m, added_fields: [] })), seeded: [] })
     renderApp(PATH)
