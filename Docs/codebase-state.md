@@ -143,7 +143,7 @@ Nothing is in production yet. Everything below runs in development only (API 803
 - **Development data:** `Synthetic.notifications` adds invented notifications; `seed-synthetic`
   gives them to the administrator.
 
-## Built, on the F-04 branch (not yet merged into `develop`; Feature #25)
+## Built in F-04 (merged into `develop` as `6036bd1`; Feature #25)
 
 - **Masters framework (F-04-T08 rules; PRD #25 req. 1):** module `modules/masters`. Every master
   is declared once in `catalogue.py` as a `MasterDef` (`framework.py`): key, title, group, model,
