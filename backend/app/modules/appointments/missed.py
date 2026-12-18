@@ -35,3 +35,8 @@ def try_lock(db: Session) -> bool:
 def run(db: Session, now: datetime | None = None, *, dry_run: bool = False) -> RunResult:
     """STUB."""
     return RunResult(dry_run=dry_run)
+
+
+def _mark_organisation(db: Session, organisation_id: int, now: datetime) -> tuple[int, int]:
+    """STUB."""
+    return 0, 0

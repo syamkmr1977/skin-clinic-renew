@@ -224,6 +224,11 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_mark_missed(args: argparse.Namespace) -> int:
+    """STUB (F-08-T3)."""
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -252,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--source-label", default=None, help="a label for the source copy (never the connection)")
     m.add_argument("--confirm-final", action="store_true", help="required for --kind final")
     m.set_defaults(func=cmd_migrate)
+    mm = sub.add_parser("mark-missed")
+    mm.add_argument("--dry-run", action="store_true")
+    mm.add_argument("--now", default=None)
+    mm.set_defaults(func=cmd_mark_missed)
     args = parser.parse_args(argv)
     return int(args.func(args))
 

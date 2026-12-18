@@ -134,6 +134,10 @@ _ENTRIES: list[SettingDef] = [
     _org("appointments.missed_cutoff", "appointments", "Missed cut-off",
          "Time after which an appointment not arrived is missed; empty means the end of the clinic day.",
          "time", None, nullable=True, **_later("F-08")),
+    _org("appointments.missed_after_minutes", "appointments", "Minutes after the slot",
+         "STUB (F-08-T3).", "int", 30, minimum=0, maximum=720, **_later("F-08")),
+    _org("appointments.missed_morning_time", "appointments", "Next-morning time",
+         "STUB (F-08-T3).", "time", "09:00", **_later("F-08")),
     # --- Consultation -----------------------------------------------------------------------------
     _org("consultation.speech_service", "consultation", "Speech-to-text service",
          "Service that types dictated notes; none until the pilot.", "choice", "none",
