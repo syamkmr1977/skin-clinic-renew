@@ -60,6 +60,17 @@ export function JourneyFormDialog({
     setPlanned(sessions ? String(sessions) : '')
   }
 
+  // The fields an edit changes; an edit that changes nothing is not sent (review #67 F4).
+  const changes = edit
+    ? {
+        ...(Number(doctor) !== edit.doctor_id ? { doctor_id: Number(doctor) } : {}),
+        ...(startDate !== edit.start_date ? { start_date: startDate } : {}),
+        ...((planned ? Number(planned) : null) !== edit.planned_sessions ? { planned_sessions: planned ? Number(planned) : null } : {}),
+        ...(treatment && edit.treatment_id === null ? { treatment_id: Number(treatment) } : {}),
+      }
+    : {}
+  const [unchanged, setUnchanged] = useState(false)
+
   const save = useMutation({
     mutationFn: () => {
       if (target.kind === 'start') {
@@ -73,15 +84,7 @@ export function JourneyFormDialog({
         }
         return api<unknown>('/journeys', { json: body, idempotencyKey: request.idFor(body) })
       }
-      const j = target.journey
-      const body = {
-        ...(Number(doctor) !== j.doctor_id ? { doctor_id: Number(doctor) } : {}),
-        ...(startDate !== j.start_date ? { start_date: startDate } : {}),
-        ...((planned ? Number(planned) : null) !== j.planned_sessions ? { planned_sessions: planned ? Number(planned) : null } : {}),
-        ...(treatment && j.treatment_id === null ? { treatment_id: Number(treatment) } : {}),
-        version: j.version,
-      }
-      return api<unknown>(`/journeys/${j.id}`, { method: 'PATCH', json: body })
+      return api<unknown>(`/journeys/${target.journey.id}`, { method: 'PATCH', json: { ...changes, version: target.journey.version } })
     },
     onSuccess: () => {
       request.forget()
@@ -106,7 +109,10 @@ export function JourneyFormDialog({
       ...(!startDate ? { start_date: 'Enter the start date.' } : {}),
     }
     setErrors(found)
-    if (Object.keys(found).length === 0) save.mutate()
+    if (Object.keys(found).length > 0) return
+    const nothing = edit !== null && Object.keys(changes).length === 0
+    setUnchanged(nothing)
+    if (!nothing) save.mutate()
   }
   const title = edit ? 'Edit journey' : 'Start journey'
   return (
@@ -134,6 +140,11 @@ export function JourneyFormDialog({
         {error ? (
           <div className="md:col-span-2">
             <Note tone="error">{error}</Note>
+          </div>
+        ) : null}
+        {unchanged ? (
+          <div className="md:col-span-2">
+            <Note tone="info">Nothing has changed.</Note>
           </div>
         ) : null}
         {edit ? (

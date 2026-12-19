@@ -77,13 +77,25 @@ def _names(db: Session, model: Any, ids: set[int]) -> dict[int, str]:
     return {i: name for i, name in db.execute(select(model.id, model.name).where(model.id.in_(ids)))}
 
 
-def labels(db: Session, journey_ids: set[int]) -> dict[int, str]:
-    """The label of each journey: its treatment's name, or its category's without one."""
+def labels(db: Session, actor: Actor, journey_ids: set[int]) -> dict[int, str]:
+    """The label of each journey the actor may see: its treatment's name, or its category's without one.
+    A journey the actor may not see (organisation, branches, own-journey rule) has no label (PRD req. 23;
+    review #66 F1)."""
     if not journey_ids:
         return {}
+    query = access.visible(
+        scoped(
+            select(TreatmentJourney.id, ProcedureMaster.name, TreatmentCategory.name).select_from(
+                TreatmentJourney
+            ),
+            TreatmentJourney,
+            actor,
+        ),
+        db,
+        actor,
+    )
     rows = db.execute(
-        select(TreatmentJourney.id, ProcedureMaster.name, TreatmentCategory.name)
-        .join(TreatmentCategory, TreatmentCategory.id == TreatmentJourney.treatment_category_id)
+        query.join(TreatmentCategory, TreatmentCategory.id == TreatmentJourney.treatment_category_id)
         .outerjoin(ProcedureMaster, ProcedureMaster.id == TreatmentJourney.treatment_id)
         .where(TreatmentJourney.id.in_(journey_ids))
     )
@@ -249,7 +261,7 @@ def active_for_booking(db: Session, actor: Actor, patient_id: int, branch_id: in
             .order_by(TreatmentJourney.start_date.desc(), TreatmentJourney.id.desc())
         )
     )
-    names = labels(db, {r.id for r in rows})
+    names = labels(db, actor, {r.id for r in rows})
     doctors = _names(db, Doctor, {r.doctor_id for r in rows})
     return {
         "items": [

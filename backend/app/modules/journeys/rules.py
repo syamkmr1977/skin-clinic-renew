@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
-from app.modules.appointments import models as appointment_status
+from app.modules.appointments import statuses as appointment_status
 
 ACTIVE = "active"
 ON_HOLD = "on_hold"

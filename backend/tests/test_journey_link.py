@@ -10,8 +10,6 @@ AC4 the reschedule and switch-off rules. End to end through the API, except the 
 invented organisation and removes it afterwards. Every name, number and mobile is invented (inv#8).
 """
 
-import threading
-import time as clock
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -20,10 +18,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
 from app.core.permissions import PERMISSIONS
 from app.core.ratelimit import sign_in_limiter
 from app.core.request_context import Actor
@@ -56,6 +53,7 @@ from tests.appointments_support import (
     walk_in_slot,
 )
 from tests.conftest import PASSWORD, sign_in
+from tests.journeys_support import own_session, race
 
 BRANCH_HEADER = "x-branch-id"
 YESTERDAY = today() - timedelta(days=1)
@@ -397,27 +395,6 @@ def test_the_switch_at_another_branch_does_not_apply(link, db, set_setting):
 # Real concurrent transactions need committed data: an invented organisation is committed (audit off,
 # so nothing append-only is written to the shared history) and removed at the end.
 
-WAIT_SECONDS = 5.0
-JOIN_SECONDS = 15.0
-
-
-@contextmanager
-def _own_session(engine) -> Iterator[Session]:
-    conn: Connection = engine.connect()
-    conn.execute(text("SET lock_timeout = '10s'"))
-    conn.commit()
-    session = Session(bind=conn, expire_on_commit=False)
-    session.info["audit_disabled"] = True
-    try:
-        yield session
-    finally:
-        session.rollback()
-        session.close()
-        conn.rollback()
-        conn.execute(text("RESET lock_timeout"))
-        conn.commit()
-        conn.close()
-
 
 @dataclass
 class Committed:
@@ -431,7 +408,7 @@ class Committed:
 def _committed(engine) -> Iterator[Committed]:
     """An invented organisation, clinic branch, doctor working every day 09:00 to 10:00, a
     needs-journey type, a patient and one Active journey, committed; everything removed afterwards."""
-    with _own_session(engine) as setup:
+    with own_session(engine) as setup:
         org_id: int | None = None
         try:
             code = "JL" + uuid.uuid4().hex[:6].upper()
@@ -494,63 +471,6 @@ def _committed(engine) -> Iterator[Committed]:
             setup.commit()
 
 
-def _attempt(action: Callable[[], Any]) -> tuple[str, Any]:
-    try:
-        return "ok", action()
-    except Exception as exc:  # the outcome is what the test compares
-        code = exc.code if isinstance(exc, AppError) else type(getattr(exc, "orig", None) or exc).__name__
-        return code, None
-
-
-def _race(
-    engine, c: Committed, first: Callable[[Session], Any], second: Callable[[Session], Any]
-) -> tuple[str, str, bool, Any]:
-    """Session 1 runs ``first`` and keeps its transaction open; session 2 runs ``second`` and should
-    wait on a lock. Then session 1 commits. Returns both outcomes, whether session 2 waited and its
-    result."""
-    with _own_session(engine) as one, _own_session(engine) as two:
-        one.info["actor"] = two.info["actor"] = c.actor
-        first_outcome, _ = _attempt(lambda: first(one))
-        result: dict[str, Any] = {}
-        pid: list[int] = []
-        ready = threading.Event()
-
-        def run() -> None:
-            pid.append(int(two.scalar(text("SELECT pg_backend_pid()")) or 0))
-            ready.set()
-            outcome, value = _attempt(lambda: second(two))
-            if outcome == "ok":
-                outcome, _ = _attempt(two.commit)
-            else:
-                two.rollback()
-            result["outcome"], result["value"] = outcome, value
-
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        waited = False
-        try:
-            if ready.wait(WAIT_SECONDS):
-                deadline = clock.monotonic() + WAIT_SECONDS
-                with engine.connect() as watcher:
-                    while clock.monotonic() < deadline and worker.is_alive():
-                        kind = watcher.execute(
-                            text("SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
-                            {"pid": pid[0]},
-                        ).scalar()
-                        watcher.rollback()
-                        if kind == "Lock":
-                            waited = True
-                            break
-                        clock.sleep(0.02)
-            if first_outcome == "ok":
-                one.commit()
-        finally:
-            one.rollback()
-            worker.join(JOIN_SECONDS)
-        assert not worker.is_alive(), "the second request never finished"
-        return first_outcome, result["outcome"], waited, result["value"]
-
-
 def _close(c: Committed) -> Callable[[Session], Any]:
     from app.modules.journeys import service as journeys
     from app.modules.journeys.schemas import CloseIn
@@ -561,7 +481,7 @@ def _close(c: Committed) -> Callable[[Session], Any]:
 
 
 def _booked(engine, c: Committed) -> list[tuple[int | None, str]]:
-    with _own_session(engine) as check:
+    with own_session(engine) as check:
         return [
             (row.journey_id, row.status)
             for row in check.scalars(
@@ -571,7 +491,7 @@ def _booked(engine, c: Committed) -> list[tuple[int | None, str]]:
 
 
 def _journey_status(engine, c: Committed) -> str:
-    with _own_session(engine) as check:
+    with own_session(engine) as check:
         row = check.get(TreatmentJourney, c.journey_id)
         assert row is not None
         return row.status
@@ -579,7 +499,7 @@ def _journey_status(engine, c: Committed) -> str:
 
 def test_a_booking_first_holds_the_journey_and_the_close_waits_and_lists_it(engine):
     with _committed(engine) as c:
-        first, second, waited, closed = _race(
+        first, second, waited, closed = race(
             engine, c, lambda s: appointments.book(s, c.actor, c.booking), _close(c)
         )
         assert first == "ok"
@@ -594,7 +514,7 @@ def test_a_booking_first_holds_the_journey_and_the_close_waits_and_lists_it(engi
 
 def test_a_close_first_makes_the_waiting_booking_answer_journey_not_active(engine):
     with _committed(engine) as c:
-        first, second, waited, _ = _race(
+        first, second, waited, _ = race(
             engine, c, _close(c), lambda s: appointments.book(s, c.actor, c.booking)
         )
         assert first == "ok"
