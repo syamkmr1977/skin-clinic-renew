@@ -93,7 +93,7 @@ function JourneyView({ id, detail }: { id: number; detail: JourneyDetail }) {
               <AwaitingLine progress={p} />
             </Detail>
             <Detail label="Last visit">{p.last_visit ? formatDate(p.last_visit) : null}</Detail>
-            <Detail label="Next visit">{nextText(j.status, p)}</Detail>
+            <Detail label="Next visit">{nextText(j.status, p).replace(/^Next /, "")}</Detail>
             {j.closed_at ? <Detail label={`${j.status_label} on`}>{formatDate(j.closed_at)}</Detail> : null}
           </DetailList>
         </CardBody>
