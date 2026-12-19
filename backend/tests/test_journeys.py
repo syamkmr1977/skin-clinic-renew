@@ -90,6 +90,16 @@ WRITE_ROUTES = {
 }
 
 
+# F-10-T4: the one POST that only reads (the Treatments list; a patient search never travels in a URL).
+READ_POSTS = {("POST", "/journeys/search")}
+
+
+def read_url(path: str, journey: dict[str, Any]) -> str:
+    """A URL of a GET route of the module for ``journey``: its id, and the patient the picker needs."""
+    url = API + path.replace("{journey_id}", str(journey["id"]))
+    return url + f"?patient_id={journey['patient_id']}" if path == "/journeys/active" else url
+
+
 def key() -> dict[str, str]:
     return {"Idempotency-Key": uuid.uuid4().hex}
 
@@ -901,7 +911,7 @@ def _write_calls(
     """(method, url, body) for every write route of the module on journey ``j`` (reopen on ``closed``)."""
     calls = []
     for method, path, _ in _journey_routes():
-        if method == "GET":
+        if method == "GET" or (method, path) in READ_POSTS:
             continue
         if path == "/journeys":
             calls.append((method, J, w.body()))
@@ -980,7 +990,7 @@ def test_with_the_switch_off_at_a_branch_every_write_there_answers_journeys_disa
         assert r.json()["error"]["code"] == "journeys_disabled", (method, url, r.text)
     for method, path, _ in _journey_routes():
         if method == "GET":
-            r = w.client.get(API + path.replace("{journey_id}", str(j["id"])), headers=w.admin)
+            r = w.client.get(read_url(path, j), headers=w.admin)
             assert r.status_code == 200, (path, r.text)
     after = (w.db.scalar(select(func.count()).select_from(TreatmentJourney)),
              w.db.scalar(select(func.count()).select_from(JourneyNote)))  # fmt: skip

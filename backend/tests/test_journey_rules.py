@@ -256,3 +256,74 @@ def test_numbering_closes_up_after_an_undo_and_a_later_recorded_earlier_date():
     earlier = [*first, S(4, "completed", DAY - timedelta(days=20), _at(DAY, 9))]
     assert rules.number_sessions(earlier) == {4: 1, 1: 2, 2: 3, 3: 4}
     assert rules.number_sessions([]) == {}
+
+
+# --- The timeline: merge order and the permission filter (F-10-T4; PRD #62 req. 9; AC-TRT-03) --------
+
+T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def item(source: str, event_id: int, kind: str, minutes: int = 0, **extra: object) -> rules.TimelineItem:
+    return rules.TimelineItem(
+        source=source, event_id=event_id, kind=kind, label=kind, at=T0 + timedelta(minutes=minutes), **extra
+    )  # type: ignore[arg-type]
+
+
+J, AP = rules.JOURNEY_SOURCE, rules.APPOINTMENT_SOURCE
+
+
+def test_the_timeline_is_newest_first_and_the_same_moment_orders_by_source_then_id():
+    items = [
+        item(J, 1, "started", 0),
+        item(AP, 7, "booked", 5),
+        item(J, 2, "held", 5),
+        item(J, 3, "resumed", 5),
+        item(AP, 8, "arrived", 10),
+    ]
+    got = [(i.source, i.event_id) for i in rules.merge_timeline(items)]
+    assert got == [(AP, 8), (J, 3), (J, 2), (AP, 7), (J, 1)]
+    # The order does not depend on the order the rows were read in.
+    assert [(i.source, i.event_id) for i in rules.merge_timeline(reversed(items))] == got
+    assert rules.merge_timeline([]) == []
+
+
+def test_every_event_kind_has_a_label_and_no_label_carries_text():
+    assert set(rules.EVENT_LABELS) == set(rules.EVENT_KINDS)
+    assert set(rules.APPOINTMENT_EVENT_LABELS) == {
+        "booked", "rescheduled", "cancelled", "arrived", "missed", "missed_closed"
+    }  # fmt: skip
+
+
+def _mixed() -> list[rules.TimelineItem]:
+    return [
+        item(J, 1, "started", 0),
+        item(J, 2, "note_added", 1, note_id=11),
+        item(J, 3, "completed", 2, note_id=12),
+        item(J, 4, "session_attended", 3, session_id=21),
+        item(J, 5, "session_completed", 4, session_id=21),
+        item(J, 6, "session_undone", 5, session_id=21, note_id=13),
+        item(AP, 9, "arrived", 6, appointment_id=31),
+    ]
+
+
+def test_without_the_notes_right_no_note_event_and_no_note_id_remain():
+    got = rules.filter_timeline(_mixed(), can_notes=False, can_sessions=True)
+    assert [i.kind for i in got] == [
+        "started", "completed", "session_attended", "session_completed", "session_undone", "arrived"
+    ]  # fmt: skip
+    assert all(i.note_id is None for i in got)
+    assert [i.session_id for i in got if i.kind.startswith("session_")] == [21, 21, 21]
+
+
+def test_without_the_sessions_right_no_session_event_remains():
+    got = rules.filter_timeline(_mixed(), can_notes=True, can_sessions=False)
+    assert [i.kind for i in got] == ["started", "note_added", "completed", "arrived"]
+    assert [i.note_id for i in got] == [None, 11, 12, None]
+    assert got[-1].appointment_id == 31  # appointment events are not session events
+
+
+def test_with_both_rights_nothing_is_dropped_and_with_neither_only_plain_items_stay():
+    assert rules.filter_timeline(_mixed(), True, True) == _mixed()
+    got = rules.filter_timeline(_mixed(), False, False)
+    assert [i.kind for i in got] == ["started", "completed", "arrived"]
+    assert all(i.note_id is None and i.session_id is None for i in got)
