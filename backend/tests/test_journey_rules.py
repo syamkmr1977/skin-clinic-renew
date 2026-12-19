@@ -1,8 +1,9 @@
-"""Journey rules without a database (F-10-T1; PRD #62 req. 2, 3, 3a, 6, 21; tech spec #62 §Testing T1;
-inv#9): the statuses and their display order, the moves table with the permission each move needs,
-the start-date bound, the treatment-required rule and the planned-sessions bound."""
+"""Journey rules without a database (F-10-T1, F-10-T3; PRD #62 req. 2, 3, 3a, 6, 7, 21, 22; tech spec #62
+§Testing T1, T3; inv#9): the statuses and their display order, the moves table with the permission each
+move needs, the start-date bound, the treatment-required rule and the planned-sessions bound; the
+session moves, progress (completed sessions only), last and next visit, and session numbering."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import product
 
 import pytest
@@ -111,3 +112,147 @@ def test_the_treatment_is_required_only_while_the_setting_is_on():
                                            (-1, False), (1000, False)])  # fmt: skip
 def test_planned_sessions_are_empty_or_one_to_the_cap(value, ok):
     assert rules.planned_sessions_ok(value) is ok
+
+
+# --- Sessions, progress and numbering (F-10-T3; task #65 AC1; PRD #62 req. 7, 8, 22; REQ-TRT-004;
+# BR-TRT-025; tech spec #62 §Testing T3) ------------------------------------------------------------
+
+S = rules.SessionFact
+L = rules.LinkedFact
+NOW = datetime(2026, 12, 19, 10, 0, tzinfo=UTC)
+DAY = date(2026, 12, 19)
+
+
+def _at(day: date, hour: int, minute: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC)
+
+
+def _linked(ident: int, status: str, day: date, hour: int, minutes: int = 15) -> rules.LinkedFact:
+    return L(ident, status, day, _at(day, hour), _at(day, hour) + timedelta(minutes=minutes))
+
+
+def test_the_session_moves_table():
+    att, done, undone = rules.ATTENDED, rules.SESSION_COMPLETED, rules.UNDONE
+    assert rules.session_move_to("attend", None, True) == att
+    assert rules.session_move_to("attend", None, False) is None  # an attended session has an appointment
+    assert rules.session_move_to("complete", att, True) == done
+    assert rules.session_move_to("record", None, False) == done
+    assert rules.session_move_to("record", None, True) is None  # recorded only without an appointment
+    assert rules.session_move_to("undo", done, True) == att  # an appointment session returns to attended
+    assert rules.session_move_to("undo", done, False) == undone  # a manual one is undone for good
+    refused = [
+        ("complete", done, True), ("complete", undone, False), ("complete", None, True), ("undo", att, True),
+        ("undo", undone, False), ("attend", att, True), ("unknown", att, True),
+    ]  # fmt: skip
+    for action, status, has in refused:
+        assert rules.session_move_to(action, status, has) is None, (action, status, has)
+
+
+def test_each_session_move_names_its_permission_event_and_journey_statuses():
+    expected = {
+        "attend": (None, "session_attended", rules.STATUSES),
+        "complete": ("journeys.sessions.complete", "session_completed", (A,)),
+        "record": ("journeys.edit", "session_completed", (A,)),
+        "undo": ("journeys.edit", "session_undone", (A, H)),
+    }
+    assert set(rules.SESSION_MOVES) == set(expected)
+    for action, (permission, event, statuses) in expected.items():
+        move = rules.SESSION_MOVES[action]
+        assert (move.permission, move.event, move.journey_statuses) == (permission, event, statuses)
+        assert move.permission is None or move.permission in PERMISSIONS
+        assert move.event in rules.EVENT_KINDS
+
+
+def test_progress_counts_completed_sessions_only():
+    sessions = [
+        S(1, "completed", DAY - timedelta(days=9), _at(DAY - timedelta(days=9), 9)),
+        S(2, "attended", DAY - timedelta(days=2)),
+        S(3, "undone", DAY - timedelta(days=5)),
+        S(4, "completed", DAY - timedelta(days=4), _at(DAY - timedelta(days=4), 9)),
+        S(5, "attended", DAY - timedelta(days=1)),
+    ]
+    # Booked, cancelled, rescheduled (still scheduled) and missed appointments never count.
+    linked = [
+        _linked(11, "scheduled", DAY + timedelta(days=3), 9),
+        _linked(12, "cancelled", DAY - timedelta(days=3), 9),
+        _linked(13, "missed", DAY - timedelta(days=6), 9),
+        _linked(14, "scheduled", DAY + timedelta(days=10), 9),
+    ]
+    got = rules.progress(6, sessions, linked, NOW)
+    assert (got.done, got.attended, got.planned) == (2, 2, 6)
+
+
+def test_progress_without_sessions_or_a_plan():
+    got = rules.progress(None, [], [], NOW)
+    assert got == rules.Progress(0, 0, None, None, None, None)
+    got = rules.progress(None, [S(1, "completed", DAY, _at(DAY, 9))], [], NOW)
+    assert (got.done, got.planned) == (1, None)  # no plan: the count only
+
+
+def test_a_count_above_the_plan_is_kept():
+    sessions = [
+        S(i, "completed", DAY - timedelta(days=i), _at(DAY - timedelta(days=i), 9)) for i in range(1, 8)
+    ]
+    got = rules.progress(6, sessions, [], NOW)
+    assert (got.done, got.planned) == (7, 6)
+
+
+def test_last_visit_is_the_latest_arrived_or_completed_appointment_or_completed_session():
+    linked = [
+        _linked(1, "arrived", DAY - timedelta(days=6), 9),
+        _linked(2, "completed", DAY - timedelta(days=4), 9),  # any type, arrived or completed
+        _linked(3, "cancelled", DAY - timedelta(days=1), 9),  # never a visit
+        _linked(4, "missed", DAY - timedelta(days=2), 9),
+    ]
+    assert rules.progress(None, [], linked, NOW).last_visit == DAY - timedelta(days=4)
+    later = [S(9, "completed", DAY - timedelta(days=3), _at(DAY, 8))]
+    assert rules.progress(None, later, linked, NOW).last_visit == DAY - timedelta(days=3)
+    # An attended or undone session is not a completed one, so it does not set the last visit here.
+    other = [S(8, "attended", DAY), S(7, "undone", DAY - timedelta(days=1))]
+    assert rules.progress(None, other, linked, NOW).last_visit == DAY - timedelta(days=4)
+    assert rules.progress(None, [], [], NOW).last_visit is None
+
+
+def test_next_visit_is_the_earliest_scheduled_appointment_whose_slot_has_not_ended():
+    linked = [
+        _linked(1, "scheduled", DAY + timedelta(days=5), 9),
+        _linked(2, "scheduled", DAY + timedelta(days=2), 11),
+        _linked(3, "scheduled", DAY, 9, minutes=30),  # 09:00-09:30 today: ended before NOW (10:00)
+        _linked(4, "arrived", DAY + timedelta(days=1), 9),
+        _linked(5, "cancelled", DAY + timedelta(days=1), 8),
+    ]
+    got = rules.progress(None, [], linked, NOW)
+    assert (got.next_visit, got.next_appointment_id) == (_at(DAY + timedelta(days=2), 11), 2)
+    # A slot under way now has not ended: it is still the next visit.
+    running = [*linked, _linked(6, "scheduled", DAY, 9, minutes=90)]  # 09:00-10:30
+    assert rules.progress(None, [], running, NOW).next_appointment_id == 6
+    ended = [_linked(7, "scheduled", DAY, 9, minutes=60)]  # ends exactly at NOW
+    got = rules.progress(None, [], ended, NOW)
+    assert (got.next_visit, got.next_appointment_id) == (None, None)
+
+
+def test_sessions_are_numbered_by_date_then_completion_time_then_id():
+    d1, d2 = DAY - timedelta(days=10), DAY - timedelta(days=3)
+    sessions = [
+        S(30, "completed", d2, _at(DAY, 9)),
+        S(10, "completed", d1, _at(DAY, 12)),  # earliest date, though completed last
+        S(21, "completed", d2, _at(DAY, 8)),  # same date, completed earlier
+        S(20, "completed", d2, _at(DAY, 9)),  # same date and time as 30: the lower id first
+        S(40, "attended", d1),
+        S(50, "undone", d1),
+    ]
+    assert rules.number_sessions(sessions) == {10: 1, 21: 2, 20: 3, 30: 4}
+
+
+def test_numbering_closes_up_after_an_undo_and_a_later_recorded_earlier_date():
+    first = [S(1, "completed", DAY - timedelta(days=9), _at(DAY, 8)),
+             S(2, "completed", DAY - timedelta(days=6), _at(DAY, 8)),
+             S(3, "completed", DAY - timedelta(days=3), _at(DAY, 8))]  # fmt: skip
+    assert rules.number_sessions(first) == {1: 1, 2: 2, 3: 3}
+    undone = [first[0], S(2, "undone", DAY - timedelta(days=6)), first[2]]
+    assert rules.number_sessions(undone) == {1: 1, 3: 2}
+    back_to_attended = [first[0], S(2, "attended", DAY - timedelta(days=6)), first[2]]
+    assert rules.number_sessions(back_to_attended) == {1: 1, 3: 2}
+    earlier = [*first, S(4, "completed", DAY - timedelta(days=20), _at(DAY, 9))]
+    assert rules.number_sessions(earlier) == {4: 1, 1: 2, 2: 3, 3: 4}
+    assert rules.number_sessions([]) == {}

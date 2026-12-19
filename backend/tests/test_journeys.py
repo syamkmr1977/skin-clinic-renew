@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -34,7 +34,7 @@ from app.modules.appointments import rules as appointment_rules
 from app.modules.appointments.models import Appointment
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import MASK
-from app.modules.journeys.models import JourneyEvent, JourneyNote, TreatmentJourney
+from app.modules.journeys.models import JourneyEvent, JourneyNote, JourneySession, TreatmentJourney
 from app.modules.masters.models.doctors import Doctor, DoctorBranch
 from app.modules.masters.models.lists import AppointmentType
 from app.modules.masters.models.treatments import ProcedureMaster, TreatmentCategory
@@ -83,6 +83,10 @@ WRITE_ROUTES = {
     ("POST", "/journeys/{journey_id}/discontinue"): "journeys.cancel",
     ("POST", "/journeys/{journey_id}/reopen"): "journeys.reopen",
     ("POST", "/journeys/{journey_id}/notes"): "journeys.notes.create",
+    # F-10-T3: the session actions.
+    ("POST", "/journeys/{journey_id}/sessions/{session_id}/complete"): "journeys.sessions.complete",
+    ("POST", "/journeys/{journey_id}/sessions"): "journeys.edit",
+    ("POST", "/journeys/{journey_id}/sessions/{session_id}/undo"): "journeys.edit",
 }
 
 
@@ -867,8 +871,28 @@ def test_each_write_route_is_refused_without_its_code(w, db):
             target = closed if path.endswith("/reopen") else j
             url = API + path.replace("{journey_id}", str(target["id"]))
             body = w.body() if path == "/journeys" else {"version": target["version"]}
+            if "/sessions" in path:
+                url, body = _session_call(w, path, target)
             r = w.client.request(method, url, json=body, headers={**headers, **key()})
             assert r.status_code == 403, (code, method, path, r.text)
+
+
+def _session_call(w: World, path: str, target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """(url, body) of a session route of journey ``target`` (F-10-T3), on a completed session
+    recorded on it directly."""
+    if "{session_id}" not in path:
+        return API + path.replace("{journey_id}", str(target["id"])), {"session_date": today().isoformat()}
+    row = JourneySession(
+        organisation_id=w.org, branch_id=target["branch_id"], journey_id=target["id"], session_date=today(),
+        status="completed", source="manual", completed_at=datetime.now(UTC),
+    )  # fmt: skip
+    w.db.add(row)
+    w.db.flush()
+    url = API + path.replace("{journey_id}", str(target["id"])).replace("{session_id}", str(row.id))
+    body: dict[str, Any] = {"version": row.version}
+    if path.endswith("/undo"):
+        body["reason"] = "Invented reason"
+    return url, body
 
 
 def _write_calls(
@@ -881,6 +905,9 @@ def _write_calls(
             continue
         if path == "/journeys":
             calls.append((method, J, w.body()))
+            continue
+        if "/sessions" in path:
+            calls.append((method, *_session_call(w, path, j)))
             continue
         target = closed if path.endswith("/reopen") else j
         url = API + path.replace("{journey_id}", str(target["id"]))
@@ -904,7 +931,7 @@ def test_a_doctor_without_view_all_gets_not_found_on_another_doctors_journey(w):
         w.act(closed_theirs["id"], "complete", {"notes": "x", "version": closed_theirs["version"]})
     )["journey"]
     calls = [c for c in _write_calls(w, theirs, closed_theirs) if c[1] != J]
-    assert len(calls) >= 7
+    assert len(calls) >= 10
     for method, url, body in calls:
         r = w.client.request(method, url, json=body, headers={**w.users["doctor"], **key()})
         assert r.status_code == 404, (method, url, r.text)
@@ -946,7 +973,7 @@ def test_with_the_switch_off_at_a_branch_every_write_there_answers_journeys_disa
               w.db.scalar(select(func.count()).select_from(JourneyNote)))  # fmt: skip
     set_setting("journeys.enabled", False, organisation_id=w.org, branch_id=w.a1.id)
     calls = _write_calls(w, j, closed)
-    assert len(calls) >= 8
+    assert len(calls) >= 11
     for method, url, body in calls:
         r = w.client.request(method, url, json=body, headers={**w.admin, **key()})
         assert r.status_code == 409, (method, url, r.text)
