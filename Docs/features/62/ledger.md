@@ -27,3 +27,7 @@
 | 2026-12-19 07:55 | review agent | reviewer | 1.8 min | task=64 tokens=131506 model=opus verdict=PASS comment=7863476500; non-trigger F1 (journey label in answers) to T4 (#66) |
 | 2026-12-19 07:56 | integrate | coordinator | 160 min | task=64 feature head 831dad2f0a2ccf069450b4b57c91a01085528c3a; elapsed lane start to integration 160 min including about 2 h usage-limit wait, about 40 min without it (approved P50 1 h / P90 2 h); agent compute about 29 min (approved P50 0.75 h / P90 1.5 h): below P50 |
 | 2026-12-19 07:57 | lane start | coordinator | — | task=65 |
+| 2026-12-19 08:26 | implementation agent | implementation | 28.4 min | task=65 tokens=218880 model=opus head=ed10cd2 (stub be0fe2d, RED 05fe37a); focused 300 passed (test_appointments_arrival unchanged) |
+| 2026-12-19 08:28 | review agent | reviewer | 1.5 min | task=65 tokens=140471 model=opus verdict=PASS comment=7863887533; non-triggers F1 (test_journeys.py outside the Files list), F2 (rules.py imports appointment status constants from an ORM module), F3 (test helper coupling) to Verify |
+| 2026-12-19 08:29 | integrate | coordinator | 32 min | task=65 feature head 90ef1da7ebd85d3c01fce9b97aa2e3b98dcaffc5; elapsed lane start to integration 32 min (approved P50 0.9 h / P90 1.75 h); agent compute about 30 min (approved P50 0.6 h / P90 1.25 h): below P50 |
+| 2026-12-19 08:29 | lane start | coordinator | — | task=66 |
