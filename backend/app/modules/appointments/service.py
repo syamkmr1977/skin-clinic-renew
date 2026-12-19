@@ -56,6 +56,7 @@ from app.modules.appointments.schemas import (
     RescheduleIn,
 )
 from app.modules.audit.service import record_event
+from app.modules.journeys.link import check_link
 from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import AppointmentType
 from app.modules.masters.service import active_options
@@ -1292,6 +1293,13 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
             raise _invalid("Book and arrive is for today only.", "arrive_today_only", "date")
         if branch.id != actor.active_branch_id:
             raise Conflict(SWITCH_BRANCH, code="switch_branch")
+    # F-10 (AC-APT-03): after the type and the patient lock, before the slot; the journey row is held
+    # FOR SHARE until commit (lock order appointment, patient, journey, doctor-day, holiday, leave).
+    # A new patient has no journey yet, so a refusal here takes no patient number.
+    journey_id = check_link(
+        db, actor, patient_id=patient.id if patient is not None else None, branch_id=branch.id,
+        type_id=type_id, journey_id=body.journey_id,
+    )  # fmt: skip
     with db.begin_nested():
         taken = _take_slot(db, actor, branch, doctor, body.date, body.start_time, overbook=body.overbook)
         if prepared is not None and body.new_patient is not None:
@@ -1313,7 +1321,7 @@ def book(db: Session, actor: Actor, body: AppointmentIn) -> dict[str, Any]:
             source=source,
             note=(body.note or "").strip() or None,
             overbooked=taken.overbooked,
-            journey_id=None,  # PRD req. 18: the journey link stays empty until F-10
+            journey_id=journey_id,
             rebooked_from_id=rebooked.id if rebooked is not None else None,
         )
         if rebooked is not None:
@@ -1499,10 +1507,17 @@ def reschedule(db: Session, actor: Actor, appointment_id: int, body: RescheduleI
     _not_missed(db, row)
     branch = diary_branch(db, actor, row.branch_id)
     doctor = doctor_at(db, actor, branch, body.doctor_id or row.doctor_id)
+    # F-10 (PRD #62 req. 12): a linked appointment keeps its link (still Active when its type needs
+    # one); an unlinked one of a needs-journey type is linked with the move. Before the slot lock.
+    journey_id = check_link(
+        db, actor, patient_id=row.patient_id, branch_id=row.branch_id, type_id=row.appointment_type_id,
+        journey_id=body.journey_id, current_journey_id=row.journey_id,
+    )  # fmt: skip
     with db.begin_nested():
         taken = _take_slot(
             db, actor, branch, doctor, body.date, body.start_time, overbook=body.overbook, exclude_id=row.id
         )
+        row.journey_id = journey_id
         old_start, old_doctor = row.starts_at, row.doctor_id
         row.local_date, row.starts_at, row.ends_at = taken.day, taken.starts_at, taken.ends_at
         row.doctor_id, row.overbooked = doctor.id, taken.overbooked
