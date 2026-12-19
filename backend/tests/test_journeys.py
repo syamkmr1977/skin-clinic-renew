@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.permissions import ACCESS_ATTR, DEFAULT_ROLES, MODULE_TITLES, PERMISSIONS
+from app.core.ratelimit import sign_in_limiter
 from app.core.request_context import Actor
 from app.devdata.synthetic import Synthetic, SyntheticWorld
 from app.main import create_app
@@ -126,6 +127,7 @@ class World:
         if doctor_id is not None:
             made.doctor_id = doctor_id
             self.db.flush()
+        sign_in_limiter.reset()  # many invented users sign in from one address in a test
         return sign_in(self.client, made.username)
 
     @property
@@ -436,7 +438,7 @@ def test_the_appointment_type_master_shows_the_two_flags(client, world):
     assert fields["needs_journey"]["type"] == "bool" and fields["counts_as_session"]["type"] == "bool"
     made = ok(client.post(f"{API}/admin/masters/appointment-types", json={"name": "Invented Session Visit"},
                           headers={**admin, **key()}), 201)  # fmt: skip
-    assert made["needs_journey"] is False and made["counts_as_session"] is False
+    assert made["values"]["needs_journey"] is False and made["values"]["counts_as_session"] is False
 
 
 # --- AC2: Start ----------------------------------------------------------------------------------
