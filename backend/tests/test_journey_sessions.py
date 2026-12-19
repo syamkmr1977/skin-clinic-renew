@@ -337,9 +337,9 @@ def test_complete_refuses_an_outdated_copy_and_a_completed_session(ss):
 def test_a_repeated_completion_with_one_key_replays(ss):
     j = ss.journey()
     session = ss.attended(j)
-    idem = key()
-    first = ss.complete(j, session, idem=idem)
-    second = ss.complete(j, session.id, version=session.version, idem=idem)
+    idem, copy = key(), session.version  # the same request twice, from the same copy
+    first = ss.complete(j, session.id, version=copy, idem=idem)
+    second = ss.complete(j, session.id, version=copy, idem=idem)
     assert first.status_code == second.status_code == 200
     assert second.headers.get("Idempotent-Replay") == "true"
     assert second.json() == first.json()
