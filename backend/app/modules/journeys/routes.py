@@ -1,0 +1,129 @@
+"""Journeys API (F-10-T1: start, edit, hold, resume, complete, discontinue, reopen and notes; tech spec #62
+§Contracts, routes).
+
+Every route declares one access rule (inv#3); a status move's rule is the permission its entry in
+``rules.MOVES`` names, so Completed (``journeys.close``) and Discontinued (``journeys.cancel``) can be
+granted apart. Creates and status actions take an ``Idempotency-Key``; changes to an existing journey
+carry its ``version`` (inv#11). Every write answers 409 ``journeys_disabled`` while the switch is off
+at the journey's branch. There is no delete route (inv#5); notes are never edited.
+"""
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.core.db import get_db
+from app.core.idempotency import HEADER, run_once
+from app.core.permissions import require
+from app.core.request_context import Actor
+from app.modules.journeys import rules, service
+from app.modules.journeys.schemas import CloseIn, EditIn, NoteIn, ReopenIn, StartIn, VersionIn
+
+router = APIRouter(tags=["journeys"])
+CREATE = "journeys.create"
+EDIT = "journeys.edit"
+NOTES_CREATE = "journeys.notes.create"
+
+
+def _move(
+    db: Session, actor: Actor, journey_id: int, action: str, body: BaseModel, key: str | None
+) -> JSONResponse:
+    return run_once(
+        db, actor, key, f"POST /journeys/{journey_id}/{action}", body.model_dump(mode="json"),
+        lambda: service.change_status(db, actor, journey_id, action, body),  # type: ignore[arg-type]
+        status_code=200,
+    )  # fmt: skip
+
+
+@router.post("/journeys", status_code=201)
+def start(
+    body: StartIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(CREATE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, "POST /journeys", body.model_dump(mode="json"),
+        lambda: service.start(db, actor, body),
+    )  # fmt: skip
+
+
+@router.patch("/journeys/{journey_id}")
+def edit(
+    journey_id: int, body: EditIn, actor: Actor = require(EDIT), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    result = service.edit(db, actor, journey_id, body)
+    db.commit()
+    return result
+
+
+@router.post("/journeys/{journey_id}/hold")
+def hold(
+    journey_id: int,
+    body: VersionIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(rules.MOVES["hold"].permission),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return _move(db, actor, journey_id, "hold", body, idempotency_key)
+
+
+@router.post("/journeys/{journey_id}/resume")
+def resume(
+    journey_id: int,
+    body: VersionIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(rules.MOVES["resume"].permission),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return _move(db, actor, journey_id, "resume", body, idempotency_key)
+
+
+@router.post("/journeys/{journey_id}/complete")
+def complete(
+    journey_id: int,
+    body: CloseIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(rules.MOVES["complete"].permission),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return _move(db, actor, journey_id, "complete", body, idempotency_key)
+
+
+@router.post("/journeys/{journey_id}/discontinue")
+def discontinue(
+    journey_id: int,
+    body: CloseIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(rules.MOVES["discontinue"].permission),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return _move(db, actor, journey_id, "discontinue", body, idempotency_key)
+
+
+@router.post("/journeys/{journey_id}/reopen")
+def reopen(
+    journey_id: int,
+    body: ReopenIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(rules.MOVES["reopen"].permission),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return _move(db, actor, journey_id, "reopen", body, idempotency_key)
+
+
+@router.post("/journeys/{journey_id}/notes", status_code=201)
+def add_note(
+    journey_id: int,
+    body: NoteIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(NOTES_CREATE),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /journeys/{journey_id}/notes", body.model_dump(mode="json"),
+        lambda: service.add_note(db, actor, journey_id, body),
+    )  # fmt: skip
