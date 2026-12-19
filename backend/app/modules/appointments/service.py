@@ -57,7 +57,9 @@ from app.modules.appointments.schemas import (
 )
 from app.modules.audit.service import record_event
 from app.modules.journeys import sessions as journey_sessions
+from app.modules.journeys.access import enabled as journeys_enabled
 from app.modules.journeys.link import check_link
+from app.modules.journeys.reads import labels as journey_labels
 from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import AppointmentType
 from app.modules.masters.service import active_options
@@ -415,6 +417,7 @@ def _appointment_rows(
         }
     doctors = _names(db, Doctor, (r.doctor_id for r in rows))
     types = _names(db, AppointmentType, (r.appointment_type_id for r in rows))
+    journeys = journey_labels(db, {r.journey_id for r in rows if r.journey_id is not None})
     out = []
     for r in rows:
         start, end = _times(r, zone)
@@ -444,6 +447,12 @@ def _appointment_rows(
                 "version": r.version,
                 "clash": _block_out(_clash(r, zone, holidays, leave)),
                 "rebooked_from_id": r.rebooked_from_id,
+                "journey_id": r.journey_id,
+                "journey": (
+                    {"id": r.journey_id, "label": journeys.get(r.journey_id, "")}
+                    if r.journey_id is not None
+                    else None
+                ),
             }
         )
     return out
@@ -488,13 +497,24 @@ def options(db: Session, actor: Actor) -> dict[str, Any]:
                 "code": b.code,
                 "name": b.name,
                 "doctors": [{"id": d.id, "name": d.name} for d in _branch_doctors(db, actor, b, visible)],
+                "journeys_enabled": journeys_enabled(db, actor.organisation_id, b.id),
             }
             for b in held
         ],
         "active_branch_id": active,
+        "journeys_enabled": journeys_enabled(db, actor.organisation_id, active)
+        if active is not None
+        else False,
         "today": today,
         "appointment_types": [
-            {"id": t.id, "name": t.name, "system_code": getattr(t, "system_code", None)} for t in types
+            {
+                "id": t.id,
+                "name": t.name,
+                "system_code": getattr(t, "system_code", None),
+                "needs_journey": bool(t.needs_journey),
+                "counts_as_session": bool(t.counts_as_session),
+            }
+            for t in types
         ],
         "default_appointment_type_id": default,
         "sources": [{"value": v, "label": SOURCE_LABELS[v]} for v in SOURCES],

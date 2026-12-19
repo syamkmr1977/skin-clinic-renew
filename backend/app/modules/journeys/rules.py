@@ -15,7 +15,7 @@ statuses and moves; inv#9). One authority each, unit-tested directly (tests/test
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
 from app.modules.appointments import models as appointment_status
@@ -294,10 +294,17 @@ class TimelineItem:
 def merge_timeline(items: Iterable[TimelineItem]) -> list[TimelineItem]:
     """Newest first; the same moment is ordered by source then row id (both descending), so the order
     is stable whatever order the rows were read in."""
-    return list(items)  # STUB (F-10-T4)
+    return sorted(items, key=lambda i: (i.at, i.source, i.event_id), reverse=True)
 
 
 def filter_timeline(items: Iterable[TimelineItem], can_notes: bool, can_sessions: bool) -> list[TimelineItem]:
     """Without ``journeys.notes.view``: no ``note_added`` event and no note id on any item. Without
     ``journeys.sessions.view``: no session event."""
-    return list(items)  # STUB (F-10-T4)
+    kept = []
+    for i in items:
+        if not can_notes and i.kind == NOTE_ADDED:
+            continue
+        if not can_sessions and i.kind.startswith(SESSION_EVENT_PREFIX):
+            continue
+        kept.append(i if can_notes or i.note_id is None else replace(i, note_id=None))
+    return kept

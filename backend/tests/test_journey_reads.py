@@ -200,7 +200,7 @@ def test_the_detail_lists_the_actions_the_user_may_take_and_none_for_reception(w
     assert doctor == {
         "edit": True, "hold": True, "resume": False, "complete": True, "discontinue": True,
         "reopen": False, "add_note": True, "record_session": True, "undo_session": True,
-        "complete_session": False,
+        "complete_session": True,
     }  # fmt: skip
     assert not any(ok(get(w, f"/journeys/{j['id']}", w.users["reception"]))["actions"].values())
     staff = ok(get(w, f"/journeys/{j['id']}", w.users["procedure_staff"]))["actions"]
