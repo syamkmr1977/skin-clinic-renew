@@ -84,7 +84,9 @@ class Appointment(CoreColumns, BranchScoped, LegacyTrace, Base):
         BigInteger, _fk("appointment"), comment="The missed appointment this one rebooks"
     )
     journey_id: Mapped[int | None] = mapped_column(
-        BigInteger, comment="STUB(F-10): the treatment journey; no foreign key until journeys exist"
+        BigInteger,
+        _fk("treatment_journey"),
+        comment="The treatment journey (F-10); required for a type that needs a journey",
     )
 
     __table_args__ = table_args(
@@ -186,6 +188,7 @@ Index(
     postgresql_where=text("visit_id IS NOT NULL"),
 )
 Index("ix_appointment_rebooked_from_id", Appointment.rebooked_from_id)
+Index("ix_appointment_journey_id", Appointment.journey_id, postgresql_where=text("journey_id IS NOT NULL"))
 Index(
     "ix_appointment_status_event_appointment_at",
     AppointmentStatusEvent.appointment_id,

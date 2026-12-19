@@ -36,9 +36,7 @@ class TreatmentJourney(CoreColumns, BranchScoped, LegacyTrace, Base):
     __tablename__ = "treatment_journey"
 
     patient_id: Mapped[int] = mapped_column(BigInteger, _fk("patient"), nullable=False)
-    treatment_category_id: Mapped[int] = mapped_column(
-        BigInteger, _fk("treatment_category"), nullable=False
-    )
+    treatment_category_id: Mapped[int] = mapped_column(BigInteger, _fk("treatment_category"), nullable=False)
     treatment_id: Mapped[int | None] = mapped_column(
         BigInteger,
         _fk("procedure_master"),
@@ -112,9 +110,13 @@ class JourneySession(CoreColumns, BranchScoped, LegacyTrace, Base):
         "Added (F-10); F-13 records completions from procedures here",
         CheckConstraint(_in("status", rules.SESSION_STATUSES), name="status"),
         CheckConstraint(_in("source", rules.SESSION_SOURCES), name="source"),
-        CheckConstraint("(status = 'completed') = (completed_at IS NOT NULL)", name="completed_when_completed"),
+        CheckConstraint(
+            "(status = 'completed') = (completed_at IS NOT NULL)", name="completed_when_completed"
+        ),
         CheckConstraint("(source = 'appointment') = (appointment_id IS NOT NULL)", name="appointment_source"),
-        CheckConstraint("status <> 'attended' OR appointment_id IS NOT NULL", name="attended_has_appointment"),
+        CheckConstraint(
+            "status <> 'attended' OR appointment_id IS NOT NULL", name="attended_has_appointment"
+        ),
         CheckConstraint("status <> 'undone' OR appointment_id IS NULL", name="undone_has_no_appointment"),
     )
 
