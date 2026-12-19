@@ -13,6 +13,7 @@ import { useRequestId } from '../reception/idempotency'
 import { EMPTY_PATIENT, patientFieldOf, toBody, type PatientErrors, type PatientField, type PatientValues } from '../reception/patientValues'
 import { duplicatesOf, keys as receptionKeys, type DuplicateRow, type PatientRef, type Slip } from '../reception/receptionApi'
 import { keys, NOT_MISSED_TEXT, PERMISSION, slotFieldOf, useApptOptions, type Appointment, type ApptOptions } from './appointmentsApi'
+import { JOURNEY_REQUIRED_TEXT, JourneyField } from './JourneyField'
 import { ExistingPatient, NewPatient, type PatientMode } from './PatientPicker'
 import { OverbookWarning, SlotFields, type SlotErrors } from './SlotFields'
 
@@ -28,12 +29,14 @@ export type BookPrefill = {
   date?: string
   time?: string
   typeId?: number
+  /** Rebook: the missed appointment's journey. */
+  journeyId?: number
   /** Rebook: the patient is the missed appointment's and the booking is linked to it. */
   rebook?: { appointmentId: number; patient: PatientRef }
 }
 
-type Values = { branchId: string; doctorId: string; date: string; time: string; typeId: string; source: string | null; note: string }
-type Errors = SlotErrors & { patient?: string; appointment_type_id?: string; source?: string; note?: string }
+type Values = { branchId: string; doctorId: string; date: string; time: string; typeId: string; journeyId: string; source: string | null; note: string }
+type Errors = SlotErrors & { patient?: string; appointment_type_id?: string; journey?: string; source?: string; note?: string }
 
 export function BookingDialog({
   prefill,
@@ -87,6 +90,7 @@ function BookingForm({
     date: prefill.date ?? today,
     time: prefill.time ?? '',
     typeId: String(prefill.typeId ?? options.default_appointment_type_id ?? ''),
+    journeyId: prefill.journeyId ? String(prefill.journeyId) : '',
     source: null,
     note: '',
   })
@@ -106,6 +110,9 @@ function BookingForm({
   const source = values.source ?? (values.date === today ? 'walk_in' : 'phone')
   const arriveHere = values.date === today && Number(values.branchId) === options.active_branch_id
   const canRegister = can(PERMISSION.register) && !prefill.rebook
+  // The Journey field (F-10, AC-APT-03): for a chosen patient, while journeys are on at the booking's branch.
+  const showJourney = patient !== null && branch?.journeys_enabled === true
+  const needsJourney = options.appointment_types.find((t) => String(t.id) === values.typeId)?.needs_journey === true
 
   const change = (patch: Partial<Values>) => {
     setValues((v) => ({ ...v, ...patch }))
@@ -132,6 +139,7 @@ function BookingForm({
         ...(how.overbook ? { overbook: true } : {}),
         ...(how.arrive ? { arrive: true } : {}),
         ...(prefill.rebook ? { rebooked_from_id: prefill.rebook.appointmentId } : {}),
+        ...(showJourney && values.journeyId ? { journey_id: Number(values.journeyId) } : {}),
       }
       return api<{ appointment: Appointment; slip: Slip | null; patient: { full_name: string } | null }>('/appointments', {
         json: body,
@@ -173,6 +181,7 @@ function BookingForm({
       if (slot) return setErrors({ [slot]: err.message })
       if (field === 'appointment_type_id' || field === 'source' || field === 'note') return setErrors({ [field]: err.message })
       if (field === 'patient_id') return setErrors({ patient: err.message })
+      if (field === 'journey_id') return setErrors({ journey: err.message })
       setError(err.message)
     },
   })
@@ -182,6 +191,7 @@ function BookingForm({
     setFreshErrors({})
     setError(null)
     if (mode === 'existing' && !patient) return setErrors({ patient: 'Choose a patient.' })
+    if (showJourney && needsJourney && !values.journeyId) return setErrors({ journey: JOURNEY_REQUIRED_TEXT })
     if (!how.confirmNew) setDuplicates(null)
     book.mutate({ overbook: how.overbook ?? false, confirmNew: how.confirmNew ?? false, arrive: how.arrive ?? false })
   }
@@ -240,7 +250,7 @@ function BookingForm({
                 </div>
               ) : null}
               {mode === 'existing' ? (
-                <ExistingPatient chosen={chosen} error={errors.patient} onChoose={(p) => { setChosen(p); setErrors({}) }} />
+                <ExistingPatient chosen={chosen} error={errors.patient} onChoose={(p) => { setChosen(p); setErrors({}); setValues((v) => ({ ...v, journeyId: '' })) }} />
               ) : (
                 <NewPatient
                   values={fresh}
@@ -267,7 +277,7 @@ function BookingForm({
         <Select
           label="Location"
           value={values.branchId}
-          onChange={(e) => change({ branchId: e.target.value, doctorId: '', time: '' })}
+          onChange={(e) => change({ branchId: e.target.value, doctorId: '', time: '', journeyId: '' })}
           options={options.branches.map((b) => ({ value: b.id, label: b.name }))}
         />
         <SlotFields
@@ -285,6 +295,16 @@ function BookingForm({
           onChange={(e) => change({ source: e.target.value })}
           options={options.sources.map((s) => ({ value: s.value, label: s.label }))}
         />
+        {showJourney && patient ? (
+          <JourneyField
+            patientId={patient.id}
+            branchId={Number(values.branchId)}
+            needs={needsJourney}
+            value={values.journeyId}
+            error={errors.journey}
+            onChange={(journeyId) => change({ journeyId })}
+          />
+        ) : null}
         <TextField label="Note" maxLength={500} value={values.note} error={errors.note} onChange={(e) => change({ note: e.target.value })} />
         {warn ? (
           <div className="md:col-span-2">

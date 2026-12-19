@@ -1,6 +1,18 @@
 import type { ReactNode } from 'react'
 
-/** Stub: filled in with the implementation (F-10-T5). */
-export function Timeline(_props: { label: string; items: { key: string | number; time: ReactNode; label: ReactNode; detail?: ReactNode }[] }) {
-  return null
+export type TimelineEntry = { key: string | number; time: ReactNode; label: ReactNode; detail?: ReactNode }
+
+/** A dated list, newest first: each entry has a time, a label and an optional muted line. */
+export function Timeline({ label, items }: { label: string; items: TimelineEntry[] }) {
+  return (
+    <ol aria-label={label} className="timeline">
+      {items.map((item) => (
+        <li key={item.key}>
+          <div className="text-[12.5px] text-faint">{item.time}</div>
+          <div>{item.label}</div>
+          {item.detail ? <div className="text-[12.5px] text-muted">{item.detail}</div> : null}
+        </li>
+      ))}
+    </ol>
+  )
 }

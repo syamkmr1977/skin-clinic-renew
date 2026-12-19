@@ -4,6 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import type { Tone } from '../../components/ui/Misc'
 import { api, ApiError } from '../../lib/api'
 import { useAuth } from '../../lib/authContext'
+import { formatDate } from '../../lib/format'
 
 export const PERMISSION = {
   view: 'journeys.view',
@@ -210,5 +211,10 @@ export const journeyTitle = (j: Pick<Journey, 'treatment' | 'treatment_category'
 export function progressText(p: Progress): string {
   if (p.planned !== null) return `${p.done} of ${p.planned} ${p.planned === 1 ? 'session' : 'sessions'}`
   return `${p.done} ${p.done === 1 ? 'session' : 'sessions'} done`
+}
+/** "Next 22 Dec 2026 09:00", or what is missing for the status. */
+export function nextText(status: JourneyStatus, p: Progress): string {
+  if (p.next_date) return `Next ${formatDate(p.next_date)}${p.next_time ? ` ${p.next_time}` : ''}`
+  return status === 'active' ? 'Next session not booked' : ''
 }
 export const attendedText = (p: Progress): string | null => (p.attended > 0 ? `${p.attended} attended, awaiting completion` : null)

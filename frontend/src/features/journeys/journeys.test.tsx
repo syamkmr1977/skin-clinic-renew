@@ -164,7 +164,7 @@ describe('the Journeys section of the patient panel (AC-TRT-01)', () => {
 
   it('shows a journey with no plan by its count, a journey with no treatment by its category, and closed ones by their date', async () => {
     journeyApi(RECEPTION, on('GET', '/patients/101/journeys', () => json(200, {
-      items: [NONE({ treatment_category: 'Test Skin Care' }), journey({ id: 10, status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T05:00:00Z' })],
+      items: [NONE({ treatment_category: 'Test Skin Care' }), journey({ id: 10, status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T12:00:00Z' })],
     })))
     const section = await openPanel()
     const cards = await within(section).findAllByRole('button', { name: /^Open / })
@@ -215,7 +215,7 @@ describe('the Journeys section of the patient panel (AC-TRT-01)', () => {
     const f = journeyApi([PATIENTS])
     renderApp('/reception/register')
     await userEvent.click(await screen.findByRole('button', { name: 'Details of Test Patient One' }))
-    await screen.findByRole('table', { name: 'Past visits' })
+    await screen.findByText('No visits yet')
     expect(screen.queryByRole('region', { name: 'Journeys' })).not.toBeInTheDocument()
     expect(callsTo(f, 'GET', '/patients/101/journeys')).toHaveLength(0)
   })
@@ -246,7 +246,7 @@ describe('Start journey', () => {
 
   it('lists the treatments of the chosen category and pre-fills the planned sessions', async () => {
     const { dialog } = await openStart()
-    const category = within(dialog).getByLabelText(/Treatment category/)
+    const category = within(dialog).getByLabelText(/Category/)
     await userEvent.selectOptions(category, 'Test Skin Care')
     const treatment = within(dialog).getByLabelText(/^Treatment/)
     expect(within(treatment).getByRole('option', { name: 'Test Acne Course' })).toBeInTheDocument()
@@ -260,7 +260,7 @@ describe('Start journey', () => {
   it('starts the journey with one idempotency key and shows the new card', async () => {
     let started = false
     const { f, dialog } = await openStart(DOCTOR, on('POST', '/journeys', () => { started = true; return json(201, { journey: journey({ id: 12 }) }) }))
-    await userEvent.selectOptions(within(dialog).getByLabelText(/Treatment category/), 'Test Skin Care')
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Category/), 'Test Skin Care')
     await userEvent.selectOptions(within(dialog).getByLabelText(/^Treatment/), 'Test Acne Course')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start journey' }))
     await waitFor(() => expect(started).toBe(true))
@@ -272,7 +272,7 @@ describe('Start journey', () => {
 
   it('needs a treatment while the setting requires it, and names the field', async () => {
     const { dialog } = await openStart()
-    await userEvent.selectOptions(within(dialog).getByLabelText(/Treatment category/), 'Test Skin Care')
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Category/), 'Test Skin Care')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start journey' }))
     expect(await within(dialog).findByText('Choose the treatment.')).toBeInTheDocument()
   })
@@ -282,7 +282,7 @@ describe('Start journey', () => {
       on('GET', '/journeys/options', () => json(200, { ...OPTIONS, require_treatment: false })),
       on('POST', '/journeys', () => json(201, { journey: journey({ id: 12 }) })),
     )
-    await userEvent.selectOptions(within(dialog).getByLabelText(/Treatment category/), 'Test Hair Care')
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Category/), 'Test Hair Care')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start journey' }))
     await waitFor(() => expect(callsTo(f, 'POST', '/journeys')).toHaveLength(1))
     expect(callsTo(f, 'POST', '/journeys')[0]!.body.treatment_id).toBeUndefined()
@@ -295,7 +295,7 @@ describe('Start journey', () => {
 
   it('shows a refusal of the server on its field', async () => {
     const { dialog } = await openStart(DOCTOR, on('POST', '/journeys', () => failure(422, 'start_date_too_far', 'The start date is too far ahead.', 'start_date')))
-    await userEvent.selectOptions(within(dialog).getByLabelText(/Treatment category/), 'Test Skin Care')
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Category/), 'Test Skin Care')
     await userEvent.selectOptions(within(dialog).getByLabelText(/^Treatment/), 'Test Acne Course')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Start journey' }))
     expect(await within(dialog).findByText('The start date is too far ahead.')).toBeInTheDocument()
@@ -344,7 +344,7 @@ describe('the journey view', () => {
 
   it('shows no Reopen to a user without the permission on a closed journey, and Reopen to a doctor', async () => {
     const closed = (actions: Record<string, boolean>) =>
-      on('GET', '/journeys/7', () => json(200, detail({ actions: { ...ACTIONS_NONE, ...actions } }, { status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T05:00:00Z' })))
+      on('GET', '/journeys/7', () => json(200, detail({ actions: { ...ACTIONS_NONE, ...actions } }, { status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T12:00:00Z' })))
     journeyApi(RECEPTION, closed({}))
     const view = renderApp('/reception/treatments/7')
     expect(await screen.findByRole('heading', { name: 'Test Acne Course' })).toBeInTheDocument()
@@ -374,7 +374,7 @@ describe('the journey view', () => {
     for (const name of ['Complete', 'Discontinue', 'Edit', 'Put on hold', 'Add note', 'Record a session']) expect(pageButton(name)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark completed' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'Sessions' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Sessions' })).toBeInTheDocument()
   })
 })
 
@@ -433,7 +433,7 @@ describe('journey dialogs', () => {
 
   it('reopens only with a reason', async () => {
     const f = journeyApi(DOCTOR,
-      on('GET', '/journeys/7', () => json(200, detail({ actions: { ...ACTIONS_NONE, reopen: true } }, { status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T05:00:00Z' }))),
+      on('GET', '/journeys/7', () => json(200, detail({ actions: { ...ACTIONS_NONE, reopen: true } }, { status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T12:00:00Z' }))),
       on('POST', '/journeys/7/reopen', () => json(200, { journey: journey() })))
     renderApp('/reception/treatments/7')
     await userEvent.click(await screen.findByRole('button', { name: 'Reopen' }))
