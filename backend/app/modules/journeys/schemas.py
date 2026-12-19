@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.ids import MAX_ID, MIN_ID
 from app.modules.journeys.rules import NOTE_MAX, REASON_MAX
-from app.modules.patients.schemas import LinesText
+from app.modules.patients.schemas import MAX_PAGE, MAX_SEARCH_LEN, LinesText, PlainText
 
 Id = int | None
 
@@ -97,3 +97,16 @@ class UndoSessionIn(BaseModel):
 
     reason: LinesText | None = Field(default=None, max_length=REASON_MAX)
     version: int | None = None
+
+
+class SearchIn(BaseModel):
+    """The Treatments list (PRD #62 req. 13): status (default Active), category, doctor, the patient
+    search text (a name, number or mobile; sent in the body, never in a URL) and the page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = Field(default=None, max_length=20)
+    treatment_category_id: Id = _id()
+    doctor_id: Id = _id()
+    q: PlainText = Field(default="", max_length=MAX_SEARCH_LEN)
+    page: int = Field(default=1, ge=1, le=MAX_PAGE)

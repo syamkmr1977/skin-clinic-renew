@@ -11,22 +11,23 @@ at the journey's branch. There is no delete route (inv#5); notes are never edite
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.idempotency import HEADER, run_once
-from app.core.permissions import require
+from app.core.permissions import require, require_any
 from app.core.request_context import Actor
-from app.modules.journeys import rules, service, sessions
+from app.modules.journeys import reads, rules, service, sessions
 from app.modules.journeys.schemas import (
     CloseIn,
     EditIn,
     NoteIn,
     RecordSessionIn,
     ReopenIn,
+    SearchIn,
     StartIn,
     UndoSessionIn,
     VersionIn,
@@ -36,6 +37,8 @@ router = APIRouter(tags=["journeys"])
 CREATE = "journeys.create"
 EDIT = "journeys.edit"
 NOTES_CREATE = "journeys.notes.create"
+VIEW = "journeys.view"
+SESSIONS_VIEW = "journeys.sessions.view"
 
 
 def _move(
@@ -46,6 +49,59 @@ def _move(
         lambda: service.change_status(db, actor, journey_id, action, body),  # type: ignore[arg-type]
         status_code=200,
     )  # fmt: skip
+
+
+# --- Reads (F-10-T4; every read answers while the switch is off, narrowed by the own-journey rule) -------
+# The fixed paths come before ``/journeys/{journey_id}``.
+
+
+@router.get("/journeys/options")
+def options(actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return reads.options(db, actor)
+
+
+@router.get("/journeys/active")
+def active(
+    patient_id: int,
+    branch_id: int | None = None,
+    actor: Actor = require_any(VIEW, "appointments.manage"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return reads.active_for_booking(db, actor, patient_id, branch_id)
+
+
+@router.post("/journeys/search")
+def search(body: SearchIn, actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return reads.search(db, actor, body)
+
+
+@router.get("/patients/{patient_id}/journeys")
+def patient_journeys(
+    patient_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return reads.patient_cards(db, actor, patient_id)
+
+
+@router.get("/journeys/{journey_id}")
+def detail(journey_id: int, actor: Actor = require(VIEW), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return reads.detail(db, actor, journey_id)
+
+
+@router.get("/journeys/{journey_id}/timeline")
+def timeline(
+    journey_id: int,
+    page: int = Query(default=1, ge=1, le=1000),
+    actor: Actor = require(VIEW),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return reads.timeline(db, actor, journey_id, page)
+
+
+@router.get("/journeys/{journey_id}/sessions")
+def session_list(
+    journey_id: int, actor: Actor = require(SESSIONS_VIEW), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return reads.session_list(db, actor, journey_id)
 
 
 @router.post("/journeys", status_code=201)
