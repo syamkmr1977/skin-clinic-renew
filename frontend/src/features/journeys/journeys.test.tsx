@@ -475,6 +475,19 @@ describe('journey dialogs', () => {
     expect(callsTo(f, 'PATCH', '/journeys/7')[0]!.body).not.toHaveProperty('treatment_category_id')
   })
 
+  it('does not send an edit that changes nothing (review #67 F4)', async () => {
+    const f = await open('Edit', DOCTOR, on('PATCH', '/journeys/7', () => json(200, { journey: journey() })))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit journey' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save journey' }))
+    expect(await within(dialog).findByText('Nothing has changed.')).toBeInTheDocument()
+    expect(callsTo(f, 'PATCH', '/journeys/7')).toHaveLength(0)
+    const sessions = within(dialog).getByLabelText(/Planned sessions/)
+    await userEvent.clear(sessions)
+    await userEvent.type(sessions, '8')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save journey' }))
+    await waitFor(() => expect(callsTo(f, 'PATCH', '/journeys/7')).toHaveLength(1))
+  })
+
   it('adds a note, which needs text', async () => {
     const f = await open('Add note', DOCTOR, on('POST', '/journeys/7/notes', () => json(201, { note: NOTES[1] })))
     const dialog = await screen.findByRole('dialog', { name: 'Add a note' })
