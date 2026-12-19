@@ -40,3 +40,9 @@
 | 2026-12-19 09:39 | correction agent | implementation | 2.2 min | task=67 tokens=5966 (cumulative 364140) problem=production-correctness attempt=1 head=94ec373 (RED 124f0dd); focused Vitest 182 passed, lint and tsc clean |
 | 2026-12-19 09:41 | review agent | reviewer | 1.1 min | task=67 tokens=106222 model=sonnet verdict=PASS scope=correction-delta comment=7864811560 |
 | 2026-12-19 09:42 | integrate | coordinator | 36 min | task=67 feature head 71fbce21d864fddc9a53234c33beac2c215effd7; elapsed lane start to integration 36 min (approved P50 1.4 h / P90 2.5 h); agent compute about 33 min (approved P50 1 h / P90 1.75 h): below P50 |
+| 2026-12-19 10:45 | full backend suite | coordinator | 46.9 min | feature head 91c465f: 1753 passed (A6, once per Feature) |
+| 2026-12-19 10:12 | verify docs agent | implementation | 2.8 min | tokens=104636 model=sonnet canonical documents commit 9d7e2d2 (Master PRD 0.1.10, Architecture summary, glossary, codebase state; invariants unchanged) |
+| 2026-12-19 11:42 | verify repair agent | implementation | 60.8 min | tokens=166377 model=opus repairs R1-R7 head c9fbaca (most of it waiting for the full suite to free renew_test); backend 284, frontend 224 passed |
+| 2026-12-19 11:46 | verify review agent | reviewer | 2 min | tokens=75763 model=opus f10-verify-rev-1 verdict=PASS on R1-R7; non-blocking N1-N4 |
+| 2026-12-19 11:03 | verify push | coordinator | — | merge of Verify repairs 150cb0a17e8bac5dcebd27f2ff0a7894266de6f1 |
+| 2026-12-19 11:03 | verify push | coordinator | — | merge of Verify canonical documents 2ad6e611aefcf79e407204ccc36aa89133adfd8d |
