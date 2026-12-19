@@ -46,3 +46,4 @@
 | 2026-12-19 11:46 | verify review agent | reviewer | 2 min | tokens=75763 model=opus f10-verify-rev-1 verdict=PASS on R1-R7; non-blocking N1-N4 |
 | 2026-12-19 11:03 | verify push | coordinator | — | merge of Verify repairs 150cb0a17e8bac5dcebd27f2ff0a7894266de6f1 |
 | 2026-12-19 11:03 | verify push | coordinator | — | merge of Verify canonical documents 2ad6e611aefcf79e407204ccc36aa89133adfd8d |
+| 2026-12-19 11:34 | verify push | coordinator | — | R8 test_settings §11 mapping ff539b48f3d3e40df6d15ee8e5b479d5ae41124a (CI run 50479918766 Backend failed only test_ac2_every_section_11_row_is_mapped; 1760 passed) |
