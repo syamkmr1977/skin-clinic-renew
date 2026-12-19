@@ -860,8 +860,8 @@ with repairs).
 ### Confidence and unknowns
 
 MEDIUM. Unknowns:
-- the Open architecture decisions still marked for the Product Owner (16 and 17 below: who undoes
-  and records a session, and whether arrival records an attended session while the switch is off);
+- the Open architecture decision still marked for the Product Owner (16 below: who undoes and
+  records a session); decision 17 (arrival while the switch is off) is decided;
 - the first branch-scoped setting in the catalogue: the F-03 registry, service and settings screen
   support it, but no feature has used it yet, so the Admin › Settings branch target may need a small
   fix;
@@ -962,7 +962,7 @@ The other decisions below remain recommendations.
 | 14. The session record (PRD req. 22, open item 7) | `journey_session` as in Contracts. The attended row is written by F-08's arrival in its transaction, never refusing it. Completion, recording and undo are separate routes with `version` and idempotency. Numbers are computed by `rules.number_sessions` (completed sessions in date order), not stored, so an undo or a late record needs no renumbering. | **Decided by the Product Owner (2026-12-19)** in outline (decision 14); the table shape and computed numbering are this spec's design. |
 | 15. May a completed session stand without an appointment? | Yes, recorded by the doctor. Requiring an attended appointment would block sessions done before the new system, at an outside camp, or where the wrong type was booked, and F-13 will record completions from procedures that may have no appointment. The risk of an inflated count is held by a separate right (`journeys.edit`, not held by procedure staff), the "recorded without an appointment" label, the `session_completed` event with `source = manual`, the audit row, and the undo. Alternative: always link to an attended appointment, which is stricter but sends every such case to a back-dated booking. | |
 | 16. Who records a session without an appointment and who undoes a completion — **PO** | `journeys.edit` (doctor and administrator by default), reading the Product Owner's "recorded by the doctor" and "undo ... a doctor"; procedure staff complete attended sessions but ask the doctor to record or undo. Alternatives: let `journeys.sessions.complete` also undo a completion the same user made; or add a separate code now (the Product Owner deferred session creation codes to F-13, which may move recording to its own code). | |
-| 17. Attended session while the switch is off — **PO** (minor) | Arrival records the attended session even while the switch is off at the branch: it is part of recording the arrival, not a user's change to a journey, it never counts by itself, and skipping it would lose the fact for when the switch is back on. Completing it still needs the switch on. Alternative: write nothing while off, keeping "read-only" absolute. | |
+| 17. Attended session while the switch is off — **PO** (minor) | Arrival records the attended session even while the switch is off at the branch: it is part of recording the arrival, not a user's change to a journey, it never counts by itself, and skipping it would lose the fact for when the switch is back on. Completing it still needs the switch on. Alternative: write nothing while off, keeping "read-only" absolute. | **Decided by the Product Owner (2026-12-19, planning review S1):** record it. PRD requirement 15 names this as the one exception to the read-only rule. |
 
 ## Design preflight
 

@@ -169,7 +169,11 @@ journeys are switched off keeps every journey readable and refuses every change.
     status, adding a note, completing or undoing a session, and booking or moving an appointment
     with a new journey link are refused with 409 `journeys_disabled`. The AC-APT-03 booking rule is
     not applied, so F-08 books follow-up and session types without a journey as it does today.
-    Nothing is ever deleted. One central feature-access check on the server is used by every journey
+    Nothing is ever deleted. **One exception (Product Owner, 2026-12-19, planning review S1):** an
+    arrival recorded through F-08 still writes the attended session of a linked appointment of a
+    "counts as a session" type while the switch is off. It is part of recording the arrival, not a
+    user's change to a journey; it never counts towards progress by itself, and completing it needs
+    the switch on. One central feature-access check on the server is used by every journey
     write and by the booking link check, and the screens mirror it (hiding the actions and the
     booking field, and saying the journeys are read-only). The tech spec may add a setting only
     where requirements 6, 12 and 21 need one; each is read only through `get_setting` (inv#16).
@@ -346,6 +350,7 @@ it.
 | **Granular permissions.** Which codes does F-10 declare? | Granular codes | `journeys.view`, `view_all`, `create`, `edit`, `close`, `cancel` (Discontinued), `reopen`, `notes.view`, `notes.create`, `sessions.view`, `sessions.complete`, replacing `journeys.manage`, with the role defaults of requirement 16. Session scheduling and creation codes go to F-13, photos to F-17 and F-18, reports to F-20, `journeys.assign_doctor` to F-19 (Product Owner, 2026-12-19) |
 | **The `journeys.enabled` switch.** What does it do, and at what level? | Read-only when off | Organisation setting with a branch override. Off: journeys, notes and sessions stay readable; every journey write and a journey-linked booking are refused with 409 `journeys_disabled`; the AC-APT-03 rule is not applied; nothing is deleted. One central server check used by every journey write and the booking link check, mirrored on the screens. Requirement 15 (Product Owner, 2026-12-19) |
 | **Appointment-type flags.** Keep the two flags? | Keep | Keep `needs_journey` and `counts_as_session` as two independent flags, both off by default, with an optional link for every other type. Requirement 8 (Product Owner, 2026-12-19) |
+| **Arrival while the switch is off** (planning review S1). Does an arrival record the attended session while `journeys.enabled` is off at the branch? | Record it | Record it: the attended session is written by the arrival even while the switch is off, as the one exception to the read-only rule; completing, recording and undoing sessions stay refused. Requirement 15 (Product Owner, 2026-12-19) |
 
 Inferred from the Master PRD and the repository, not asked, and open to correction at plan review:
 
