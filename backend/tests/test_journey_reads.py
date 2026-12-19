@@ -555,6 +555,29 @@ def test_appointment_answers_carry_the_journey_id_and_label(w):
     assert one["appointment"]["journey_id"] == j["id"]
 
 
+def test_appointment_answers_name_another_doctors_journey_only_with_view_all(w):
+    """Review #66 F1 (PRD req. 23): the label of a journey the user may not see is not sent; the id stays."""
+    theirs = w.started(doctor_id=w.d2.id)
+    on_day = today() + 5 * DAY
+    row = appointment(w.db, w.p1, w.d1, on_day, time(10))  # the doctor user's, linked to d2's journey
+    row.journey_id = theirs["id"]
+    w.db.flush()
+    params = {"date": on_day.isoformat()}
+    doctor = w.users["doctor"]
+    day = ok(w.client.get(f"{API}/appointments/day", params=params, headers=doctor))
+    seen = {r["id"]: r for r in day["appointments"]}[row.id]
+    assert seen["journey_id"] == theirs["id"] and seen["journey"] is None
+    one = ok(w.client.get(f"{API}/appointments/{row.id}", headers=doctor))["appointment"]
+    assert one["journey_id"] == theirs["id"] and one["journey"] is None
+    no_view_all = w.user(permissions=["appointments.view", "appointments.view_all", "journeys.view"])
+    day = ok(w.client.get(f"{API}/appointments/day", params=params, headers=no_view_all))
+    assert {r["id"]: r for r in day["appointments"]}[row.id]["journey"] is None
+    for headers in (w.users["reception"], w.admin):  # journeys.view_all
+        day = ok(w.client.get(f"{API}/appointments/day", params=params, headers=headers))
+        label = {r["id"]: r for r in day["appointments"]}[row.id]["journey"]
+        assert label == {"id": theirs["id"], "label": w.t1.name}
+
+
 def test_the_appointment_options_carry_the_type_flags_and_journeys_enabled(w, set_setting):
     from app.modules.masters.models.lists import AppointmentType
 
