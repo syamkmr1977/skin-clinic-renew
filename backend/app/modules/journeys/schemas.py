@@ -79,3 +79,21 @@ class NoteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: LinesText | None = Field(default=None, max_length=NOTE_MAX)
+
+
+class RecordSessionIn(BaseModel):
+    """A completed session recorded without an appointment (PRD #62 req. 7): its date, not after today
+    on the branch clock (the service names a missing or future one)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_date: date | None = None
+
+
+class UndoSessionIn(BaseModel):
+    """Undo a session completion with a reason (PRD #62 req. 7), from the copy of ``version``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: LinesText | None = Field(default=None, max_length=REASON_MAX)
+    version: int | None = None

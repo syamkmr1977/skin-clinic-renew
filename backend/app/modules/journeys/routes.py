@@ -1,4 +1,5 @@
-"""Journeys API (F-10-T1: start, edit, hold, resume, complete, discontinue, reopen and notes; tech spec #62
+"""Journeys API (F-10-T1: start, edit, hold, resume, complete, discontinue, reopen and notes; F-10-T3:
+complete a session, record a session without an appointment, undo a completion; tech spec #62
 §Contracts, routes).
 
 Every route declares one access rule (inv#3); a status move's rule is the permission its entry in
@@ -19,8 +20,17 @@ from app.core.db import get_db
 from app.core.idempotency import HEADER, run_once
 from app.core.permissions import require
 from app.core.request_context import Actor
-from app.modules.journeys import rules, service
-from app.modules.journeys.schemas import CloseIn, EditIn, NoteIn, ReopenIn, StartIn, VersionIn
+from app.modules.journeys import rules, service, sessions
+from app.modules.journeys.schemas import (
+    CloseIn,
+    EditIn,
+    NoteIn,
+    RecordSessionIn,
+    ReopenIn,
+    StartIn,
+    UndoSessionIn,
+    VersionIn,
+)
 
 router = APIRouter(tags=["journeys"])
 CREATE = "journeys.create"
@@ -126,4 +136,59 @@ def add_note(
     return run_once(
         db, actor, idempotency_key, f"POST /journeys/{journey_id}/notes", body.model_dump(mode="json"),
         lambda: service.add_note(db, actor, journey_id, body),
+    )  # fmt: skip
+
+
+# --- Sessions (F-10-T3; PRD #62 req. 7, 8; each rule is the permission ``rules.SESSION_MOVES`` names) --
+
+
+def _session_rule(action: str) -> str:
+    permission = rules.SESSION_MOVES[action].permission
+    assert permission is not None, action
+    return permission
+
+
+@router.post("/journeys/{journey_id}/sessions/{session_id}/complete")
+def complete_session(
+    journey_id: int,
+    session_id: int,
+    body: VersionIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(_session_rule("complete")),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /journeys/{journey_id}/sessions/{session_id}/complete",
+        body.model_dump(mode="json"), lambda: sessions.complete(db, actor, journey_id, session_id, body),
+        status_code=200,
+    )  # fmt: skip
+
+
+@router.post("/journeys/{journey_id}/sessions", status_code=201)
+def record_session(
+    journey_id: int,
+    body: RecordSessionIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(_session_rule("record")),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /journeys/{journey_id}/sessions", body.model_dump(mode="json"),
+        lambda: sessions.record(db, actor, journey_id, body),
+    )  # fmt: skip
+
+
+@router.post("/journeys/{journey_id}/sessions/{session_id}/undo")
+def undo_session(
+    journey_id: int,
+    session_id: int,
+    body: UndoSessionIn,
+    idempotency_key: str | None = Header(default=None, alias=HEADER),
+    actor: Actor = require(_session_rule("undo")),
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    return run_once(
+        db, actor, idempotency_key, f"POST /journeys/{journey_id}/sessions/{session_id}/undo",
+        body.model_dump(mode="json"), lambda: sessions.undo(db, actor, journey_id, session_id, body),
+        status_code=200,
     )  # fmt: skip
