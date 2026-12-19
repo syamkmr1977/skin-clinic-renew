@@ -619,8 +619,9 @@ Deferred to the feature that builds them: session scheduling and creation codes 
 
 **Routes** (prefix `/api/v1`; each has an organisation and a branch isolation case, and an
 own-journey case for a user without `journeys.view_all`; every error is `{error: {code, message,
-field, request_id, details?}}`; every write answers 409 `journeys_disabled` while the switch is off
-at the journey's branch; no read does).
+field, request_id, details?}}`; every write route answers 409 `journeys_disabled` while the switch is off
+at the journey's branch; no read does. The attended session written by F-08's arrival is not a
+route of this module and is the one exception of PRD req. 15).
 
 | Method and path | Rule | Purpose and errors |
 |---|---|---|
@@ -689,8 +690,9 @@ two model columns. `check_catalogue` and `tests/test_masters_framework.py` cover
   - The screens hide every action without its permission or while the switch is off, but the server
     refuses anyway (AC-TRT-02).
   - `check_link` is enforced in the F-08 service, not only in the dialog (PRD req. 11).
-  - The switch is checked on the server by one function for every write; it never deletes or hides
-    data.
+  - The switch is checked on the server by one function for every journey write route and the
+    booking link check; it never deletes or hides data. The attended session written by an arrival
+    is the one exception (PRD req. 15, Product Owner decision on planning review S1).
 - **Audit.**
   - All four tables are audited by the session hook, with before and after values (inv#6).
   - `journey_note.text` is masked in the audit row, so no note, outcome, reopen or undo text reaches
