@@ -417,7 +417,8 @@ def _appointment_rows(
         }
     doctors = _names(db, Doctor, (r.doctor_id for r in rows))
     types = _names(db, AppointmentType, (r.appointment_type_id for r in rows))
-    journeys = journey_labels(db, {r.journey_id for r in rows if r.journey_id is not None})
+    # The label only of a journey the actor may see; another's keeps its id and has ``journey`` null.
+    journeys = journey_labels(db, actor, {r.journey_id for r in rows if r.journey_id is not None})
     out = []
     for r in rows:
         start, end = _times(r, zone)
@@ -449,8 +450,8 @@ def _appointment_rows(
                 "rebooked_from_id": r.rebooked_from_id,
                 "journey_id": r.journey_id,
                 "journey": (
-                    {"id": r.journey_id, "label": journeys.get(r.journey_id, "")}
-                    if r.journey_id is not None
+                    {"id": r.journey_id, "label": journeys[r.journey_id]}
+                    if r.journey_id in journeys
                     else None
                 ),
             }
