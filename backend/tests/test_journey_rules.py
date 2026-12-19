@@ -3,8 +3,11 @@
 move needs, the start-date bound, the treatment-required rule and the planned-sessions bound; the
 session moves, progress (completed sessions only), last and next visit, and session numbering."""
 
+import subprocess
+import sys
 from datetime import UTC, date, datetime, timedelta
 from itertools import product
+from pathlib import Path
 
 import pytest
 
@@ -327,3 +330,17 @@ def test_with_both_rights_nothing_is_dropped_and_with_neither_only_plain_items_s
     got = rules.filter_timeline(_mixed(), False, False)
     assert [i.kind for i in got] == ["started", "completed", "arrived"]
     assert all(i.note_id is None and i.session_id is None for i in got)
+
+
+def test_the_rules_module_imports_no_database_or_orm_module():
+    """inv#9, review #65 F2: importing ``rules`` alone loads neither SQLAlchemy nor any ORM model."""
+    code = (
+        "import sys, app.modules.journeys.rules; "
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'sqlalchemy' or m.endswith('.models') "
+        "or '.models.' in m))"
+    )
+    backend = Path(rules.__file__).resolve().parents[3]
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=backend, capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "[]"
