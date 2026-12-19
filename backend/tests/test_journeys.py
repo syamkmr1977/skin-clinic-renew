@@ -785,6 +785,20 @@ def test_an_edit_of_a_closed_journey_or_from_an_outdated_copy_is_refused(w):
     assert body["details"]["status"] == "completed"
 
 
+def test_an_edit_that_changes_no_field_writes_no_event_and_keeps_the_version(w):
+    """Review #67 F4: a PATCH with only the version, or with the current values, answers the journey
+    unchanged: no ``edited`` event, no new version; an outdated version is still refused."""
+    j = w.started()
+    before = [e.id for e in w.events(j["id"])]
+    for body in ({}, {"doctor_id": j["doctor_id"], "planned_sessions": j["planned_sessions"],
+                      "start_date": j["start_date"], "treatment_id": j["treatment_id"]}):  # fmt: skip
+        same = ok(w.patch(j["id"], {**body, "version": j["version"]}))["journey"]
+        assert same["version"] == j["version"] and w.row(j["id"]).version == j["version"]
+        assert [e.id for e in w.events(j["id"])] == before
+    ok(w.patch(j["id"], {"planned_sessions": 7, "version": j["version"]}))
+    error(w.patch(j["id"], {"version": j["version"]}), 409, "stale_record")
+
+
 # --- Notes (PRD req. 5) --------------------------------------------------------------------------
 
 
