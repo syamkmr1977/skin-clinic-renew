@@ -50,7 +50,8 @@ for the branch.
 
 1. **Journey record (T01; REQ-TRT-001, REQ-TRT-002, BR-TRT-023, VR-032 to VR-035).** A treatment
    journey belongs to one patient and one branch, and holds: treatment category and treatment (both
-   from the F-04 masters, an inactive value refused for a new journey, inv#19), the doctor, the start
+   from the F-04 masters, an inactive value refused for a new journey, inv#19; the treatment is
+   required or optional by the setting of requirement 21), the doctor, the start
    date, the planned number of sessions (a whole number, 1 or more; may be left empty where a
    treatment has no session plan), a status, and an origin. The origin is `patient` in F-10; F-09
    adds `consultation`. A patient may have several journeys, and several may be Active at once.
@@ -78,8 +79,8 @@ for the branch.
    (inv#5).
 6. **Start a journey from the patient (T02; REQ-TRT-001, VR-033; decided in definition).** A user
    with `journeys.manage` starts a journey from the patient's details panel in Reception (Register
-   and Patients). The form holds category, treatment, doctor, start date (required) and planned
-   sessions. The treatment must belong to the chosen category. The doctor must work at the journey's
+   and Patients). The form holds category, treatment (required unless requirement 21 relaxes it), doctor, start
+   date (required) and planned sessions. The treatment must belong to the chosen category. The doctor must work at the journey's
    branch. The start date may not be in the future of the branch's local date by more than the
    limit the tech spec sets from a setting (see open items); it may be in the past. A closed
    or unavailable patient record refuses the call, as F-06 does. F-09 will later add "create from
@@ -133,19 +134,22 @@ for the branch.
     category, doctor and patient search, and opens the same journey view.
 14. **Journey view (T04; REQ-TRT-004).** Opening a card shows the header (patient, category,
     treatment, doctor, start date, status, progress), the actions allowed to the user (add note,
-    hold, resume, close), the notes, and the timeline. Loading, empty and error states on every data
+    edit, hold, resume, close, reopen), the notes, and the timeline. Loading, empty and error states on every data
     view; labelled, keyboard-accessible controls (inv#13).
 15. **Settings (T01; CLAUDE.md rule).** The current application has no treatment journeys. A Settings
     switch `journeys.enabled` (default on) turns the journey panel, the Treatments list, and the
     booking rule of requirement 11 off together. With it off, F-08 behaves as it does today. The tech
-    spec may add a setting only where requirements 6 and 12 need one; each is read only through
+    spec may add a setting only where requirements 6, 12 and 21 need one; each is read only through
     `get_setting` (inv#16).
 16. **Permissions and isolation (T01, T02; Master PRD §3, Treatment journeys row; inv#2, inv#3).**
-    Proposed codes, declared and synced: `journeys.view` (Organisation admin, Manager, Reception,
-    Doctor, Procedure staff), `journeys.manage` (start a journey, put it on hold or resume it, add a
-    note: Doctor, and Organisation admin), `journeys.close` (Completed or Discontinued: Doctor only).
-    Defaults follow §3 (Treatment journeys: Admin V, Manager V, Reception V, Doctor F with close,
-    Procedure staff V). The administrator can change any role. Every route declares one rule. Every
+    Codes, declared and synced: `journeys.view` (Organisation admin, Manager, Reception, Doctor,
+    Procedure staff), `journeys.manage` (start a journey, edit it, put it on hold or resume it, add a
+    note: **Doctor and Organisation admin**), `journeys.close` (Completed, Discontinued and reopen:
+    **Doctor only**). This deliberately differs from Master PRD §3.2, where the administrator has
+    view only on Treatment journeys: the Product Owner decided on 2026-12-19 that the administrator
+    holds `journeys.manage` by default. The Master PRD version at Verify records the difference.
+    The other defaults follow §3 (Manager V, Reception V, Doctor F with close, Procedure staff V).
+    The administrator can change any role. Every route declares one rule. Every
     query is scoped to the organisation and the user's branches; a record of another organisation or
     branch answers not found. Reading the patient through a journey follows `patients.view`. A
     doctor sees the journeys of patients at their branches by the same rule F-06 gives them for
@@ -171,9 +175,33 @@ for the branch.
     every width; browser tests and sign-off screenshots at desktop width only (Product Owner decision
     on #11).
 
+20. **Edit a journey (T02; decided by the Product Owner, 2026-12-19).** A user with `journeys.manage`
+    can change the doctor, the start date and the planned sessions of an Active or On hold journey
+    through `PATCH /journeys/{id}`. The category never changes. The treatment can be set by an edit only
+    when the journey has none (a journey started while `journeys.require_treatment` was off), and
+    then it must belong to the journey's category; an existing treatment is never changed, and an
+    attempt answers 422. While the setting is on, an edit of a journey without a treatment needs the
+    treatment to be given. The call needs the
+    journey's `version`: an outdated copy answers 409. It records an `edited` event on the timeline
+    (the names of the changed fields, never their values or any text; filling the treatment shows as a
+    changed field). The doctor, start date and
+    planned-session rules of requirement 6 apply to the changed fields. A Completed or Discontinued
+    journey is not edited.
+21. **Treatment required or optional (T01, T02; Settings; decided by the Product Owner,
+    2026-12-19).** A Settings entry `journeys.require_treatment` (organisation, on or off, default
+    **on**). On: starting or editing a journey needs both a treatment category and a treatment. Off:
+    only the category is needed and the treatment may be left empty; where a treatment is given, it
+    must still belong to the category. The server enforces it, not only the form. A journey saved
+    without a treatment shows its category alone on cards and lists.
+
 ## Must include
 
-- Tests for requirements 1 to 19 (T05), including: AC-TRT-01 (two journeys give two cards, each with
+- Tests for requirements 1 to 21 (T05), including: edit of the doctor, start date and planned
+  sessions with a stale `version` answering 409, an `edited` event, no change of category or
+  treatment, and refusal for a user without `journeys.manage` (requirement 20); both values of
+  `journeys.require_treatment` (a start and an edit without a treatment refused when on, accepted when
+  off, the category always required) (requirement 21); the administrator can start and hold a journey
+  by default but cannot close or reopen it (requirement 16); AC-TRT-01 (two journeys give two cards, each with
   its own sessions and next visit); AC-TRT-02 (a receptionist has no Close button, and the close
   call is refused by the server for a user without `journeys.close`); AC-TRT-03 (a journey shows only
   its own appointments and events, never another journey's, in the items F-10 has); AC-APT-03 (a
@@ -223,6 +251,9 @@ Decided with the Product Owner in definition (2026-12-19) and folded into the re
 | Progress is sessions completed of planned, but completed procedures come from F-13. What counts as a completed session in F-10? | Arrived session appointments; F-13 switches the count later | A linked treatment-session appointment marked Arrived. Requirement 7 (Product Owner, 2026-12-19) |
 | F-08 left AC-APT-03 to F-10. Enforce it now, with a journey picker in the booking dialog? | Enforce now | Enforce now. Requirements 11 and 12 (Product Owner, 2026-12-19) |
 | Once a doctor marks a journey Completed or Discontinued, can it be reopened? | Doctor can reopen | A doctor (`journeys.close`) can reopen with a reason, recorded on the timeline; reception cannot. Requirement 3a (Product Owner, 2026-12-19) |
+| Who may start and edit a journey (`journeys.manage`)? The PRD lists the Doctor and the Organisation admin, but Master PRD §3.2 gives the administrator view only. | Follow §3.2: doctor only | `journeys.manage` (start, edit, hold, resume, add note) goes by default to the **Doctor and the Organisation admin**; `journeys.close` (complete, discontinue, reopen) stays **Doctor only**. A deliberate difference from Master PRD §3.2, recorded in the Master PRD version at Verify. Requirement 16 (Product Owner, 2026-12-19) |
+| Should a doctor be able to edit a journey after starting it? The PRD names no Edit action. | Minimal edit | Yes: `PATCH /journeys/{id}` for the doctor, start date and planned sessions, with `version` (stale answers 409) and an `edited` event, needing `journeys.manage`. Requirement 20 (Product Owner, 2026-12-19) |
+| When starting a journey, is the treatment required, or only the category? | Configurable, default required | A Settings entry `journeys.require_treatment` (organisation, default on): on needs category and treatment, off needs the category only. Requirements 1 and 21 (Product Owner, 2026-12-19) |
 | An old follow-up or session appointment booked before F-10 has no journey. Must reception pick one on reschedule? | Yes on reschedule | Yes: an Active journey of the patient must be picked on reschedule; otherwise old appointments keep working unchanged. Requirement 12 (Product Owner, 2026-12-19) |
 
 Inferred from the Master PRD and the repository, not asked, and open to correction at plan review:
@@ -235,7 +266,8 @@ Inferred from the Master PRD and the repository, not asked, and open to correcti
   events and linked appointments; other item kinds join as their features arrive (requirements 7, 9).
 - Lists per patient and clinic-wide (REQ-TRT-005, requirement 13).
 - Notes go in a `journey_note` table (F-10-T01, requirement 5).
-- Permissions `journeys.view`, `journeys.manage` and `journeys.close` are proposed (requirement 16).
+- Permissions `journeys.view`, `journeys.manage` and `journeys.close` (requirement 16; the defaults
+  for `journeys.manage` are decided above).
 - A Settings switch `journeys.enabled` because the current application lacks journeys (requirement 15).
 - Desktop browser tests and screenshots only.
 

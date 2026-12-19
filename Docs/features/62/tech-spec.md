@@ -72,12 +72,15 @@ transaction:
    `_locked_patient` pattern), then `patients.service.check_open` (409 `patient_closed`,
    `patient_inactive`). So a close as duplicate racing a start is seen before the journey is saved
    (inv#22).
-4. *Category*: an active `treatment_category` of the organisation (inv#19; 422 `invalid_value`, field
-   `treatment_category_id`; missing: 422 `required`).
-5. *Treatment*: an active `procedure_master` of the organisation with `is_clinical` true (the F-04
-   column comment: "Off for entries that record money, not treatment: no journeys") and with
+4. *Category*: always required: an active `treatment_category` of the organisation (inv#19; 422
+   `invalid_value`, field `treatment_category_id`; missing: 422 `required`).
+5. *Treatment*: read `journeys.require_treatment` (PRD req. 21). When on (the default), a missing
+   treatment answers 422 `required`, field `treatment_id`. When off, the treatment may be empty.
+   Where given, it is an active `procedure_master` of the organisation with `is_clinical` true (the
+   F-04 column comment: "Off for entries that record money, not treatment: no journeys") and with
    `treatment_category_id` equal to the chosen category (422 `treatment_not_in_category`, field
-   `treatment_id`). A treatment with no category cannot be chosen.
+   `treatment_id`). A treatment with no category cannot be chosen. The same rule runs on an edit (see
+   *Edit*); `rules.treatment_required(setting_on, treatment_id)` is the one test.
 6. *Doctor*: active and linked to the branch (`patients.service._doctor_at`, made public as
    `doctor_at_branch` with no behaviour change; 422 `doctor_not_at_branch`). The screen defaults to
    the doctor linked to the user (`app_user.doctor_id`).
@@ -124,9 +127,16 @@ transaction:
 - **The server is the check** (inv#3). `journeys.close` is held by the Doctor role only. The
   administrator is refused unless an administrator grants the permission to a role.
 
-**Edit (PRD req. 18).** `PATCH /journeys/{id}` (`journeys.manage`, `version`) changes the doctor, the
-start date and the planned sessions of an Active or On hold journey, with checks 6 to 8 above. The
-category and the treatment do not change: a different treatment is a new journey, because moving
+**Edit (PRD req. 20; decided by the Product Owner, 2026-12-19).** `PATCH /journeys/{id}`
+(`journeys.manage`, `version`) changes the doctor, the start date and the planned sessions of an
+Active or On hold journey, with checks 6 to 8 above. A stale `version` answers 409 `stale_record`.
+The body is `extra="forbid"` and has no category field, so one is refused. It may carry
+`treatment_id`, with these rules: if the journey has no treatment, the value is set after check 5
+(active, clinical, of the journey's category); if the journey already has one, a different value
+answers 422 `treatment_change_not_allowed` (field `treatment_id`) and the same value is a no-op. While
+`journeys.require_treatment` is on, an edit of a journey that has no treatment and gives none answers
+422 `required`, field `treatment_id`, so a journey started with the setting off is completed by an
+edit. The category and an existing treatment do not change: a different treatment is a new journey, because moving
 items between journeys is out of scope (PRD Deferred). A closed journey is not edited (409
 `journey_move_not_allowed` naming the status). An `edited` event records which fields changed
 (names only).
@@ -274,7 +284,9 @@ dialog).**
    - the Notes list (kind, author, time, text);
    - the Timeline, with Load more.
 3. **Dialogs** (shared `Dialog`):
-   - Start journey: category, treatment filtered by category, doctor, start date, planned sessions;
+   - Start journey: category, treatment filtered by category (marked required, or optional when
+     `journeys.require_treatment` is off, read from `GET /journeys/options`), doctor, start date,
+     planned sessions;
    - Edit;
    - Put on hold and Resume (a confirmation);
    - Close: Completed or Discontinued, outcome notes required, and the list of Scheduled
@@ -332,7 +344,7 @@ All names, mobiles and numbers on screens, in tests and in screenshots are inven
 | Appointment-type flags on the master form | `masters/catalogue.py` `_simple(..., fields=(FieldDef(..., "bool", default=False), ...))`, as treatment categories declare theirs | The generic form, list, Excel template and import show them with no screen code |
 | Patients | `patients/service.clinic_patients`, `check_open`, `active_clinic_branch`, `branch_today`, `_text_condition` (made public as `text_condition`), `page_size` | No rule copied |
 | Appointments | `Appointment`, `AppointmentStatusEvent` (read for progress and timeline); the booking and reschedule service (one call added); the F-08 lock helpers and `_locked_patient` pattern | F-08's slot, overbooking, arrival, missed and visit rules are untouched (PRD Must not change) |
-| Settings | `settings/catalogue.py`, `get_setting` | inv#16; two new entries |
+| Settings | `settings/catalogue.py`, `get_setting` | inv#16; three new entries |
 | Invented data | `devdata/synthetic.Synthetic` | `Synthetic.journeys(...)`, two invented flagged appointment types |
 | Screens | `Card`, `Badge`, `Button`, `Dialog`, `Select`, `TextField`, `TextArea`, `ChoiceGroup`, `DataTable`, `FilterBar`, `Pager`, `States`, `Detail`, `Note`; F-06's `receptionApi`, `idempotency.ts`; F-08's `BookingDialog`, `AppointmentDialog`, `appointmentsApi` | New shared parts `ProgressBar`, `JourneyCard`, `Timeline`, added to the gallery first (inv#13) |
 
@@ -377,7 +389,7 @@ Verify records.
 |---|---|---|
 | `patient_id` | FK `patient` not null | |
 | `treatment_category_id` | FK `treatment_category` not null | Active value for a new journey (inv#19) |
-| `treatment_id` | FK `procedure_master` not null | Active, clinical, of the chosen category |
+| `treatment_id` | FK `procedure_master`, nullable | Active, clinical, of the chosen category. Required by the service while `journeys.require_treatment` is on; empty only when it is off (PRD req. 21) |
 | `doctor_id` | FK `doctor` not null | Works at the branch |
 | `start_date` | date not null | The branch's calendar date |
 | `planned_sessions` | integer | Check `planned_sessions IS NULL OR planned_sessions BETWEEN 1 AND 999` |
@@ -415,6 +427,9 @@ no Treatments area).**
   start and close treatment journeys, reception links follow-up and session appointments to them,
   and Reception › Treatments lists them (the current application has no journeys). When off,
   journeys are hidden and appointments need no journey."
+- `journeys.require_treatment`: organisation, bool, default **on**. Label "Treatment required for a
+  journey"; help "On: starting or editing a journey needs a treatment category and a treatment. Off:
+  the category is enough and the treatment may be left empty."
 - `journeys.max_future_start_days`: organisation, int, default 30, 0 to 365. Label "Journey start
   date: days ahead"; help "How many days after today a new journey's start date may be. 0 allows
   today or earlier only."
@@ -425,7 +440,7 @@ no Treatments area).**
 | Code | Meaning | Default roles |
 |---|---|---|
 | `journeys.view` | See journeys, their progress, notes and timeline, and the Treatments list | admin, manager, reception, doctor, procedure_staff |
-| `journeys.manage` | Start a journey, edit it, put it on hold, resume it, add a note | doctor |
+| `journeys.manage` | Start a journey, edit it, put it on hold, resume it, add a note | doctor, admin (Product Owner decision 2026-12-19; Master PRD §3.2 gives the administrator view only) |
 | `journeys.close` | Mark a journey Completed or Discontinued, and reopen it | doctor |
 
 **Routes** (prefix `/api/v1`; each has an organisation and a branch isolation case; every error is
@@ -434,14 +449,14 @@ no Treatments area).**
 
 | Method and path | Rule | Purpose and errors |
 |---|---|---|
-| `GET /journeys/options` | `require("journeys.view")` | Active categories, clinical treatments with their category and default sessions, doctors at the active branch, statuses with labels, `max_future_start_days`, today on the branch clock, `can_manage`, `can_close`, the user's linked doctor |
+| `GET /journeys/options` | `require("journeys.view")` | Active categories, clinical treatments with their category and default sessions, doctors at the active branch, statuses with labels, `require_treatment`, `max_future_start_days`, today on the branch clock, `can_manage`, `can_close`, the user's linked doctor |
 | `GET /patients/{patient_id}/journeys` | `require("journeys.view")` | The patient's cards with progress; 404 for a patient the actor may not see |
 | `GET /journeys/active?patient_id=&branch_id=` | `require_any("journeys.view", "appointments.manage")` | The booking picker: the patient's Active journeys at the branch (id, label, doctor, start date); 404 for a patient the actor may not see |
 | `POST /journeys/search` | `require("journeys.view")` | Treatments list `{items, total, page, page_size, counts}`; 422 `invalid_value` for an unknown status |
 | `GET /journeys/{id}` | `require("journeys.view")` | Header, progress, notes, Scheduled linked appointments, allowed actions |
 | `GET /journeys/{id}/timeline?page=` | `require("journeys.view")` | Merged timeline, newest first |
-| `POST /journeys` | `require("journeys.manage")` + `Idempotency-Key` | 201 `{journey}`; 422 `required`, `invalid_value`, `treatment_not_in_category`, `doctor_not_at_branch`, `start_date_too_far`; 409 `outside_location`, `patient_closed`, `patient_inactive` |
-| `PATCH /journeys/{id}` | `require("journeys.manage")` | `version`; 200; 409 `stale_record`, `journey_move_not_allowed` (closed); 422 as start for the changed fields |
+| `POST /journeys` | `require("journeys.manage")` + `Idempotency-Key` | 201 `{journey}`; 422 `required` (including `treatment_id` while `journeys.require_treatment` is on), `invalid_value`, `treatment_not_in_category`, `doctor_not_at_branch`, `start_date_too_far`; 409 `outside_location`, `patient_closed`, `patient_inactive` |
+| `PATCH /journeys/{id}` | `require("journeys.manage")` | `{doctor_id?, start_date?, planned_sessions?, treatment_id? (only to fill an empty one), version}`; 200; 409 `stale_record`, `journey_move_not_allowed` (closed); 422 as start for the changed fields, `treatment_change_not_allowed`; writes an `edited` event |
 | `POST /journeys/{id}/hold` | `require("journeys.manage")` + `Idempotency-Key` | `version`; 200; 409 `stale_record`, `journey_move_not_allowed` |
 | `POST /journeys/{id}/resume` | `require("journeys.manage")` + `Idempotency-Key` | As hold |
 | `POST /journeys/{id}/close` | `require("journeys.close")` + `Idempotency-Key` | `{outcome, notes, version}`; 200 `{journey, scheduled}`; 422 `required` (`notes`), `invalid_value` (`outcome`); 409 `stale_record`, `journey_move_not_allowed` |
@@ -509,7 +524,7 @@ two model columns. `check_catalogue` and `tests/test_masters_framework.py` cover
     All of these hold only invented development and test rows.
   - The permission rows added by `sync-permissions` stay in `permission` without routes, the
     existing behaviour for unknown codes.
-  - Values stored for the two new settings stay in `setting_value` and are ignored.
+  - Values stored for the three new settings stay in `setting_value` and are ignored.
   - The two F-06 renames revert with the commit.
 - **After the clinic has recorded journeys:** no downgrade, because journeys are clinical records
   (inv#5). Switch off if needed, and fix forward with a new migration (inv#4).
@@ -518,12 +533,12 @@ two model columns. `check_catalogue` and `tests/test_masters_framework.py` cover
 
 The test plan is risk-proportionate. The high-risk parts get direct, adversarial tests: the
 AC-APT-03 rule in booking and reschedule, the booking and close race, the doctor-only close and
-reopen, and isolation. Pure rules (moves, progress, start-date bound, timeline order) get unit tests
+reopen, the administrator's `journeys.manage` default, and isolation. Pure rules (moves, progress, start-date bound, timeline order) get unit tests
 without a database. Screens get component tests and one desktop browser journey.
 
 | Task | Focused tests (run while building) |
 |---|---|
-| T1 | `tests/test_journey_rules.py` (no database): the moves table (every allowed and refused pair, Completed and Discontinued reach Active only by reopen), status order, the start-date bound at 0, at the limit and one day past it. `tests/test_journeys.py`: start with every check of *Start* (inactive category or treatment refused, treatment of another category, non-clinical treatment, doctor not at the branch, closed or inactive patient, outside location, future date past the setting, a past date accepted, planned sessions empty or 1 to 999); several Active journeys at once (BR-TRT-023); repeated start with one `Idempotency-Key` makes one journey; hold, resume, close and reopen with their events; close without notes 422 naming `notes`; reopen without a reason 422 naming `reason`; reopen keeps start date, planned sessions and the earlier outcome note; edit with a stale `version` 409; two simultaneous status changes give one result and one conflict (two sessions); notes append only, refused on a closed journey; no `DELETE` route; the audit row of a note masks its text; migration up and down (two flags, three tables, the foreign key and its guard); data dictionary test; `tests/test_permissions_declared.py`, `tests/test_settings_registry.py` and `tests/test_masters_framework.py` green with the new codes, settings and fields; the close and reopen routes refused for reception, procedure staff, manager and the administrator by default (403), allowed for a role granted `journeys.close` |
+| T1 | `tests/test_journey_rules.py` (no database): the moves table (every allowed and refused pair, Completed and Discontinued reach Active only by reopen), status order, the start-date bound at 0, at the limit and one day past it. `tests/test_journeys.py`: start with every check of *Start* (inactive category or treatment refused, treatment of another category, non-clinical treatment, **`journeys.require_treatment` on (default): a start and an edit without a treatment refused 422 naming `treatment_id`; off: a start and an edit without a treatment accepted while the category stays required and a given treatment is still checked against the category**, doctor not at the branch, closed or inactive patient, outside location, future date past the setting, a past date accepted, planned sessions empty or 1 to 999); several Active journeys at once (BR-TRT-023); repeated start with one `Idempotency-Key` makes one journey; hold, resume, close and reopen with their events; close without notes 422 naming `notes`; reopen without a reason 422 naming `reason`; reopen keeps start date, planned sessions and the earlier outcome note; edit (`PATCH`) changes doctor, start date and planned sessions, writes an `edited` event naming the fields only, refuses a category in the body, fills an empty treatment (checked against the category, with the setting on it is required) and refuses changing an existing one with 422 `treatment_change_not_allowed`, refuses a closed journey, and answers 409 with a stale `version`; the administrator can start, edit, hold, resume and add a note by default and a role without `journeys.manage` is refused (403); two simultaneous status changes give one result and one conflict (two sessions); notes append only, refused on a closed journey; no `DELETE` route; the audit row of a note masks its text; migration up and down (two flags, three tables, the foreign key and its guard); data dictionary test; `tests/test_permissions_declared.py`, `tests/test_settings_registry.py` and `tests/test_masters_framework.py` green with the new codes, settings and fields; the close and reopen routes refused for reception, procedure staff, manager and the administrator by default (403), allowed for a role granted `journeys.close` |
 | T2 | `tests/test_journey_link.py`: AC-APT-03. A type with `needs_journey` cannot be booked, booked and arrived, or rebooked without a journey (422 `journey_required` naming `journey_id`). It books with an Active journey of the patient. A journey of another patient, of another branch, of a branch not held, of another organisation, On hold, Completed or Discontinued is refused with its code. An optional type books with and without a journey. A new patient with a type that needs a journey answers `journey_required` and takes no patient number. Reschedule: an old unlinked appointment of a needs-journey type requires a journey and is then linked; a linked appointment keeps its link, refuses a different one, and refuses a move while its journey is On hold. Cancel, arrive and close-missed of an old unlinked appointment still work. A booking and a close racing (two sessions, both orders) give either a booked appointment against an Active journey or `journey_not_active`, never a booking on a closed journey. With `journeys.enabled` off, F-08's answers are unchanged and a `journey_id` is refused with `journeys_disabled`. **The F-08 suites** `test_appointments_booking.py`, `test_appointments_arrival.py`, `test_appointments_missed.py`, `test_appointments_schedule.py` and `test_isolation_appointments.py` run and stay green, with only the deliberate changes listed below |
 | T3 | `tests/test_journey_rules.py` adds `progress` (no database): only `arrived` and `completed` of counting types count; cancelled, missed and scheduled do not; no plan gives the count only; last visit is the latest arrived of any type; next visit is the earliest Scheduled whose slot has not ended, and is empty when none. `tests/test_journey_reads.py`: AC-TRT-01 (two journeys of one patient give two cards, each with its own done count and next visit); card order Active, On hold, Completed, Discontinued; AC-TRT-03 (a journey's timeline holds its own events and its linked appointments' events, never another journey's, never a note text); the Treatments list filters and counts, the patient name only with `patients.view`, a doctor sees every journey at their branches; the picker lists Active journeys only. `tests/test_isolation_journeys.py`: every route of the module from the route table has an organisation case and a branch case; another organisation's and branch's journeys answer 404 |
 | T4 | Vitest `features/journeys/*.test.tsx`: the panel cards (two cards with their own progress and next visit; empty, loading and error states); the journey view (notes, timeline, Load more); a receptionist sees no Close and no Reopen button; the doctor's Start, Edit, Hold, Resume, Close (outcome required, Scheduled appointments listed) and Reopen (reason required) dialogs; the Treatments list filters. `features/appointments/appointments.test.tsx`: the Journey field (required for a needs-journey type, "No journey" for an optional type, hidden for a new patient and with the switch off; a refusal named on the field); reschedule of an unlinked needs-journey appointment. `ProgressBar`, `JourneyCard` and `Timeline` in `components.test.tsx`, the gallery and `look.test.ts`. Playwright `e2e/journeys.spec.ts` at desktop width: a doctor starts two invented journeys; reception books a needs-journey type with the picker, is refused without it, marks arrival, and sees "1 of 6 sessions"; the doctor closes one journey with a Scheduled appointment listed, and reopens it; reception has no Close button. Screenshots with `E2E_SCREENSHOTS` beside the prototype's patient profile journey cards and booking dialog |
@@ -548,7 +563,7 @@ browser tests run at Feature Verify and in CI.
 - `backend/alembic/versions/<date>_<rev>_f_10_treatment_journeys.py` (new)
 - `backend/app/main.py` (router), `backend/app/models/registry.py` (models)
 - `backend/app/core/permissions.py` (three codes, defaults, module title)
-- `backend/app/modules/settings/catalogue.py` (two new entries; `patients.page_size` help text)
+- `backend/app/modules/settings/catalogue.py` (three new entries; `patients.page_size` help text)
 - `backend/app/modules/masters/models/lists.py` and `masters/catalogue.py` (the two flags)
 - `backend/app/modules/appointments/models.py` (the foreign key, the index, the comment),
   `service.py` (`check_link` calls in `book` and `reschedule`; `journey` in answers; type flags and
@@ -631,8 +646,10 @@ and Release add about 1.5 / 2.5 h elapsed (F-08's Verify agents took about 82.5 
 ### Confidence and unknowns
 
 MEDIUM-HIGH. Unknowns:
-- the answers to Open architecture decisions 1 to 12, notably the administrator's default for
-  `journeys.manage` (4), doctor visibility (5) and the edit route (11);
+- the answers to the Open architecture decisions not yet decided, notably doctor visibility (5)
+  (decisions 4 and 11 and the treatment setting were decided by the Product Owner);
+- a journey saved without a treatment (setting off) and edited once the setting is on: the edit must
+  fill the treatment (decided by the Product Owner), and an existing treatment is never changed;
 - whether reviewers want the journey's branch rule (`journey_other_branch`) relaxed for patients
   treated at two branches; only one branch exists today;
 - whether a later flag change on an appointment type should rewrite past progress. Computing on
@@ -673,22 +690,35 @@ Implementation can start once the planning package is approved: `EXT-62-1` block
 
 ## Open architecture decisions
 
-These are recommendations for the planning review. None is decided yet. Items marked **PO** go
-beyond or settle a conflict inside the PRD and need the Product Owner's explicit decision.
+These are recommendations for the planning review. Items marked **PO** go beyond or settle a conflict
+inside the PRD and need the Product Owner's explicit decision.
+
+**Decided by the Product Owner at the tech spec (2026-12-19):**
+- **Decision 4:** `journeys.manage` (start, edit, hold, resume, add note) is granted by default to the
+  Doctor **and the Organisation admin**; `journeys.close` (complete, discontinue, reopen) stays
+  Doctor only. This deliberately differs from Master PRD §3.2 (administrator view only); the Master
+  PRD version at Verify records it.
+- **Decision 11:** a minimal `PATCH /journeys/{id}` for the doctor, start date and planned sessions,
+  with `version` (stale answers 409) and an `edited` event, needing `journeys.manage`.
+- **Decision 13 (new):** a setting `journeys.require_treatment` (organisation, bool, default on): on,
+  starting or editing a journey needs a category and a treatment; off, only the category.
+
+The other decisions below remain recommendations.
 
 | Question | Recommendation | Decision |
 |---|---|---|
 | 1. How a type is marked "needs a journey" and "counts as a session" (PRD open item 1) | Two boolean columns on `appointment_type`, `needs_journey` and `counts_as_session`, default `false`, declared as `bool` fields on the `appointment-types` master. The generic form, list, Excel template and import show them with no screen code: one migration and two catalogue lines. **Migration defaults:** every existing row gets `false`. `develop` has no "follow-up" or "treatment session" value: the only locked type is `consultation`, and the clinic's types arrive by the F-05 value maps. Nothing is matched by name (inv#9). The administrator ticks the real types after the master load (`EXT-62-1`), and invented data seeds two flagged types. Alternative: declare two new locked system values `follow_up` and `treatment_session` with the flags on. It works on day one without an administrator step, but it fixes two names in code and they could never be renamed or deactivated (inv#19). | |
 | 2. The "link rule" of F-10-T01 and whether a linked appointment's treatment must match the journey (PRD open item 5) | The rule that an appointment needs a journey is the type flag of decision 1, not a journey column. Master PRD §12 4.7's "link rule" reads as D-35 / REQ-MIG-113's rule for linking **migrated** history (gap, same day, period, General care). F-22 adds it with its own migration, together with an origin `migration`; F-10 adds no `link_rule` column. There is no treatment match: an F-08 appointment carries no treatment, so the journey *is* the appointment's treatment (VR-020, AC-APT-03). | |
 | 3. A Settings switch `journeys.enabled` (PRD req. 15) | Needed, under the CLAUDE.md rule, because the current application has no journeys. Default on, organisation scope, area Consultation. Off: journey routes answer 409 `journeys_disabled`, the screens hide journeys, and `check_link` applies no rule, so F-08 answers exactly as today; saved links stay. It is also the first-line rollback. | |
-| 4. Permissions and role defaults (PRD req. 16) — **PO** | `journeys.view`: admin, manager, reception, doctor, procedure_staff. `journeys.manage` (start, edit, hold, resume, note): **doctor only**. `journeys.close` (complete, discontinue, reopen): doctor only. Every code is grantable by an administrator. **Conflict in the PRD:** req. 16 lists "Doctor, and Organisation admin" for `journeys.manage`, but the same requirement says the defaults follow Master PRD §3.2, whose Treatment journeys row gives the administrator **V** (view). The recommendation follows §3.2 and the definition decision "a doctor creates journeys". The alternative is to add admin to `journeys.manage` as req. 16's list says; admin then starts and holds journeys but still cannot close them. | |
+| 4. Permissions and role defaults (PRD req. 16) — **PO** | `journeys.view`: admin, manager, reception, doctor, procedure_staff. `journeys.manage` (start, edit, hold, resume, note): doctor and admin. `journeys.close` (complete, discontinue, reopen): doctor only. Every code is grantable by an administrator. Master PRD §3.2 gives the administrator **V** (view) only; req. 16 listed "Doctor, and Organisation admin". | **Decided by the Product Owner (2026-12-19):** `journeys.manage` to the Doctor and the Organisation admin; `journeys.close` doctor only. A deliberate difference from §3.2, recorded in the Master PRD version at Verify. |
 | 5. Which journeys a doctor sees (PRD open item 3) | All journeys at their branches, through `journeys.view`, with no own-only limit and no `journeys.view_all` code. Reasons: a patient's cards must show every journey (AC-TRT-01); doctors already see every patient at their branches (F-06); and a doctor covering a colleague needs the course. F-08's `appointments.view_all` limits the diary columns only, and it still applies when an appointment is opened from the timeline. The Treatments list's doctor filter defaults to the user's own doctor. Alternative: a fourth code `journeys.view_all`, mirroring F-08. | |
 | 6. Start-date bounds (PRD open item 2) | Past dates are allowed without a lower bound (care that began before the new system). Future dates are allowed up to `journeys.max_future_start_days` (organisation, default 30, 0 to 365) after today on the branch clock; beyond that, 422 `start_date_too_far`. The bound is one pure function. Alternative: no future start and no setting, which is simpler but stops a doctor planning a course that starts after a test result. | |
 | 7. Closing with Scheduled linked appointments (PRD req. 12) | Warn and list, move nothing, as F-08 does for holidays and leave. The close dialog lists the Scheduled appointments (from the journey detail) before the doctor confirms, and the close answer repeats the list. The appointments stay and remain visible in the day view and the timeline. A later reschedule of one is refused with `journey_not_active` until the journey is reopened, so reception cancels or asks the doctor. Hold behaves the same. Reopen keeps the start date and planned sessions (PRD open item 4). | |
 | 8. The data model | `treatment_journey` (status, origin, close fields, `version`), `journey_note` (append-only, kinds `note`, `outcome`, `reopen`, text masked in audit), `journey_event` (append-only timeline and status history), the foreign key and partial index on `appointment.journey_id` in a migration revising `e8a4d2c6f1b3`, guarded by a count of non-empty values. Progress is **computed on read** by one pure function, not stored: no second authority, no write on arrival, and F-13 changes it in one place. | |
 | 9. The AC-APT-03 change to F-08's booking and reschedule | One function `journeys.link.check_link`, called after the type check and the patient lock and before `_take_slot`. It takes the journey row `FOR SHARE`, giving the order appointment → patient → journey → doctor-day → holiday → leave. Codes: 422 `journey_required`, `journey_other_patient`, `journey_other_branch`, `journey_change_not_allowed`, `journeys_disabled`, `invalid_value` (not visible); 409 `journey_not_active`. Reschedule keeps an existing link and requires one for an unlinked needs-journey appointment; cancel, arrival and the missed actions never check. Two F-08 tests change on purpose (listed under *Testing*); every other F-08 test stays green. | |
 | 10. Screens and differences from the prototype (PRD open item 6) | Journeys section in the Reception patient panel; journey view at `/reception/treatments/:id`; Start, Edit, Hold/Resume, Close and Reopen, and Add note dialogs; **Reception › Treatments** as a menu entry after Appointments (`/reception/treatments`, `journeys.view`); the Journey field in F-08's booking and reschedule dialogs. New shared parts `ProgressBar`, `JourneyCard`, `Timeline`. Differences P1 to P10 above, for approval. | |
-| 11. An edit route — **PO** | The PRD names no Edit action in req. 14, but req. 18 requires an edit from an outdated copy to answer 409, which presumes one. Recommend a minimal `PATCH /journeys/{id}` (`journeys.manage`, `version`) for doctor, start date and planned sessions of an Active or On hold journey, with an `edited` event. Category and treatment are fixed. Alternative: no edit; a wrong journey is discontinued and started again. Then the 409 rule of req. 18 applies to status changes only. | |
+| 11. An edit route — **PO** | The PRD names no Edit action in req. 14, but req. 18 requires an edit from an outdated copy to answer 409, which presumes one. Recommend a minimal `PATCH /journeys/{id}` (`journeys.manage`, `version`) for doctor, start date and planned sessions of an Active or On hold journey, with an `edited` event. Category and treatment are fixed. Alternative: no edit; a wrong journey is discontinued and started again. Then the 409 rule of req. 18 applies to status changes only. | **Decided by the Product Owner (2026-12-19):** minimal edit, as recommended (PRD req. 20). |
+| 13. Is the treatment required when starting a journey? (PRD req. 21) — **PO** | A setting `journeys.require_treatment` (organisation, bool, default on). On: category and treatment required on start and edit. Off: category only. Enforced in the service by one pure test. | **Decided by the Product Owner (2026-12-19):** configurable, default on. |
 | 12. Branch of a linked journey — **PO** (minor) | The journey must be at the appointment's branch (`journey_other_branch`), reading PRD req. 11's "a journey of ... another branch ... is refused" literally. With one branch today this changes nothing. Alternative: allow any journey of the patient at a branch the user holds. | |
 
 ## Design preflight
