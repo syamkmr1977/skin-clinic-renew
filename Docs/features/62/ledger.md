@@ -8,7 +8,7 @@
  "pushes": "unavailable",
  "runnerMin": "unavailable",
  "categoryMin": "unavailable",
- "productionChanges": 1,
+ "productionChanges": 5,
  "perChangeMin": "unavailable"
 }
 ```
