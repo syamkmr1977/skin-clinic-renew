@@ -1,5 +1,5 @@
 ---
-verifiedRevision: be1f29e1f64a4ef8af62e1799ae31df8d741209e
+verifiedRevision: c8505c0d6a897c7461a531aa3b3c400209f8ae14
 ---
 
 # Verification — F-10 Treatment journeys (#62)
@@ -139,6 +139,8 @@ F3, T4 F1 to F4, T5 F2 to F4) were taken to Verify and triaged in comment 786584
 a repair became R1 to R7, the rest went to #69.
 
 ## Tests run
+
+- **Verify R8** (`ff539b4`, test-only): the first exact-head CI (run 50479918766 at `520500c`) failed one test, `test_settings.py::test_ac2_every_section_11_row_is_mapped`, because the Master PRD 0.1.10 update added the §11 Treatment journeys row; 1,760 other backend tests passed and the Frontend job passed. R8 maps that row to `journeys.enabled`, `journeys.require_treatment` and `journeys.max_future_start_days` with their defaults. `test_settings.py` and `test_settings_registry.py`: 91 passed; ruff clean. The exact-head CI at readiness re-runs the backend and frontend jobs.
 
 - **Full backend suite**, once per Feature (A6), at Feature head `91c465f`: **1753 passed in 46.9 min**.
 - **Per-task focused runs** (ledger `Docs/features/62/ledger.md`): T1 focused 97+2, consumers 552 (and
