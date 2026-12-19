@@ -7,11 +7,18 @@ statuses and moves; inv#9). One authority each, unit-tested directly (tests/test
   by reopen; any other move is refused;
 - the start-date bound (``journeys.max_future_start_days`` days after the branch's today at most; no
   lower bound), the treatment-required rule (``journeys.require_treatment``) and the planned-sessions
-  bound (empty, or 1 to ``PLANNED_MAX``, a technical cap against typing errors).
+  bound (empty, or 1 to ``PLANNED_MAX``, a technical cap against typing errors);
+- (F-10-T3; PRD #62 req. 7, 8, 22; REQ-TRT-004; BR-TRT-025) ``SESSION_MOVES``: the session moves, the
+  permission and the journey statuses each needs; ``progress``: completed sessions only, attended
+  ones awaiting completion, last and next visit; ``number_sessions``: completed sessions numbered by
+  date, completion time and id, computed on read so an undo closes the numbering up.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+
+from app.modules.appointments import models as appointment_status
 
 ACTIVE = "active"
 ON_HOLD = "on_hold"
@@ -41,8 +48,13 @@ EVENT_KINDS = (
     "started", "edited", "held", "resumed", "completed", "discontinued", "reopened", "note_added",
     "session_attended", "session_completed", "session_undone",
 )  # fmt: skip
-SESSION_STATUSES = ("attended", "completed", "undone")
-SESSION_SOURCES = ("appointment", "manual")
+ATTENDED = "attended"
+SESSION_COMPLETED = "completed"
+UNDONE = "undone"
+SESSION_STATUSES = (ATTENDED, SESSION_COMPLETED, UNDONE)
+FROM_APPOINTMENT = "appointment"
+MANUAL = "manual"
+SESSION_SOURCES = (FROM_APPOINTMENT, MANUAL)
 
 PLANNED_MAX = 999  # a technical cap against typing errors, not a business limit
 NOTE_MAX = 2000  # a note and outcome notes
@@ -107,3 +119,125 @@ def treatment_required(setting_on: bool, treatment_id: int | None) -> bool:
 
 def planned_sessions_ok(value: int | None) -> bool:
     return value is None or 1 <= value <= PLANNED_MAX
+
+
+# --- Sessions (F-10-T3; PRD #62 req. 7, 8, 22; tech spec #62 §Architecture, sessions) -------------
+
+
+@dataclass(frozen=True)
+class SessionMove:
+    """One session action: the session statuses it starts from (``None``: a new session), the status
+    it reaches for a session with an appointment and for one without (``None``: not possible), the
+    permission it needs (``None``: the arrival's own rule), the event it writes and the journey
+    statuses it is allowed in."""
+
+    action: str
+    sources: tuple[str | None, ...]
+    to: str | None
+    to_manual: str | None
+    permission: str | None
+    event: str
+    journey_statuses: tuple[str, ...]
+
+
+SESSION_MOVES: dict[str, SessionMove] = {
+    m.action: m
+    for m in (
+        # F-08 arrival of a linked appointment of a counting type: on any journey status (PRD req. 15).
+        SessionMove("attend", (None,), ATTENDED, None, None, "session_attended", STATUSES),
+        SessionMove("complete", (ATTENDED,), SESSION_COMPLETED, None, "journeys.sessions.complete",
+                    "session_completed", (ACTIVE,)),
+        # A completed session without an appointment (PRD req. 7; Product Owner, 2026-12-19).
+        SessionMove("record", (None,), None, SESSION_COMPLETED, "journeys.edit", "session_completed",
+                    (ACTIVE,)),
+        SessionMove("undo", (SESSION_COMPLETED,), ATTENDED, UNDONE, "journeys.edit", "session_undone", OPEN),
+    )
+}  # fmt: skip
+
+
+def session_move_to(action: str, status: str | None, has_appointment: bool) -> str | None:
+    """The status ``action`` gives a session in ``status`` (``None``: a new one), or None when the move
+    is not allowed."""
+    move = SESSION_MOVES.get(action)
+    if move is None or status not in move.sources:
+        return None
+    return move.to if has_appointment else move.to_manual
+
+
+# The linked appointment statuses the progress reads (F-08's own constants).
+APPOINTMENT_SCHEDULED = appointment_status.SCHEDULED
+VISITED = (appointment_status.ARRIVED, appointment_status.COMPLETED)
+_NO_TIME = datetime.min.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class SessionFact:
+    """A session as the rules read it."""
+
+    id: int
+    status: str
+    session_date: date
+    completed_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class LinkedFact:
+    """An appointment linked to the journey, as the rules read it."""
+
+    id: int
+    status: str
+    local_date: date
+    starts_at: datetime
+    ends_at: datetime
+
+
+@dataclass(frozen=True)
+class Progress:
+    done: int  # completed sessions; nothing else counts
+    attended: int  # attended, awaiting completion
+    planned: int | None
+    last_visit: date | None
+    next_visit: datetime | None  # the start of the next Scheduled linked appointment
+    next_appointment_id: int | None
+
+
+def progress(
+    planned: int | None, sessions: Iterable[SessionFact], linked: Iterable[LinkedFact], now: datetime
+) -> Progress:
+    """A journey's progress from its stored rows (REQ-TRT-004, BR-TRT-025):
+
+    - done: the completed sessions; an attended or undone session, and a booked, cancelled,
+      rescheduled or missed appointment never count. A count above the plan is kept as it is;
+    - attended: the sessions awaiting completion;
+    - last visit: the latest date of a linked appointment that was arrived or completed (any type)
+      and of a completed session;
+    - next visit: the earliest linked Scheduled appointment whose slot ends after ``now`` (a slot
+      that has not ended cannot be past its cut-off, whichever mode is set)."""
+    sessions = list(sessions)
+    linked = list(linked)
+    done = [s for s in sessions if s.status == SESSION_COMPLETED]
+    visits = [a.local_date for a in linked if a.status in VISITED] + [s.session_date for s in done]
+    upcoming = sorted(
+        (a for a in linked if a.status == APPOINTMENT_SCHEDULED and a.ends_at > now),
+        key=lambda a: (a.starts_at, a.id),
+    )
+    following = upcoming[0] if upcoming else None
+    return Progress(
+        done=len(done),
+        attended=sum(1 for s in sessions if s.status == ATTENDED),
+        planned=planned,
+        last_visit=max(visits, default=None),
+        next_visit=following.starts_at if following else None,
+        next_appointment_id=following.id if following else None,
+    )
+
+
+def number_sessions(sessions: Iterable[SessionFact]) -> dict[int, int]:
+    """Session id -> its number, 1 to n, for the completed sessions only, in order of session date,
+    then completion time, then id. Computed on read, so an undo or a session recorded later with an
+    earlier date renumbers the rest; attended and undone sessions carry no number."""
+    done = sorted(
+        (s for s in sessions if s.status == SESSION_COMPLETED),
+        key=lambda s: (s.session_date, s.completed_at or _NO_TIME, s.id),
+    )
+    return {s.id: number for number, s in enumerate(done, start=1)}

@@ -56,6 +56,7 @@ from app.modules.appointments.schemas import (
     RescheduleIn,
 )
 from app.modules.audit.service import record_event
+from app.modules.journeys import sessions as journey_sessions
 from app.modules.journeys.link import check_link
 from app.modules.masters.models.doctors import Doctor, DoctorBranch, DoctorSchedule
 from app.modules.masters.models.lists import AppointmentType
@@ -1599,6 +1600,9 @@ def _arrive_row(db: Session, actor: Actor, row: Appointment) -> dict[str, Any]:
     row.status, row.arrived_at, row.visit_id = ARRIVED, _now(), visit["id"]
     db.flush()
     _event(db, actor, row, "arrived", visit_id=visit["id"])
+    # F-10 (PRD #62 req. 22): a linked appointment of a counting type records an attended session on
+    # its journey, in this transaction; it never refuses the arrival.
+    journey_sessions.on_arrival(db, actor, row)
     _notify_doctor(db, row, visit)
     return {"visit": visit, "slip": opened["slip"]}
 
