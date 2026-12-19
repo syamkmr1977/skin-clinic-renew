@@ -14,6 +14,7 @@ import { EMPTY_PATIENT, patientFieldOf, toBody, type PatientErrors, type Patient
 import { duplicatesOf, keys as receptionKeys, type DuplicateRow, type PatientRef, type Slip } from '../reception/receptionApi'
 import { keys, NOT_MISSED_TEXT, PERMISSION, slotFieldOf, useApptOptions, type Appointment, type ApptOptions } from './appointmentsApi'
 import { JOURNEY_REQUIRED_TEXT, JourneyField } from './JourneyField'
+import { useActiveJourneys } from '../journeys/journeysApi'
 import { ExistingPatient, NewPatient, type PatientMode } from './PatientPicker'
 import { OverbookWarning, SlotFields, type SlotErrors } from './SlotFields'
 
@@ -113,6 +114,9 @@ function BookingForm({
   // The Journey field (F-10, AC-APT-03): for a chosen patient, while journeys are on at the booking's branch.
   const showJourney = patient !== null && branch?.journeys_enabled === true
   const needsJourney = options.appointment_types.find((t) => String(t.id) === values.typeId)?.needs_journey === true
+  // Only a journey in the loaded Active list is sent: a pre-filled one (a rebook) may have been closed meanwhile.
+  const active = useActiveJourneys(showJourney && patient ? patient.id : null, Number(values.branchId))
+  const journeyId = active.data?.items.some((j) => String(j.id) === values.journeyId) ? values.journeyId : ''
 
   const change = (patch: Partial<Values>) => {
     setValues((v) => ({ ...v, ...patch }))
@@ -139,7 +143,7 @@ function BookingForm({
         ...(how.overbook ? { overbook: true } : {}),
         ...(how.arrive ? { arrive: true } : {}),
         ...(prefill.rebook ? { rebooked_from_id: prefill.rebook.appointmentId } : {}),
-        ...(showJourney && values.journeyId ? { journey_id: Number(values.journeyId) } : {}),
+        ...(showJourney && journeyId ? { journey_id: Number(journeyId) } : {}),
       }
       return api<{ appointment: Appointment; slip: Slip | null; patient: { full_name: string } | null }>('/appointments', {
         json: body,
@@ -191,7 +195,7 @@ function BookingForm({
     setFreshErrors({})
     setError(null)
     if (mode === 'existing' && !patient) return setErrors({ patient: 'Choose a patient.' })
-    if (showJourney && needsJourney && !values.journeyId) return setErrors({ journey: JOURNEY_REQUIRED_TEXT })
+    if (showJourney && needsJourney && !journeyId) return setErrors({ journey: JOURNEY_REQUIRED_TEXT })
     if (!how.confirmNew) setDuplicates(null)
     book.mutate({ overbook: how.overbook ?? false, confirmNew: how.confirmNew ?? false, arrive: how.arrive ?? false })
   }
@@ -300,7 +304,7 @@ function BookingForm({
             patientId={patient.id}
             branchId={Number(values.branchId)}
             needs={needsJourney}
-            value={values.journeyId}
+            value={journeyId}
             error={errors.journey}
             onChange={(journeyId) => change({ journeyId })}
           />

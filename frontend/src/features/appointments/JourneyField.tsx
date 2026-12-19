@@ -37,6 +37,8 @@ export function JourneyField({
         <Note tone="warn">The patient has no active treatment journey. A doctor starts one from the patient's details in Register / search; then book this appointment.</Note>
         {error ? <Note tone="error">{error}</Note> : null}
       </div>
+    ) : error ? (
+      <Note tone="error">{error}</Note>
     ) : null
   return (
     <Select
