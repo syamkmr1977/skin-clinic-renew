@@ -138,6 +138,22 @@ def test_a_journey_at_a_branch_the_user_does_not_hold_answers_not_found_on_every
     assert {j["id"], own["id"]} <= {i["id"] for i in both["items"]}
 
 
+def test_a_start_at_a_branch_the_user_does_not_hold_is_refused_and_writes_nothing(a2_world):
+    """Review #66 F2: POST /journeys has its branch case. A patient at a branch not held answers 404, as
+    on every journey route; asking for a branch not held as the active branch is refused (403)."""
+    w, p, j, closed = a2_world
+    a1_only = w.user(permissions=[*w_codes(), "patients.view"])
+    before = ok(w.client.post(f"{J}/search", json={}, headers=w.admin))["counts"]
+    body = w.body(patient_id=p.id, doctor_id=w.d3.id)
+    error(w.client.post(J, json=body, headers={**a1_only, **key()}), 404, "not_found")
+    on_a2 = {**a1_only, BRANCH_HEADER: str(w.a2.id), **key()}
+    error(w.client.post(J, json=body, headers=on_a2), 403, "branch_forbidden")
+    assert ok(w.client.post(f"{J}/search", json={}, headers=w.admin))["counts"] == before
+    # The same user starts a journey for a patient at the branch held.
+    started = ok(w.client.post(J, json=w.body(), headers={**a1_only, **key()}), 201)["journey"]
+    assert started["branch_id"] == w.a1.id
+
+
 def w_codes() -> list[str]:
     """Every journey code: a user who sees and may do everything on the journeys of the branches held."""
     from app.core.permissions import PERMISSIONS
