@@ -637,3 +637,53 @@ def test_a_close_first_makes_the_waiting_completion_answer_journey_not_active(en
         assert waited, "the completion did not wait for the close's lock on the journey"
         assert second == "journey_not_active"
         assert _state(engine, c) == ("completed", "attended")
+
+
+# --- A note and a close racing (two sessions, both orders; review #63 F3) --------------------------
+
+
+def _add_note(c: Committed) -> Callable[[Session], Any]:
+    from app.modules.journeys import service as journeys
+    from app.modules.journeys.schemas import NoteIn
+
+    return lambda s: journeys.add_note(s, c.actor, c.journey_id, NoteIn(text="Invented race note"))
+
+
+def _close_as(c: Committed, action: str) -> Callable[[Session], Any]:
+    from app.modules.journeys import service as journeys
+    from app.modules.journeys.schemas import CloseIn
+
+    return lambda s: journeys.change_status(
+        s, c.actor, c.journey_id, action, CloseIn(notes="Invented outcome", version=c.journey_version)
+    )
+
+
+def _notes(engine, c: Committed) -> tuple[str, list[str]]:
+    with own_session(engine) as check:
+        journey = check.get(TreatmentJourney, c.journey_id)
+        assert journey is not None
+        kinds = check.scalars(
+            select(JourneyNote.kind).where(JourneyNote.journey_id == c.journey_id).order_by(JourneyNote.id)
+        ).all()
+        return journey.status, list(kinds)
+
+
+@pytest.mark.parametrize(("action", "closed"), [("complete", "completed"), ("discontinue", "discontinued")])
+def test_a_note_first_holds_the_journey_and_the_close_waits(engine, action, closed):
+    with _committed(engine) as c:
+        first, second, waited, _ = race(engine, c, _add_note(c), _close_as(c, action))
+        assert first == "ok"
+        assert waited, "the close did not wait for the note's shared lock on the journey"
+        assert second == "ok"
+        # The note was added to an Active journey; the close then closed it with its outcome note.
+        assert _notes(engine, c) == (closed, ["note", "outcome"])
+
+
+@pytest.mark.parametrize(("action", "closed"), [("complete", "completed"), ("discontinue", "discontinued")])
+def test_a_close_first_makes_the_waiting_note_answer_journey_move_not_allowed(engine, action, closed):
+    with _committed(engine) as c:
+        first, second, waited, _ = race(engine, c, _close_as(c, action), _add_note(c))
+        assert first == "ok"
+        assert waited, "the note did not wait for the close's lock on the journey"
+        assert second == "journey_move_not_allowed"
+        assert _notes(engine, c) == (closed, ["outcome"])  # never a note on a closed journey
