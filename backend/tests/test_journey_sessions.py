@@ -50,7 +50,7 @@ from tests.appointments_support import (
     walk_in_slot,
 )
 from tests.conftest import PASSWORD, sign_in
-from tests.test_journey_link import _own_session, _race
+from tests.journeys_support import own_session, race
 
 J = "/api/v1/journeys"
 SECRET_REASON = "Invented undo reason Quorvatheline 5512"  # must never reach the activity history
@@ -529,7 +529,7 @@ class Committed:
 def _committed(engine) -> Iterator[Committed]:
     """An invented organisation, clinic branch, doctor, counting type, patient, one Active journey and
     one attended session from an arrived appointment, committed; everything removed afterwards."""
-    with _own_session(engine) as setup:
+    with own_session(engine) as setup:
         org_id: int | None = None
         try:
             code = "JS" + uuid.uuid4().hex[:6].upper()
@@ -613,7 +613,7 @@ def _close(c: Committed) -> Callable[[Session], Any]:
 
 
 def _state(engine, c: Committed) -> tuple[str, str]:
-    with _own_session(engine) as check:
+    with own_session(engine) as check:
         journey = check.get(TreatmentJourney, c.journey_id)
         session = check.get(JourneySession, c.session_id)
         assert journey is not None and session is not None
@@ -622,7 +622,7 @@ def _state(engine, c: Committed) -> tuple[str, str]:
 
 def test_a_completion_first_holds_the_journey_and_the_close_waits(engine):
     with _committed(engine) as c:
-        first, second, waited, _ = _race(engine, c, _complete_session(c), _close(c))
+        first, second, waited, _ = race(engine, c, _complete_session(c), _close(c))
         assert first == "ok"
         assert waited, "the close did not wait for the completion's shared lock on the journey"
         assert second == "ok"
@@ -632,7 +632,7 @@ def test_a_completion_first_holds_the_journey_and_the_close_waits(engine):
 
 def test_a_close_first_makes_the_waiting_completion_answer_journey_not_active(engine):
     with _committed(engine) as c:
-        first, second, waited, _ = _race(engine, c, _close(c), _complete_session(c))
+        first, second, waited, _ = race(engine, c, _close(c), _complete_session(c))
         assert first == "ok"
         assert waited, "the completion did not wait for the close's lock on the journey"
         assert second == "journey_not_active"
