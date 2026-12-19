@@ -429,6 +429,21 @@ describe('shared components added in F-10 (ProgressBar, JourneyCard, Timeline)',
     expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
+  it('the journey card describes its status, progress and lines to screen readers (review #67 F2)', () => {
+    render(
+      <JourneyCard
+        label="Open Acne journey"
+        title="Acne"
+        status={<span>Active</span>}
+        lines={['Dr. Test', 'Next 22 Dec 2026']}
+        progress={<ProgressBar name="p" value={1} max={2} label="1 of 2 sessions" />}
+        onOpen={() => {}}
+      />,
+    )
+    const card = screen.getByRole('button', { name: 'Open Acne journey' })
+    expect(card).toHaveAccessibleDescription(/Active.*1 of 2 sessions.*Dr\. Test.*Next 22 Dec 2026/)
+  })
+
   it('the journey card marks the selected one', () => {
     render(<JourneyCard label="Open one" title="One" status={<span>Active</span>} selected onOpen={() => {}} />)
     expect(screen.getByRole('button', { name: 'Open one' })).toHaveAttribute('aria-pressed', 'true')

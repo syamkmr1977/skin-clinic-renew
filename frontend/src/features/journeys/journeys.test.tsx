@@ -162,6 +162,15 @@ describe('the Journeys section of the patient panel (AC-TRT-01)', () => {
     expect(bar).toHaveAttribute('aria-valuemax', '6')
   })
 
+  it('announces the status, progress and next visit with its name (review #67 F2)', async () => {
+    journeyApi(RECEPTION)
+    const section = await openPanel()
+    const cards = await within(section).findAllByRole('button', { name: /^Open / })
+    expect(cards[0]).toHaveAccessibleName('Open Test Acne Course')
+    expect(cards[0]).toHaveAccessibleDescription(/Active.*3 of 6 sessions.*Next 22 Dec 2026 09:00/)
+    expect(cards[1]).toHaveAccessibleDescription(/1 of 4 sessions.*Next session not booked/)
+  })
+
   it('shows a journey with no plan by its count, a journey with no treatment by its category, and closed ones by their date', async () => {
     journeyApi(RECEPTION, on('GET', '/patients/101/journeys', () => json(200, {
       items: [NONE({ treatment_category: 'Test Skin Care' }), journey({ id: 10, status: 'completed', status_label: 'Completed', closed_at: '2026-12-12T12:00:00Z' })],
