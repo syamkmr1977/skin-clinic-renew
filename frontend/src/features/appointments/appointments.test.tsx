@@ -1319,3 +1319,41 @@ describe('the Journey in the appointment dialog and the reschedule form', () => 
     await waitFor(() => expect(within(dialog).getByLabelText(/Journey/)).toHaveAccessibleDescription('This journey belongs to another patient.'))
   })
 })
+
+describe('Verify F1: a rebook whose missed appointment journey is no longer active', () => {
+  const STALE = appt({ id: 501, status: 'missed', local_date: '2026-12-16', patient_name: 'Test Patient Four', start: '10:00', patient_id: 104, appointment_type_id: 7, journey_id: 7, journey: { id: 7, label: 'Test Acne Course' } })
+  const rebook = async (active: unknown[], ...more: Route[]) => {
+    const fetch = apptApi(DESK,
+      at('GET', '/journeys/active', () => json(200, { items: active })),
+      at('GET', '/appointments/missed', () => json(200, { from: '2026-12-12', to: TODAY, branch_id: 11, items: [STALE] })),
+      ...more)
+    renderApp('/reception/appointments?tab=missed')
+    await userEvent.click(await screen.findByRole('button', { name: 'Rebook Test Patient Four' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Book appointment' })
+    setValue(within(dialog).getByLabelText('Date'), '2026-12-21')
+    await within(dialog).findByRole('option', { name: '09:15' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('Time'), '09:15')
+    return { fetch, dialog }
+  }
+
+  it('does not send the stale journey when the picker is empty', async () => {
+    const { fetch, dialog } = await rebook([], POSTED)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments')).toHaveLength(1))
+    expect(callsTo(fetch, 'POST', '/appointments')[0]!.body).not.toHaveProperty('journey_id')
+  })
+
+  it('does not send the stale journey when the picker lists other journeys', async () => {
+    const { fetch, dialog } = await rebook([ACTIVE_JOURNEYS.items[1]], POSTED)
+    await waitFor(() => expect(within(dialog).getByLabelText('Journey')).toHaveValue(''))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
+    await waitFor(() => expect(callsTo(fetch, 'POST', '/appointments')).toHaveLength(1))
+    expect(callsTo(fetch, 'POST', '/appointments')[0]!.body).not.toHaveProperty('journey_id')
+  })
+
+  it('shows a Journey refusal even when the field is not shown', async () => {
+    const { dialog } = await rebook([], on('POST', '/appointments', () => failure(409, 'journey_not_active', 'This journey is on hold.', 'journey_id')))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book' }))
+    expect(await within(dialog).findByText('This journey is on hold.')).toBeInTheDocument()
+  })
+})
