@@ -241,3 +241,63 @@ def number_sessions(sessions: Iterable[SessionFact]) -> dict[int, int]:
         key=lambda s: (s.session_date, s.completed_at or _NO_TIME, s.id),
     )
     return {s.id: number for number, s in enumerate(done, start=1)}
+
+
+# --- The timeline (F-10-T4; PRD #62 req. 9; REQ-TRT-004, D-33, AC-TRT-03) -------------------------------
+
+JOURNEY_SOURCE = "journey"
+APPOINTMENT_SOURCE = "appointment"
+NOTE_ADDED = "note_added"
+SESSION_EVENT_PREFIX = "session_"
+EVENT_LABELS: dict[str, str] = {
+    "started": "Journey started",
+    "edited": "Journey edited",
+    "held": "Put on hold",
+    "resumed": "Resumed",
+    "completed": "Completed",
+    "discontinued": "Discontinued",
+    "reopened": "Reopened",
+    "note_added": "Note added",
+    "session_attended": "Session attended",
+    "session_completed": "Session completed",
+    "session_undone": "Session completion undone",
+}
+APPOINTMENT_EVENT_LABELS: dict[str, str] = {
+    "booked": "Appointment booked",
+    "rescheduled": "Appointment moved",
+    "cancelled": "Appointment cancelled",
+    "arrived": "Patient arrived",
+    "missed": "Appointment missed",
+    "missed_closed": "Missed appointment closed",
+}
+
+
+@dataclass(frozen=True)
+class TimelineItem:
+    """One line of a journey's timeline: its own event or an event of a linked appointment. Ids, times
+    and labels only; never a note or a reason (inv#21)."""
+
+    source: str  # JOURNEY_SOURCE or APPOINTMENT_SOURCE
+    event_id: int  # the row id in its own table (a stable tie-break)
+    kind: str
+    label: str
+    at: datetime
+    user: str | None = None
+    journey_event_id: int | None = None
+    appointment_id: int | None = None
+    note_id: int | None = None
+    session_id: int | None = None
+    fields: str | None = None  # the names of the fields an edit changed
+    appointment: dict[str, object] | None = None
+
+
+def merge_timeline(items: Iterable[TimelineItem]) -> list[TimelineItem]:
+    """Newest first; the same moment is ordered by source then row id (both descending), so the order
+    is stable whatever order the rows were read in."""
+    return list(items)  # STUB (F-10-T4)
+
+
+def filter_timeline(items: Iterable[TimelineItem], can_notes: bool, can_sessions: bool) -> list[TimelineItem]:
+    """Without ``journeys.notes.view``: no ``note_added`` event and no note id on any item. Without
+    ``journeys.sessions.view``: no session event."""
+    return list(items)  # STUB (F-10-T4)
